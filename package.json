@@ -1,0 +1,16 @@
+{
+  "name": "mybooks",
+  "private": true,
+  "description": "MyBooks book-library tracker: test tooling only (the app itself has no build step).",
+  "license": "MIT",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "test": "node mybooks/logic.test.js && node mybooks/app.test.js"
+  },
+  "devDependencies": {
+    "fake-indexeddb": "6.2.9",
+    "jsdom": "31.0.1"
+  }
+}

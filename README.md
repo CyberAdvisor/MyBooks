@@ -21,7 +21,7 @@ Plain HTML, CSS, and JavaScript, split into a handful of small files - no build 
 ```
 index.html          Landing page (this is what mybooks.fyi shows first)
 images/              Screenshots used on the landing page
-CNAME                GitHub Pages custom domain config (mybooks.fyi)
+CHANGELOG.md         What changed in each version
 mybooks/             The actual app - this is the part you'd self-host on its own
   index.html          Markup for every screen (Library, Detail/Edit, Add Book, Import, Backup)
   style.css           Visual styling
@@ -67,19 +67,18 @@ A shared instance is available at **<https://mybooks.fyi>** (the app itself live
 
 This app was built with [Claude](https://claude.ai). To make changes (add a feature, change the design, fix something), the easiest path is to start a new conversation with Claude and give it context, since a fresh conversation won't know this app's history or the decisions baked into it.
 
-**Included in `mybooks/` for that purpose:**
+**Included for that purpose:**
 
-- `CLAUDE_CONTEXT.md` - a technical primer describing the app's architecture, data model, and a handful of non-obvious gotchas (documented so they don't get silently reintroduced by a future change)
-- `logic.test.js` - Node unit tests for the pure logic/CSV/rating/API-parsing functions
-- `app.test.js` - integration tests that load the real app into a simulated browser and click through actual user flows
+- `CLAUDE.md` (repo root) - the commands, conventions and non-obvious gotchas Claude needs; Claude Code reads it automatically
+- `mybooks/logic.test.js` - Node unit tests for the pure logic/CSV/rating/API-parsing functions
+- `mybooks/app.test.js` - integration tests that load the real app into a simulated browser and click through actual user flows
 
 **To customize:**
 
-1. Open a new conversation with Claude.
-2. Paste in the contents of `mybooks/CLAUDE_CONTEXT.md`, or attach the file with "here's the context for an app I'm working on."
-3. Attach (or paste) `mybooks/index.html` and the `mybooks/js/` files, and describe the change you want.
-4. Ask Claude to test its changes - `logic.test.js` and `app.test.js` are there so a change can be checked against behavior that's already been verified, rather than guessing. (Running `app.test.js` requires `npm install jsdom fake-indexeddb` first, from inside `mybooks/`.)
-5. Once you have updated files, upload them to your GitHub repo (Add file → Upload files, replacing the old ones) to deploy the change.
+1. Clone your copy of the repo and open it with Claude Code (or attach `CLAUDE.md` and the files you want changed to a Claude conversation).
+2. Describe the change you want.
+3. Ask Claude to run the tests: `npm ci` once, then `npm test` from the repo root (Node 22 or later).
+4. Commit and push; GitHub Pages publishes the change.
 
 ## Limitations
 

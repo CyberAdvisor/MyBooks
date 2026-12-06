@@ -12,21 +12,8 @@
 // (e.g. "John's Library"). Leave as 'Library' for the default.
 const LIBRARY_NAME = 'Library';
 
-// App version, shown small and light next to the Library title. Bump this
-// on every release and add a line below describing what changed - this is
-// the running changelog for the whole app.
-//
-//   v1.0 - Status list now sorts by rating (highest first) before falling
-//          back to title, instead of by title alone.
-//   v1.1-1.4 - Added, then debugged, automatic Dropbox sync. Reverted in
-//          v1.5 - see "Dropbox sync: tried and reverted" in
-//          CLAUDE_CONTEXT.md for why and what was ruled out.
-//   v1.5 - Removed Dropbox sync entirely. Backup/restore is manual-only
-//          again (Backup Now / Restore from Backup File). Script tags in
-//          index.html carry a matching ?v= cache-busting suffix, and this
-//          version number is the way to confirm a device is actually
-//          running the latest deploy rather than a stale cached copy -
-//          keep bumping both together on every future change.
+// App version, shown small and light next to the Library title. Bump it,
+// every ?v= in index.html and CHANGELOG.md together on every release.
 const APP_VERSION = 'v1.5';
 
 const COLLAPSE_STATE_KEY = 'book_library_collapsed_sections';
