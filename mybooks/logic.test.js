@@ -279,5 +279,23 @@ test('api: extractDescription handles both string and {value} shapes', () => {
   assert.strictEqual(api.extractDescription(null), '');
 });
 
+test('logic: isFramed is true only when the app is inside another page', () => {
+  const top = {};
+  top.top = top; top.self = top;
+  assert.strictEqual(logic.isFramed(top), false);
+  assert.strictEqual(logic.isFramed({ top, self: {} }), true);
+  const crossOrigin = { self: {} };
+  Object.defineProperty(crossOrigin, 'top', { get() { throw new Error('SecurityError'); } });
+  assert.strictEqual(logic.isFramed(crossOrigin), true);
+});
+
+test('logic: shouldShowAnnouncement hides only the announcement that was dismissed', () => {
+  const a = { id: '2026-12-whats-coming' };
+  assert.strictEqual(logic.shouldShowAnnouncement(a, null), true);
+  assert.strictEqual(logic.shouldShowAnnouncement(a, '2026-12-whats-coming'), false);
+  assert.strictEqual(logic.shouldShowAnnouncement(a, 'an-older-one'), true);
+  assert.strictEqual(logic.shouldShowAnnouncement(null, null), false);
+});
+
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail === 0 ? 0 : 1);

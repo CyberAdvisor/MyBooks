@@ -2,6 +2,8 @@
 <html lang="en">
 <head>
 <meta charset="UTF-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' https: data:; connect-src 'self' https://openlibrary.org https://covers.openlibrary.org; object-src 'none'; base-uri 'self'; form-action 'self'">
+<meta name="referrer" content="strict-origin-when-cross-origin">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1">
 <title>Book Library</title>
 <link rel="stylesheet" href="style.css">
@@ -15,7 +17,7 @@
       <div class="navbar-title-row" id="libraryMainNav">
         <h1><span id="libraryTitle">Library</span><span class="version-label" id="libraryVersion"></span></h1>
       </div>
-      <div class="navbar-title-row" id="libraryDrilldownNav" style="display:none;">
+      <div class="navbar-title-row start-hidden" id="libraryDrilldownNav">
         <button class="nav-back" id="libraryDrilldownBackBtn">‹ Back</button>
         <span class="nav-title" id="libraryDrilldownTitle"></span>
       </div>
@@ -30,6 +32,15 @@
         <input id="searchInput" type="text" placeholder="Search books">
       </div>
     </div>
+    <div class="announcement" id="announcement" role="status" hidden>
+      <svg class="announcement-icon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9z"/></svg>
+      <div class="announcement-body">
+        <div class="announcement-title" id="announcementTitle"></div>
+        <div class="announcement-text" id="announcementText"></div>
+        <a class="announcement-link" id="announcementLink" target="_blank" rel="noopener"></a>
+      </div>
+      <button class="announcement-dismiss" id="announcementDismiss" aria-label="Dismiss announcement">&times;</button>
+    </div>
     <div id="listContent"></div>
   </div>
 
@@ -40,19 +51,19 @@
         <button class="nav-back" id="detailBackBtn">‹ Library</button>
         <button class="nav-icon-btn" id="editEnterBtn">Edit</button>
       </div>
-      <div class="navbar-title-row" id="editNavRow" style="display:none;">
+      <div class="navbar-title-row start-hidden" id="editNavRow">
         <button class="nav-cancel" id="editCancelBtn">Cancel</button>
         <span class="nav-title">Edit Book</span>
         <button class="nav-done" id="editDoneBtn">Done</button>
       </div>
-      <div class="navbar-title-row" id="previewNavRow" style="display:none;">
+      <div class="navbar-title-row start-hidden" id="previewNavRow">
         <button class="nav-back" id="previewBackBtn">‹ Matches</button>
         <button class="nav-done" id="previewAddBtn">Add</button>
       </div>
-      <div class="navbar-title-row" id="refreshMatchesNavRow" style="display:none;">
+      <div class="navbar-title-row start-hidden" id="refreshMatchesNavRow">
         <button class="nav-cancel" id="refreshMatchesCancelBtn">Cancel</button>
         <span class="nav-title">Choose a Match</span>
-        <span style="width:52px;"></span>
+        <span class="nav-spacer"></span>
       </div>
     </div>
 
@@ -75,9 +86,9 @@
       </div>
     </div>
 
-    <div id="refreshMatchesList" class="field-group" style="display:none;"></div>
+    <div id="refreshMatchesList" class="field-group start-hidden"></div>
 
-    <div id="editModeBlock" style="display:none;">
+    <div id="editModeBlock" class="start-hidden">
       <div class="detail-hero">
         <div class="detail-cover editable" id="editCover" tabindex="0"></div>
         <div class="cover-edit-actions">
@@ -131,7 +142,7 @@
   <div id="importView" class="view">
     <div class="navbar"><div class="navbar-title-row"><h1>Import</h1></div></div>
     <div class="section-note">Import books from a CSV file (columns: title, author, status, synopsis, source, category, series, seriesNumber, rating, notes). Duplicate title+author pairs are skipped automatically.</div>
-    <label class="big-button" for="csvFileInput" style="display:block; text-align:center;">Choose CSV File</label>
+    <label class="big-button" for="csvFileInput">Choose CSV File</label>
     <input type="file" id="csvFileInput" accept=".csv,text/csv">
     <div id="importRecap"></div>
   </div>
@@ -142,8 +153,8 @@
     <div class="section-note">Data is stored only in this browser. Back up regularly, especially before clearing browser data.</div>
     <button class="big-button" id="backupNowBtn">Backup Now (Download)</button>
 
-    <div class="section-note" style="margin-top:16px;">Restoring replaces all current data with the contents of the chosen backup file.</div>
-    <label class="big-button secondary" for="restoreFileInput" style="display:block; text-align:center;">Restore from Backup File</label>
+    <div class="section-note spaced">Restoring replaces all current data with the contents of the chosen backup file.</div>
+    <label class="big-button secondary" for="restoreFileInput">Restore from Backup File</label>
     <input type="file" id="restoreFileInput" accept="application/json">
   </div>
 
@@ -169,29 +180,12 @@
 
 </div>
 
-<script src="js/logic.js?v=1.5"></script>
-<script src="js/db.js?v=1.5"></script>
-<script src="js/api.js?v=1.5"></script>
-<script src="js/csv.js?v=1.5"></script>
-<script src="js/rating.js?v=1.5"></script>
-<script src="js/app.js?v=1.5"></script>
+<script src="js/logic.js?v=1.6.0"></script>
+<script src="js/db.js?v=1.6.0"></script>
+<script src="js/api.js?v=1.6.0"></script>
+<script src="js/csv.js?v=1.6.0"></script>
+<script src="js/rating.js?v=1.6.0"></script>
+<script src="js/app.js?v=1.6.0"></script>
 
-<!-- Default Statcounter code for My Books Tracker
-https://mybooks.fyi/mybooks/ -->
-<script type="text/javascript">
-var sc_project=13340858; 
-var sc_invisible=1; 
-var sc_security="feb645f2"; 
-</script>
-<script type="text/javascript"
-src="https://www.statcounter.com/counter/counter.js"
-async></script>
-<noscript><div class="statcounter"><a title="Web Analytics"
-href="https://statcounter.com/" target="_blank"><img
-class="statcounter"
-src="https://c.statcounter.com/13340858/0/feb645f2/1/"
-alt="Web Analytics"
-referrerPolicy="no-referrer-when-downgrade"></a></div></noscript>
-<!-- End of Statcounter Code -->
 </body>
 </html>

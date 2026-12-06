@@ -209,11 +209,33 @@ function booksByCategory(books, categoryName) {
   return books.filter(matchesCategory).sort((a, b) => (a.title || '').localeCompare(b.title || ''));
 }
 
+/**
+ * True when the app is running inside another page's frame. The app then
+ * refuses to start, since GitHub Pages can't send a frame-ancestors header
+ * (clickjacking protection has to be done in code).
+ */
+function isFramed(win) {
+  try {
+    return win.top !== win.self;
+  } catch (e) {
+    return true; // a cross-origin parent makes win.top unreadable: framed
+  }
+}
+
+/**
+ * Whether to show an announcement banner: there is one, and this browser
+ * hasn't dismissed that announcement (by its id) already. A new id shows
+ * again even if an older one was dismissed.
+ */
+function shouldShowAnnouncement(announcement, dismissedId) {
+  return Boolean(announcement && announcement.id && announcement.id !== dismissedId);
+}
+
 const logicExports = {
   STATUS_ORDER, filterBooks, groupBooksByStatus,
   buildAuthorsIndex, buildCategoriesIndex, buildSeriesIndex,
   booksByAuthor, booksByCategory, booksBySeries,
-  getStatusQuickAction,
+  getStatusQuickAction, isFramed, shouldShowAnnouncement,
 };
 
 if (typeof module !== 'undefined' && module.exports) {

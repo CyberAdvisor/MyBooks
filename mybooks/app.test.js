@@ -71,6 +71,36 @@ await test('Library title shows the app version, small and next to the heading',
   assert.match(d.getElementById('libraryVersion').textContent, /^v\d/);
 });
 
+await test('announcement banner shows until dismissed, and stays dismissed in this browser', async () => {
+  const window = await createApp();
+  const d = window.document;
+  const banner = d.getElementById('announcement');
+  assert.strictEqual(banner.hidden, false);
+  assert.strictEqual(d.getElementById('announcementLink').getAttribute('href'), 'https://mybooks.fyi/#whats-coming');
+  assert.strictEqual(d.getElementById('announcementLink').getAttribute('rel'), 'noopener');
+  d.getElementById('announcementDismiss').click();
+  assert.strictEqual(banner.hidden, true);
+  assert.strictEqual(window.localStorage.getItem('book_library_dismissed_announcement'), '2026-12-whats-coming');
+  window.renderAnnouncement();
+  assert.strictEqual(banner.hidden, true);
+});
+
+await test('pages carry a Content Security Policy and load nothing inline or from other sites', async () => {
+  const landing = fs.readFileSync(path.join(APP_DIR, '..', 'index.html'), 'utf8');
+  for (const [name, html] of [['app', HTML], ['landing', landing]]) {
+    const csp = (html.match(/<meta http-equiv="Content-Security-Policy" content="([^"]+)"/) || [])[1];
+    assert.ok(csp, name + ': no CSP meta tag');
+    assert.match(csp, /default-src 'self'/, name);
+    assert.doesNotMatch(csp, /unsafe-inline|unsafe-eval/, name);
+    assert.doesNotMatch(html, /<script(?![^>]*\ssrc="js\/)[^>]*>/, name + ': inline or third-party <script>');
+    assert.doesNotMatch(html, /\sstyle="/, name + ': style="" attribute');
+    assert.doesNotMatch(html, /<style[\s>]/, name + ': <style> block');
+    assert.doesNotMatch(html, /\s(src|href)="https?:\/\/(?!openlibrary\.org|github\.com|ko-fi\.com|mybooks\.fyi)/, name + ': resource from another site');
+  }
+  const appJs = fs.readFileSync(path.join(APP_DIR, 'js', 'app.js'), 'utf8');
+  assert.doesNotMatch(appJs, /style="/, 'app.js renders a style="" attribute');
+});
+
 // ---------- Add Book: search -> preview -> add/cancel ----------
 
 await test('search renders match candidates and clicking one opens a read-only preview (nothing saved yet)', async () => {
@@ -89,6 +119,9 @@ await test('search renders match candidates and clicking one opens a read-only p
 
   const items = d.querySelectorAll('#addMatchResults .match-item');
   assert.strictEqual(items.length, 2);
+  // Covers are set through the CSSOM (the CSP forbids style="" attributes)
+  assert.strictEqual(items[0].querySelector('.cover').style.backgroundImage, 'url("https://covers.example/1.jpg")');
+  assert.strictEqual(items[1].querySelector('.cover').style.backgroundImage, '');
 
   items[0].dispatchEvent(new window.Event('click', { bubbles: true }));
   await wait();
