@@ -256,3 +256,28 @@ body {
 .tab.active { color: var(--blue); }
 
 input[type="file"] { display: none; }
+
+/* ---------- Start-up visibility and small layout helpers ----------
+   These replace style="" attributes, which the Content Security Policy
+   forbids. app.js sets element.style.display later, which overrides them. */
+.start-hidden { display: none; }
+.nav-spacer { width: 52px; }
+.section-note.spaced { margin-top: 16px; }
+
+/* ---------- Announcement banner (top of the Library) ---------- */
+.announcement {
+  display: flex; gap: 10px; align-items: flex-start;
+  margin: 0 16px 12px; padding: 12px 8px 12px 14px;
+  background: var(--card); border-radius: 12px;
+}
+.announcement[hidden] { display: none; }
+.announcement-icon { flex: none; color: var(--blue); margin-top: 1px; }
+.announcement-body { flex: 1; font-size: 15px; line-height: 1.4; }
+.announcement-title { font-weight: 600; color: var(--label); }
+.announcement-text { font-size: 14px; color: var(--secondary-label); margin-top: 2px; }
+.announcement-link { display: inline-block; margin-top: 6px; color: var(--blue); text-decoration: none; }
+.announcement-dismiss {
+  flex: none; width: 44px; height: 44px; margin: -10px -4px -10px 0;
+  background: none; border: none; color: var(--secondary-label);
+  font-size: 24px; line-height: 1; cursor: pointer; font-family: inherit;
+}

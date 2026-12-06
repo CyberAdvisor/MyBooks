@@ -47,7 +47,7 @@ jobs:
       - name: Build site folder
         run: |
           mkdir -p _site/mybooks
-          cp index.html _site/
+          cp index.html site.css _site/
           cp -R images _site/
           cp -R mybooks/index.html mybooks/style.css mybooks/js mybooks/sample-import.csv _site/mybooks/
       - uses: actions/configure-pages@45bfe0192ca1faeb007ade9deae92b16b8254a0d # v6.0.0

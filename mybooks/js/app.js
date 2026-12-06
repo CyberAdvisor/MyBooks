@@ -8,13 +8,34 @@
  * the modules above, where they're covered by the Node test suite.
  */
 
+// Refuse to run inside another site's frame (clickjacking): GitHub Pages
+// can't send a frame-ancestors header, so this stands in for it. It runs
+// first, before anything touches storage, and the throw stops the rest of
+// this file from loading. (Scripts load at the end of <body>, so it exists.)
+if (logic.isFramed(window)) {
+  document.body.textContent = 'MyBooks can\'t run inside another page. Open mybooks.fyi/mybooks/ directly.';
+  throw new Error('MyBooks is inside a frame; not starting.');
+}
+
 // Change this to personalize the heading shown at the top of the Library view
 // (e.g. "John's Library"). Leave as 'Library' for the default.
 const LIBRARY_NAME = 'Library';
 
 // App version, shown small and light next to the Library title. Bump it,
 // every ?v= in index.html and CHANGELOG.md together on every release.
-const APP_VERSION = 'v1.5';
+const APP_VERSION = 'v1.6.0';
+
+// The announcement shown at the top of the Library until dismissed. Give a
+// new announcement a new id so it shows again for people who dismissed the
+// last one; set ANNOUNCEMENT to null to show none.
+const ANNOUNCEMENT = {
+  id: '2026-12-whats-coming',
+  title: 'MyBooks is getting new features',
+  text: 'A built-in EPUB reader, offline use, and sync between your devices.',
+  linkText: "See what's coming",
+  url: 'https://mybooks.fyi/#whats-coming',
+};
+const ANNOUNCEMENT_DISMISSED_KEY = 'book_library_dismissed_announcement';
 
 const COLLAPSE_STATE_KEY = 'book_library_collapsed_sections';
 const RATING_OPTIONS = [1, 2, 3, 4, 5];
@@ -419,6 +440,16 @@ function slug(s) {
   return s.toLowerCase().replace(/\s+/g, '-');
 }
 
+/**
+ * Shows a cover URL (https or data:) as an element's background. Set through
+ * the CSSOM rather than an inline style attribute, so the Content Security Policy
+ * can forbid inline styles, and quoted with JSON.stringify so a URL can't
+ * break out of url().
+ */
+function setCoverImage(el, url) {
+  if (el && url) el.style.backgroundImage = `url(${JSON.stringify(url)})`;
+}
+
 function escapeHtml(str) {
   const div = document.createElement('div');
   div.textContent = str;
@@ -441,7 +472,7 @@ async function renderDetailView() {
 
   const hero = document.getElementById('detailHero');
   hero.innerHTML = `
-    <div class="detail-cover" style="${book.coverUrl ? `background-image:url('${book.coverUrl}')` : ''}"></div>
+    <div class="detail-cover"></div>
     <div class="detail-title">${escapeHtml(book.title || 'Untitled')}</div>
     <div class="detail-author">${escapeHtml(book.author || 'Unknown author')}</div>
     <div class="detail-badges">
@@ -449,6 +480,7 @@ async function renderDetailView() {
       ${book.rating ? rating.buildStarsHtml(book.rating) : ''}
     </div>
   `;
+  setCoverImage(hero.querySelector('.detail-cover'), book.coverUrl);
 
   document.getElementById('detailFields').innerHTML = `
     <div class="field-row"><span class="field-label">Series</span><span class="field-value">${book.series ? escapeHtml(book.series) + (book.seriesNumber ? ' #' + escapeHtml(String(book.seriesNumber)) : '') : '—'}</span></div>
@@ -719,13 +751,14 @@ function renderRefreshMatchesList(matches) {
     const item = document.createElement('div');
     item.className = 'match-item';
     item.innerHTML = `
-      <div class="cover" style="${match.coverUrl ? `background-image:url('${match.coverUrl}')` : ''}"></div>
+      <div class="cover"></div>
       <div class="match-text">
         <div class="match-title">${escapeHtml(match.title)}</div>
         <div class="match-author">${escapeHtml(match.author)}</div>
         <div class="match-source-tag">via Open Library</div>
       </div>
     `;
+    setCoverImage(item.querySelector('.cover'), match.coverUrl);
     item.addEventListener('click', () => openRefreshPreview(idx));
     container.appendChild(item);
   });
@@ -810,13 +843,14 @@ async function searchAddMatches() {
     const item = document.createElement('div');
     item.className = 'match-item';
     item.innerHTML = `
-      <div class="cover" style="${match.coverUrl ? `background-image:url('${match.coverUrl}')` : ''}"></div>
+      <div class="cover"></div>
       <div class="match-text">
         <div class="match-title">${escapeHtml(match.title)}</div>
         <div class="match-author">${escapeHtml(match.author)}</div>
         <div class="match-source-tag">via Open Library</div>
       </div>
     `;
+    setCoverImage(item.querySelector('.cover'), match.coverUrl);
     item.addEventListener('click', () => openMatchPreview(idx));
     resultsEl.appendChild(item);
   });
@@ -845,10 +879,11 @@ async function openMatchPreview(idx) {
  */
 function renderMatchPreview(match) {
   document.getElementById('detailHero').innerHTML = `
-    <div class="detail-cover" style="${match.coverUrl ? `background-image:url('${match.coverUrl}')` : ''}"></div>
+    <div class="detail-cover"></div>
     <div class="detail-title">${escapeHtml(match.title || 'Untitled')}</div>
     <div class="detail-author">${escapeHtml(match.author || 'Unknown author')}</div>
   `;
+  setCoverImage(document.querySelector('#detailHero .detail-cover'), match.coverUrl);
 
   document.getElementById('detailFields').innerHTML = `
     <div class="field-row"><span class="field-label">Category</span><span class="field-value">${match.category ? escapeHtml(match.category) : '—'}</span></div>
@@ -1024,6 +1059,8 @@ function wireEvents() {
   document.getElementById('tabImport').addEventListener('click', () => showView('importView'));
   document.getElementById('tabBackup').addEventListener('click', () => showView('backupView'));
 
+  document.getElementById('announcementDismiss').addEventListener('click', dismissAnnouncement);
+
   // Search
   document.getElementById('searchInput').addEventListener('input', (e) => {
     state.searchQuery = e.target.value;
@@ -1113,12 +1150,35 @@ async function migrateLegacyArraySource() {
 
 let appInitialized = false;
 
+/** Shows the announcement banner unless this browser has dismissed it. */
+function renderAnnouncement() {
+  const banner = document.getElementById('announcement');
+  let dismissedId = null;
+  try { dismissedId = localStorage.getItem(ANNOUNCEMENT_DISMISSED_KEY); } catch (e) { /* storage blocked: show it */ }
+  if (!logic.shouldShowAnnouncement(ANNOUNCEMENT, dismissedId)) {
+    banner.hidden = true;
+    return;
+  }
+  document.getElementById('announcementTitle').textContent = ANNOUNCEMENT.title;
+  document.getElementById('announcementText').textContent = ANNOUNCEMENT.text;
+  const link = document.getElementById('announcementLink');
+  link.textContent = ANNOUNCEMENT.linkText;
+  link.href = ANNOUNCEMENT.url;
+  banner.hidden = false;
+}
+
+function dismissAnnouncement() {
+  try { localStorage.setItem(ANNOUNCEMENT_DISMISSED_KEY, ANNOUNCEMENT.id); } catch (e) { /* hides for this visit only */ }
+  document.getElementById('announcement').hidden = true;
+}
+
 async function init() {
   if (appInitialized) return; // guard against duplicate DOMContentLoaded firings
   appInitialized = true;
 
   document.getElementById('libraryTitle').textContent = LIBRARY_NAME;
   document.getElementById('libraryVersion').textContent = APP_VERSION;
+  renderAnnouncement();
   wireEvents();
   try {
     await migrateLegacyArraySource();
