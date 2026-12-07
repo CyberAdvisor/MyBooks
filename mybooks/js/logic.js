@@ -29,22 +29,6 @@ function normalizeStatus(value) {
   return LEGACY_STATUS_MAP[key] || null;
 }
 
-/**
- * The action offered for a status, on its Library row and as the big button
- * on its Book page: what it says and what status it sets. Read and Wanted
- * get none.
- */
-const STATUS_ACTIONS = {
-  'Reading': { label: 'Mark Read', nextStatus: 'Read' },
-  'Next Up': { label: 'Read Now', nextStatus: 'Reading' },
-  'Unread': { label: 'Next Up', nextStatus: 'Next Up' },
-};
-
-/** Returns the action { label, nextStatus } for a status, or null if it gets none. */
-function getStatusAction(status) {
-  return STATUS_ACTIONS[status] || null;
-}
-
 const FIND_FIELDS = ['title', 'author', 'series', 'category', 'source', 'synopsis', 'notes'];
 
 /**
@@ -280,7 +264,7 @@ function isHomeScreenApp(win) {
 }
 
 const logicExports = {
-  STATUS_ORDER, normalizeStatus, getStatusAction, filterBooks, groupBooksByStatus,
+  STATUS_ORDER, normalizeStatus, filterBooks, groupBooksByStatus,
   buildValueList, buildAuthorsIndex, buildCategoriesIndex, buildSeriesIndex, canonicalValue,
   booksByAuthor, booksByCategory, booksBySeries,
   isFramed, shouldShowAnnouncement, isHomeScreenApp,

@@ -1,7 +1,7 @@
 /**
  * logic.test.js
  * Plain Node unit tests for the pure, DOM/fetch-free modules: logic.js,
- * records.js, csv.js, rating.js, the service worker's rules (sw.js), and the parsing/selection functions in api.js (the
+ * records.js, epubs.js (its page clean-up needs a DOM: app.test.js), csv.js, rating.js, the service worker's rules (sw.js), and the parsing/selection functions in api.js (the
  * functions in api.js that hit the network are exercised separately, as
  * part of the user flows in app.test.js, with fetch mocked out).
  *
@@ -14,6 +14,7 @@ const csv = require('./js/csv.js');
 const rating = require('./js/rating.js');
 const api = require('./js/api.js');
 const records = require('./js/records.js');
+const epubs = require('./js/epubs.js');
 const sw = require('./sw.js');
 
 let pass = 0, fail = 0;
@@ -178,18 +179,6 @@ test('booksByCategory: "Uncategorized" is a virtual bucket, not a literal string
   ];
   const result = logic.booksByCategory(books, 'Uncategorized');
   assert.deepStrictEqual(result.map((b) => b.title), ['Apple', 'Zebra']);
-});
-
-test('getStatusAction: Reading -> Mark Read, Next Up -> Read Now (Reading), Unread -> Next Up', () => {
-  assert.deepStrictEqual(logic.getStatusAction('Reading'), { label: 'Mark Read', nextStatus: 'Read' });
-  assert.deepStrictEqual(logic.getStatusAction('Next Up'), { label: 'Read Now', nextStatus: 'Reading' });
-  assert.deepStrictEqual(logic.getStatusAction('Unread'), { label: 'Next Up', nextStatus: 'Next Up' });
-});
-
-test('getStatusAction: Read, Wanted, and unrecognized statuses get none', () => {
-  assert.strictEqual(logic.getStatusAction('Read'), null);
-  assert.strictEqual(logic.getStatusAction('Wanted'), null);
-  assert.strictEqual(logic.getStatusAction('To Read'), null);
 });
 
 test('STATUS_ORDER: Reading, Next Up, Read, Unread, Wanted', () => {
@@ -453,7 +442,9 @@ test('sw: appFiles lists the page, styles, every script, manifest, icons and the
   const files = sw.appFiles('v1.7.2');
   assert.strictEqual(files[0], './');
   assert.ok(files.includes('style.css?v=1.7.2'));
-  ['logic', 'records', 'db', 'api', 'csv', 'rating', 'app'].forEach((n) => assert.ok(files.includes(`js/${n}.js?v=1.7.2`), n));
+  ['logic', 'records', 'epubs', 'db', 'api', 'csv', 'rating', 'app', 'reader'].forEach((n) => assert.ok(files.includes(`js/${n}.js?v=1.7.2`), n));
+  assert.ok(files.includes('reader.html'));
+  ['view', 'epub', 'epubcfi', 'paginator', 'vendor/zip'].forEach((n) => assert.ok(files.includes(`js/foliate/${n}.js`), n + ', without ?v= as the modules import it'));
   ['manifest.webmanifest', 'sample-import.csv', 'icons/icon-180.png', 'icons/icon-192.png', 'icons/icon-512.png'].forEach((f) => assert.ok(files.includes(f), f));
 });
 
@@ -474,6 +465,104 @@ test('sw: routeFor: opening the app, its files, covers from other https sites, e
   assert.strictEqual(sw.routeFor(req('http://covers.example/1.jpg', { destination: 'image' }), scope), 'network', 'not https');
   assert.strictEqual(sw.routeFor(req('https://openlibrary.org/search.json?title=Dune', { mode: 'cors' }), scope), 'network');
   assert.strictEqual(sw.routeFor(req(scope + 'js/app.js', { method: 'POST' }), scope), 'network');
+  assert.strictEqual(sw.routeFor(req(scope + 'reader.html?book=3', { mode: 'navigate' }), scope), 'page');
+});
+
+test('sw: pageFor: the reader is answered with the reader page, anything else with the Library', () => {
+  const scope = 'https://example.github.io/mybooks-next/mybooks/';
+  assert.strictEqual(sw.pageFor(scope + 'reader.html?book=3'), 'reader.html');
+  assert.strictEqual(sw.pageFor(scope + '#book=3'), './');
+  assert.strictEqual(sw.pageFor(scope + 'index.html'), './');
+});
+
+// ---------- epubs.js ----------
+
+const HASH = 'a'.repeat(64);
+
+test('epubs: epubState is here only when this device holds the linked file', () => {
+  const book = { epubName: 'd.epub', epubSize: 1, epubHash: HASH };
+  assert.strictEqual(epubs.epubState(book, { blob: {}, hash: HASH }), 'here');
+  assert.strictEqual(epubs.epubState(book, { blob: true, hash: HASH }), 'here', 'an index entry (no file loaded) counts');
+  assert.strictEqual(epubs.epubState(book, { blob: {}, hash: 'b'.repeat(64) }), 'away', 'another file is not the linked one');
+  assert.strictEqual(epubs.epubState(book, { blob: null, hash: HASH }), 'away', 'a position without its file');
+  assert.strictEqual(epubs.epubState(book, null), 'away');
+  assert.strictEqual(epubs.epubState({ epubHash: '' }, { blob: {}, hash: HASH }), 'none');
+});
+
+test('epubs: bookActions: Read Now opens the reader only with the EPUB here; Reading gets both on its page', () => {
+  const labels = (list) => list.map((a) => `${a.label}>${a.nextStatus || '-'}${a.opens ? ' opens' : ''}`);
+  assert.deepStrictEqual(labels(epubs.bookActions('Reading', true, 'page')), ['Read Now>- opens', 'Mark Read>Read']);
+  assert.deepStrictEqual(labels(epubs.bookActions('Reading', true, 'row')), ['Read Now>- opens']);
+  assert.deepStrictEqual(labels(epubs.bookActions('Reading', false, 'page')), ['Mark Read>Read']);
+  assert.deepStrictEqual(labels(epubs.bookActions('Next Up', true, 'row')), ['Read Now>Reading opens']);
+  assert.deepStrictEqual(labels(epubs.bookActions('Next Up', false, 'row')), ['Read Now>Reading']);
+  assert.deepStrictEqual(labels(epubs.bookActions('Unread', true, 'page')), ['Next Up>Next Up']);
+  ['Read', 'Wanted', 'To Read'].forEach((s) => assert.deepStrictEqual(epubs.bookActions(s, true, 'page'), [], s));
+});
+
+test('epubs: progress and foot lines, sizes', () => {
+  assert.strictEqual(epubs.progressLabel({ fraction: 0.423, chapter: 'Chapter 12' }), '42% · Chapter 12');
+  assert.strictEqual(epubs.progressLabel({ fraction: 1, chapter: '' }), '100%');
+  assert.strictEqual(epubs.progressLabel({ fraction: null }), '');
+  assert.strictEqual(epubs.progressLabel(null), '');
+  assert.strictEqual(epubs.footLabel('Chapter 1', 0.03), 'Chapter 1 · 3%');
+  assert.strictEqual(epubs.footLabel('', 0.5), '50%');
+  assert.deepStrictEqual([epubs.formatSize(740000), epubs.formatSize(8100000), epubs.formatSize(10)], ['740 KB', '8.1 MB', '1 KB']);
+});
+
+test('epubs: looksLikeEpub wants a zip whose first entry says application/epub+zip', () => {
+  const bytes = (text) => Uint8Array.from(Buffer.from(text, 'latin1'));
+  const epub = 'PK\u0003\u0004' + '\u0000'.repeat(26) + 'mimetypeapplication/epub+zip' + 'rest of the book';
+  assert.strictEqual(epubs.looksLikeEpub(bytes(epub)), true);
+  assert.strictEqual(epubs.looksLikeEpub(bytes(epub).buffer), true, 'an ArrayBuffer too');
+  assert.strictEqual(epubs.looksLikeEpub(bytes('PK\u0003\u0004' + '\u0000'.repeat(26) + 'mimetypeapplication/zip' + 'x'.repeat(30))), false, 'another kind of zip');
+  assert.strictEqual(epubs.looksLikeEpub(bytes('%PDF-1.7' + 'x'.repeat(80))), false);
+  assert.strictEqual(epubs.isLinkedFile({ epubHash: HASH }, HASH), true);
+  assert.strictEqual(epubs.isLinkedFile({ epubHash: '' }, ''), false);
+});
+
+test('epubs: reader settings: unknown values become defaults; font size steps stay in range', () => {
+  assert.deepStrictEqual(epubs.normalizeReaderSettings(null), epubs.READER_DEFAULTS);
+  const s = epubs.normalizeReaderSettings({ theme: 'dark', fontSize: 99, font: 'comic', columns: 'one' });
+  assert.deepStrictEqual([s.theme, s.fontSize, s.font, s.columns], ['dark', 18, 'book', 'one']);
+  assert.strictEqual(epubs.stepFontSize(18, 1), 20);
+  assert.strictEqual(epubs.stepFontSize(32, 1), 32);
+  assert.strictEqual(epubs.stepFontSize(14, -1), 14);
+});
+
+test('epubs: readerCss and readerLayout follow each setting', () => {
+  const css = (over) => epubs.readerCss(Object.assign({}, epubs.READER_DEFAULTS, over))[1];
+  assert.match(css({}), /font-size: 18px/);
+  assert.match(css({}), /background: #FBFAF7/);
+  assert.doesNotMatch(css({}), /font-family/, 'Book keeps the book\'s own fonts');
+  assert.match(css({ theme: 'dark' }), /background: #000000/);
+  assert.match(css({ font: 'sans' }), /font-family: -apple-system/);
+  assert.match(css({ spacing: 'loose' }), /line-height: 1.75/);
+  assert.match(css({ paragraphs: 'indented' }), /text-indent: 1.5em/);
+  assert.match(css({ paragraphs: 'spaced' }), /margin-bottom: 0.9em/);
+  assert.doesNotMatch(css({}), /text-indent/, 'Book\'s own paragraphs are left alone');
+  assert.match(css({ justify: 'off' }), /text-align: start/);
+  assert.match(epubs.readerCss({ theme: 'dark' })[0], /color-scheme: dark/);
+  assert.deepStrictEqual(epubs.readerLayout({ margins: 'wide', columns: 'one' }), { margin: '64px', gap: '10%', 'max-column-count': '1' });
+  assert.strictEqual(epubs.readerLayout({})['max-column-count'], '2');
+});
+
+test('records: the EPUB link is checked in backups and restored; a version-2 file without it still restores', () => {
+  const linked = v2Book({ epubName: 'dune.epub', epubSize: 1234, epubHash: HASH });
+  const parsed = records.parseBackup(v2File([linked]));
+  assert.deepStrictEqual([parsed.books[0].epubName, parsed.books[0].epubSize, parsed.books[0].epubHash], ['dune.epub', 1234, HASH]);
+  const plain = records.parseBackup(v2File([v2Book()]));
+  assert.deepStrictEqual([plain.books[0].epubName, plain.books[0].epubSize, plain.books[0].epubHash], ['', null, '']);
+  const refused = (book, pattern) => assert.throws(() => records.parseBackup(v2File([book])), (e) => e instanceof records.BackupError && pattern.test(e.message));
+  refused(v2Book({ epubName: 'd.epub', epubSize: 1, epubHash: 'nope' }), /EPUB fingerprint/);
+  refused(v2Book({ epubName: 'd.epub', epubSize: -1, epubHash: HASH }), /EPUB size/);
+  refused(v2Book({ epubName: '', epubSize: 1, epubHash: HASH }), /EPUB link is incomplete/);
+
+  const local = [Object.assign({ id: 1 }, v2Book({ modifiedAt: '2026-11-01T00:00:00.000Z' }))];
+  const { puts, counts } = records.mergeBackup(local, parsed, NOW, makeUid);
+  assert.strictEqual(counts.updated, 1, 'a link added on another device is a change');
+  assert.strictEqual(puts[0].epubHash, HASH);
+  assert.ok(records.sameContent(v2Book(), Object.assign(v2Book(), { epubName: '', epubSize: null, epubHash: '' })), 'a book stored before the link fields equals one with them empty');
 });
 
 console.log(`\n${pass} passed, ${fail} failed`);

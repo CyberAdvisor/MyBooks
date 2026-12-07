@@ -4,7 +4,7 @@
  * without a connection, and keeps each cover image once it has been shown.
  *
  * - The app's files live in a cache named after the version
- *   (`mybooks-v1.7.2`); a new version fills its own cache, then waits until
+ *   (`mybooks-v1.8.0`); a new version fills its own cache, then waits until
  *   the app says "go" (Restart on the update bar). It never takes over by
  *   itself. Older version caches are deleted when it takes over.
  * - Covers (images from other https sites) live in `mybooks-covers`, which
@@ -18,10 +18,16 @@
  * The rules below are plain functions, exported for the Node tests.
  */
 
-const VERSION = 'v1.7.2';
+const VERSION = 'v1.8.0';
 const CACHE_PREFIX = 'mybooks-';
 const COVERS_CACHE = CACHE_PREFIX + 'covers';
-const SCRIPTS = ['logic', 'records', 'db', 'api', 'csv', 'rating', 'app'];
+const SCRIPTS = ['logic', 'records', 'epubs', 'db', 'api', 'csv', 'rating', 'app', 'reader'];
+// The pinned foliate-js files the reader imports (js/foliate/PINNED.md);
+// they are asked for without ?v=, as the modules import each other.
+const FOLIATE = ['view', 'epub', 'epubcfi', 'paginator', 'fixed-layout', 'progress', 'overlayer', 'text-walker', 'vendor/zip']
+  .map((name) => `js/foliate/${name}.js`);
+// The pages My Books opens: the Library and the reader.
+const PAGES = ['./', 'reader.html'];
 const ICONS = ['icons/icon-180.png', 'icons/icon-192.png', 'icons/icon-512.png'];
 
 /** The cache that holds a version's app files. */
@@ -29,12 +35,17 @@ function appCacheName(version) {
   return CACHE_PREFIX + version;
 }
 
-/** The app's files for a version, as index.html asks for them (same ?v=). */
+/** The app's files for a version, as its pages ask for them (same ?v=). */
 function appFiles(version) {
   const v = '?v=' + version.replace(/^v/, '');
-  return ['./', 'style.css' + v]
+  return PAGES.concat(['style.css' + v])
     .concat(SCRIPTS.map((name) => `js/${name}.js${v}`))
-    .concat(['manifest.webmanifest', 'sample-import.csv'], ICONS);
+    .concat(FOLIATE, ['manifest.webmanifest', 'sample-import.csv'], ICONS);
+}
+
+/** The cached page that answers opening `url`: the reader, or else the Library. */
+function pageFor(url) {
+  return /\/reader\.html$/.test(new URL(url).pathname) ? 'reader.html' : './';
 }
 
 /** Caches to delete once a version takes over: older versions' app files. */
@@ -44,7 +55,7 @@ function cachesToDelete(names, version) {
 
 /**
  * How a request is answered:
- *   'page'    - opening My Books: the cached page
+ *   'page'    - opening My Books or its reader: the cached page (pageFor)
  *   'app'     - one of the app's own files: cached, else the network
  *   'cover'   - an image from another https site: kept once shown
  *   'network' - anything else, left to the browser
@@ -59,7 +70,7 @@ function routeFor(request, scope) {
   return 'network';
 }
 
-const swExports = { VERSION, COVERS_CACHE, appCacheName, appFiles, cachesToDelete, routeFor };
+const swExports = { VERSION, COVERS_CACHE, appCacheName, appFiles, pageFor, cachesToDelete, routeFor };
 
 if (typeof module !== 'undefined' && module.exports) {
   module.exports = swExports;
@@ -88,7 +99,7 @@ if (typeof module !== 'undefined' && module.exports) {
 
   self.addEventListener('fetch', (event) => {
     const route = routeFor(event.request, self.registration.scope);
-    if (route === 'page') event.respondWith(fromCache(event.request, './'));
+    if (route === 'page') event.respondWith(fromCache(event.request, pageFor(event.request.url)));
     else if (route === 'app') event.respondWith(fromCache(event.request, event.request));
     else if (route === 'cover') event.respondWith(cover(event.request));
   });
@@ -96,7 +107,7 @@ if (typeof module !== 'undefined' && module.exports) {
   /** This version's cached copy, else the network. */
   async function fromCache(request, key) {
     const cache = await caches.open(APP_CACHE);
-    const hit = await cache.match(key, { ignoreSearch: key === './' });
+    const hit = await cache.match(key, { ignoreSearch: PAGES.includes(key) });
     return hit || fetch(request);
   }
 

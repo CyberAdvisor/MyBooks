@@ -1,7 +1,7 @@
 /**
  * app.js
  * DOM-facing application controller. Wires together db.js, records.js,
- * api.js, csv.js, rating.js and logic.js to render the screens and handle
+ * epubs.js, api.js, csv.js, rating.js and logic.js to render the screens and handle
  * what the user does.
  *
  * This file holds no business rules of its own beyond DOM wiring: filtering,
@@ -21,7 +21,7 @@ if (logic.isFramed(window)) {
 
 // App version, shown in the bottom bar and in Settings › About. Bump it,
 // every ?v= in index.html and CHANGELOG.md together on every release.
-const APP_VERSION = 'v1.7.2';
+const APP_VERSION = 'v1.8.0';
 
 // The announcement shown at the top of the Library until dismissed. Give a
 // new announcement a new id so it shows again for people who dismissed the
@@ -76,6 +76,8 @@ const state = {
   drilldownType: null,      // 'author' | 'category' | 'series', when listMode === 'drilldown'
   drilldownValue: null,     // the author/category/series name being viewed
   listsField: null,         // 'source' | 'category' on Settings › Lists
+  epubIndex: new Map(),     // bookId -> this device's EPUB copy, without its file (db.getEpubIndex)
+  epubPickFor: null,        // id of the book whose Find… / Add EPUB… picker is open
 };
 
 // ---------- Small DOM helpers ----------
@@ -193,6 +195,7 @@ async function goToLibrary() {
 async function renderListView() {
   updateLibraryNavBar();
   const allBooks = await db.getAllBooks();
+  state.epubIndex = await db.getEpubIndex();
   const container = $('listContent');
 
   if (allBooks.length === 0) {
@@ -336,7 +339,8 @@ function buildIndexRow(name, count, indexType, subtitle) {
 function buildBookRow(book) {
   const cover = el('div', { class: 'cover' });
   setCoverImage(cover, book.coverUrl);
-  const action = logic.getStatusAction(book.status);
+  const here = epubs.epubState(book, state.epubIndex.get(book.id)) === 'here';
+  const action = epubs.bookActions(book.status, here, 'row')[0];
   return el('div', { class: 'row', 'data-book-id': String(book.id) }, [
     cover,
     el('div', { class: 'row-text' }, [
@@ -351,12 +355,26 @@ function buildBookRow(book) {
       text: action.label,
       onclick: async (e) => {
         e.stopPropagation();
-        await db.updateBook(book.id, { status: action.nextStatus });
-        renderListView();
+        await runBookAction(book.id, action);
+        if (!action.opens) renderListView();
       },
     }) : null,
     el('span', { class: 'chev-right', text: '›', 'aria-hidden': 'true' }),
   ]);
+}
+
+/**
+ * A book's button (epubs.bookActions): sets its next Status, if any, then
+ * opens the reader when the button reads the book here.
+ */
+async function runBookAction(id, action) {
+  if (action.nextStatus) await db.updateBook(id, { status: action.nextStatus });
+  if (action.opens) openReader(id);
+}
+
+/** Opens the reader on a book's EPUB (reader.html; its ‹ My Books comes back to the Book page). */
+function openReader(id) {
+  location.assign(`reader.html?book=${id}`);
 }
 
 function toggleSection(status) {
@@ -381,24 +399,31 @@ function fieldRow(label, value) {
   ]);
 }
 
+const EPUB_STATE_TEXT = { here: 'On this device', away: 'Not on this device', none: 'No EPUB' };
+
 async function renderDetailView() {
   const book = await db.getBook(state.currentDetailId);
   if (!book) { await goToLibrary(); return; }
+  const copy = await db.getEpub(book.id);
+  const epubState = epubs.epubState(book, copy);
 
   setDetailMode('view');
   renderHero(book);
   $('detailStatusBadge').textContent = book.status;
 
-  const action = logic.getStatusAction(book.status);
-  fill($('detailBookActions'), [action ? el('button', {
-    class: 'book-action-btn',
-    id: 'bookActionBtn',
+  const actions = epubs.bookActions(book.status, epubState === 'here', 'page');
+  fill($('detailBookActions'), actions.map((action, i) => el('button', {
+    class: 'book-action-btn' + (i > 0 ? ' secondary' : ''),
+    'data-action': action.label,
     text: action.label,
     onclick: async () => {
-      await db.updateBook(state.currentDetailId, { status: action.nextStatus });
-      await renderDetailView();
+      await runBookAction(book.id, action);
+      if (!action.opens) await renderDetailView();
     },
-  }) : null]);
+  })));
+  const progress = epubState === 'none' ? '' : epubs.progressLabel(copy);
+  $('detailProgress').textContent = progress;
+  $('detailProgress').hidden = !progress;
 
   fill($('detailFields'), [
     fieldRow('Series', book.series ? book.series + (book.seriesNumber ? ` #${book.seriesNumber}` : '') : '—'),
@@ -406,12 +431,84 @@ async function renderDetailView() {
     fieldRow('Status', book.status),
     fieldRow('Rating', book.rating ? starsElement(book.rating) : '—'),
     fieldRow('Source', book.source || '—'),
+    epubRow(epubState),
     book.finished ? fieldRow('Finished', formatDate(book.finished)) : null,
   ]);
 
   $('detailSynopsis').textContent = book.synopsis || 'No synopsis.';
   $('detailNotes').textContent = book.notes || 'Tap Edit to add notes…';
   $('detailNotes').classList.toggle('empty', !book.notes);
+}
+
+/** The Book page's EPUB row: where the file is, and Find… or Add EPUB… when it isn't here. */
+function epubRow(epubState) {
+  const label = { away: 'Find…', none: 'Add EPUB…' }[epubState];
+  return el('div', { class: 'field-row', id: 'epubRow' }, [
+    el('span', { class: 'field-label', text: 'EPUB' }),
+    el('span', { class: 'field-value epub-value' }, [
+      el('span', { text: EPUB_STATE_TEXT[epubState] }),
+      label ? el('button', { class: 'inline-btn', id: 'epubPickBtn', text: label, onclick: () => pickEpubFor(state.currentDetailId) }) : null,
+    ]),
+  ]);
+}
+
+/** Find… / Add EPUB…: opens the file picker for this book. */
+function pickEpubFor(id) {
+  state.epubPickFor = id;
+  $('epubFileInput').click();
+}
+
+/**
+ * A file picked with Find… or Add EPUB…: checked to be an EPUB,
+ * fingerprinted, and kept on this device as the book's EPUB. A file other
+ * than the one already linked is kept only if the user says so.
+ */
+async function handleEpubPicked(event) {
+  const file = event.target.files[0];
+  event.target.value = ''; // allow picking the same file again
+  const id = state.epubPickFor;
+  if (!file || !id) return;
+  const bytes = await file.arrayBuffer();
+  if (!epubs.looksLikeEpub(bytes)) {
+    showSheet({ title: 'This file isn\'t an EPUB', body: [el('p', { text: `${file.name} can't be read as an EPUB book. Pick a file ending in .epub.` })], buttons: [{ label: 'OK' }] });
+    return;
+  }
+  const info = { name: file.name, size: file.size, hash: await epubs.fingerprint(bytes) };
+  const book = await db.getBook(id);
+  if (!book) return;
+  const keep = () => keepEpub(book, new Blob([bytes], { type: 'application/epub+zip' }), info);
+  if (book.epubHash && !epubs.isLinkedFile(book, info.hash)) {
+    showSheet({
+      title: 'This isn’t the linked file',
+      body: [
+        el('p', { text: `${info.name} is different from ${book.epubName}, the file linked to this book.` }),
+        el('p', { text: 'Use it anyway? Your reading position is kept where the new file allows.' }),
+      ],
+      buttons: [{ label: 'Use It Anyway', onClick: keep }, { label: 'Cancel', secondary: true }],
+    });
+    return;
+  }
+  await keep();
+}
+
+/** Keeps the EPUB on this device and links it to the book; says so plainly when there is no room. */
+async function keepEpub(book, blob, info) {
+  try {
+    await db.attachEpub(book.id, blob, info);
+  } catch (e) {
+    const noRoom = e && e.name === 'QuotaExceededError';
+    showSheet({
+      title: noRoom ? 'Not enough space' : 'This EPUB couldn’t be kept',
+      body: [el('p', {
+        text: noRoom
+          ? `This device has no room for ${book.title || 'this book'}’s EPUB (${epubs.formatSize(info.size)}). The book is unchanged.`
+          : `${(e && e.message) || String(e)} The book is unchanged.`,
+      })],
+      buttons: [{ label: 'OK' }],
+    });
+    return;
+  }
+  if (state.currentDetailId === book.id && $('detailView').classList.contains('active')) await renderDetailView();
 }
 
 /** Cover, title and author at the top of the Book page (a saved book or a match). */
@@ -439,6 +536,7 @@ function setDetailMode(mode) {
   show('refreshMatchesList', mode === 'refresh-matches');
   // Status, notes and the actions don't apply to an unsaved match.
   show('detailBookActions', mode === 'view', 'flex');
+  if (mode !== 'view') $('detailProgress').hidden = true;
   show('detailStatusBadge', mode === 'view', 'inline');
   show('detailNotesGroup', mode === 'view');
   show('detailActionsGroup', mode === 'view');
@@ -999,6 +1097,7 @@ function wireEvents() {
   $('backupNowBtn').addEventListener('click', handleBackupNow);
   $('restoreFileInput').addEventListener('change', handleRestoreFile);
   $('csvFileInput').addEventListener('change', handleCsvImport);
+  $('epubFileInput').addEventListener('change', handleEpubPicked);
   $('csvHelpBtn').addEventListener('click', () => showView('csvHelpView'));
   $('sourcesListBtn').addEventListener('click', () => openListsView('source'));
   $('categoriesListBtn').addEventListener('click', () => openListsView('category'));
@@ -1177,6 +1276,17 @@ async function requestPersistentStorage() {
   } catch (e) { /* not offered: the library is stored as before */ }
 }
 
+/**
+ * The reader's ‹ My Books comes back as ./#book=<id>: opens that book's
+ * page, and takes the address back to plain ./ so a reload shows the Library.
+ */
+async function openBookFromAddress() {
+  const match = /^#book=(\d+)$/.exec(location.hash);
+  if (!match) return;
+  history.replaceState(null, '', location.pathname + location.search);
+  if (await db.getBook(Number(match[1]))) await openDetail(Number(match[1]));
+}
+
 let appInitialized = false;
 
 async function init() {
@@ -1196,6 +1306,7 @@ async function init() {
     await sayBlockedIfSlow(db.openDB());
     requestPersistentStorage();
     await goToLibrary();
+    await openBookFromAddress();
     startServiceWorker();
   } catch (err) {
     // Show start-up failures instead of a blank screen. Most common cause:

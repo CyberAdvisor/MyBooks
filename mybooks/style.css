@@ -21,6 +21,12 @@
   --blue-tint: rgba(10, 132, 255, 0.22); /* status badge and secondary buttons */
   --placeholder: #48484A;       /* cover placeholder while no image is set */
   --backdrop: rgba(0, 0, 0, 0.6);
+  /* The reader's Light theme (the page around the book; the book's own
+     pages take their colours from epubs.js) */
+  --reader-light-bg: #FBFAF7;
+  --reader-light-text: #1C1C1E;
+  --reader-light-muted: #6B6B70;
+  --reader-light-separator: #E3E3E7;
 }
 
 * { box-sizing: border-box; }
@@ -164,6 +170,14 @@ body {
 .book-action-btn {
   flex: 1; height: 50px; border: none; border-radius: 12px; background: var(--blue);
   color: var(--on-accent); font-family: inherit; font-size: 17px; font-weight: 600; cursor: pointer;
+}
+.book-action-btn.secondary { background: var(--blue-tint); color: var(--blue); }
+.book-progress { text-align: center; font-size: 13px; color: var(--muted-label); padding: 8px 16px 0; }
+.book-progress[hidden] { display: none; }
+.epub-value { display: flex; align-items: center; gap: 10px; }
+.inline-btn {
+  background: var(--blue-tint); color: var(--blue); border: none; border-radius: 14px; height: 28px;
+  padding: 0 12px; font-family: inherit; font-size: 14px; font-weight: 600; cursor: pointer;
 }
 
 /* Cover editing (Edit Book): click + paste an image, or Upload Photo */
@@ -344,3 +358,55 @@ input[type="file"] { display: none; }
   background: none; border: none; color: var(--secondary-label);
   font-size: 24px; line-height: 1; cursor: pointer; font-family: inherit;
 }
+
+/* ---------- Reader (reader.html) ---------- */
+body.reader-page { overflow: hidden; }
+.reader { position: fixed; inset: 0; display: flex; flex-direction: column; background: var(--bg); color: var(--label); }
+.reader-bar {
+  display: flex; align-items: center; gap: 8px; padding: 12px 16px;
+  padding-top: calc(12px + env(safe-area-inset-top)); border-bottom: 0.5px solid var(--separator);
+}
+.reader-back { font-size: 16px; color: var(--blue); text-decoration: none; flex: none; }
+.reader-title {
+  flex: 1; min-width: 0; text-align: center; font-size: 14px; font-weight: 600; color: var(--secondary-label);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.reader-aa {
+  flex: none; min-width: 44px; min-height: 32px; background: none; border: none; color: var(--blue);
+  font-family: inherit; font-size: 17px; cursor: pointer;
+}
+.reader-aa[hidden] { visibility: hidden; display: inline; }
+.reader-book { flex: 1; min-height: 0; position: relative; }
+.reader-book[hidden] { display: none; }
+.reader-book foliate-view { display: block; width: 100%; height: 100%; }
+.reader-foot {
+  padding: 8px 16px calc(14px + env(safe-area-inset-bottom)); text-align: center;
+  font-size: 12px; color: var(--secondary-label); min-height: 18px;
+}
+.reader-foot[hidden] { display: none; }
+.reader-missing {
+  flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center;
+  gap: 12px; padding: 32px; text-align: center;
+}
+.reader-missing[hidden] { display: none; }
+.reader-missing-title { font-size: 17px; font-weight: 600; }
+.reader-missing-text { font-size: 14px; color: var(--secondary-label); line-height: 1.4; max-width: 320px; }
+.reader-missing-btn {
+  margin-top: 8px; height: 44px; line-height: 44px; padding: 0 20px; border-radius: 12px;
+  background: var(--blue); color: var(--on-accent); font-size: 16px; font-weight: 600; text-decoration: none;
+}
+body.theme-light .reader { background: var(--reader-light-bg); color: var(--reader-light-text); }
+body.theme-light .reader-bar { border-bottom-color: var(--reader-light-separator); }
+body.theme-light .reader-title, body.theme-light .reader-foot, body.theme-light .reader-missing-text { color: var(--reader-light-muted); }
+
+.reader-sheet { gap: 14px; }
+.reader-sheet-head { display: flex; align-items: center; justify-content: space-between; }
+.reader-setting { display: flex; flex-direction: column; gap: 6px; }
+.reader-setting-label { font-size: 13px; color: var(--secondary-label); }
+.reader-size { display: flex; align-items: center; justify-content: space-between; background: var(--fill); border-radius: 9px; padding: 2px; }
+.reader-size-btn {
+  width: 72px; height: 32px; border: none; border-radius: 7px; background: none; color: var(--label);
+  font-family: Georgia, serif; font-size: 20px; cursor: pointer;
+}
+.reader-size-btn.small { font-size: 14px; }
+.reader-size-value { font-size: 15px; font-weight: 600; }

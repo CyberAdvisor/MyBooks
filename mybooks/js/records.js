@@ -7,7 +7,9 @@
  * call these, and logic.test.js tests them directly.
  *
  * A live book: { id, uid, title, author, status, synopsis, source, category,
- *   series, seriesNumber, rating, notes, coverUrl, finished, modifiedAt }
+ *   series, seriesNumber, rating, notes, coverUrl, finished, epubName,
+ *   epubSize, epubHash, modifiedAt } (the epub fields link the book's EPUB
+ *   file; see epubs.js)
  * A tombstone: { id, uid, deleted: true, deletedAt, modifiedAt }
  * Times are ISO strings (UTC); `finished` is a local date, YYYY-MM-DD, or ''.
  */
@@ -21,8 +23,9 @@ const BACKUP_VERSION = 2;
 const CONTENT_FIELDS = [
   'title', 'author', 'status', 'synopsis', 'source', 'category',
   'series', 'seriesNumber', 'rating', 'notes', 'coverUrl', 'finished',
+  'epubName', 'epubSize', 'epubHash',
 ];
-const TEXT_FIELDS = ['title', 'author', 'synopsis', 'source', 'category', 'series', 'notes', 'coverUrl', 'finished'];
+const TEXT_FIELDS = ['title', 'author', 'synopsis', 'source', 'category', 'series', 'notes', 'coverUrl', 'finished', 'epubName', 'epubHash'];
 
 /** A random id for merging the same book across devices and backups. */
 function newUid(cryptoObj) {
@@ -94,7 +97,7 @@ function contentOf(book) {
 }
 
 function defaultFor(field) {
-  if (field === 'seriesNumber' || field === 'rating') return null;
+  if (field === 'seriesNumber' || field === 'rating' || field === 'epubSize') return null;
   if (field === 'status') return 'Unread';
   return '';
 }
@@ -187,6 +190,14 @@ function checkBackupBook(raw, index, version) {
   if (book.coverUrl && !/^(https:\/\/|data:image\/)/i.test(book.coverUrl)) refuse(`Cover “${shown(book.coverUrl)}” isn't an https address or an image.`);
   if (book.finished && !isValidDate(book.finished)) refuse(`Finished “${shown(book.finished)}” isn't a date (YYYY-MM-DD).`);
 
+  // The EPUB link: all three set (a file's name, size and SHA-256) or none.
+  let es = raw.epubSize;
+  if (es === undefined || es === '') es = null;
+  if (es !== null && !(Number.isInteger(es) && es >= 0)) refuse(`EPUB size ${shown(es)} isn't a number of bytes.`);
+  book.epubSize = es;
+  if (book.epubHash && !/^[0-9a-f]{64}$/.test(book.epubHash)) refuse(`EPUB fingerprint “${shown(book.epubHash)}” isn't valid.`);
+  if (Boolean(book.epubHash) !== Boolean(book.epubName) || Boolean(book.epubHash) !== (es !== null)) refuse('its EPUB link is incomplete.');
+
   if (version === 1) {
     book.uid = '';
     book.modifiedAt = 0;
@@ -200,7 +211,7 @@ function checkBackupBook(raw, index, version) {
 }
 
 function fieldName(f) {
-  return { coverUrl: 'Cover', seriesNumber: 'Series #' }[f] || f.charAt(0).toUpperCase() + f.slice(1);
+  return { coverUrl: 'Cover', seriesNumber: 'Series #', epubName: 'EPUB name', epubHash: 'EPUB fingerprint' }[f] || f.charAt(0).toUpperCase() + f.slice(1);
 }
 
 /**

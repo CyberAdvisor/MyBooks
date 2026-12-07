@@ -18,7 +18,7 @@ const { IDBFactory, IDBKeyRange } = require('fake-indexeddb');
 
 const APP_DIR = __dirname;
 const HTML = fs.readFileSync(path.join(APP_DIR, 'index.html'), 'utf8');
-const JS_FILES = ['js/logic.js', 'js/records.js', 'js/db.js', 'js/api.js', 'js/csv.js', 'js/rating.js', 'js/app.js'];
+const JS_FILES = ['js/logic.js', 'js/records.js', 'js/epubs.js', 'js/db.js', 'js/api.js', 'js/csv.js', 'js/rating.js', 'js/app.js'];
 
 let pass = 0, fail = 0;
 const failures = [];
@@ -42,6 +42,9 @@ async function createApp(options = {}) {
   window.indexedDB = options.factory || new IDBFactory();
   window.IDBKeyRange = IDBKeyRange;
   window.fetch = async (url) => { throw new Error('unexpected real fetch: ' + url); };
+  // Node's Blob and File, which fake-indexeddb can store (jsdom's can't be cloned).
+  window.Blob = Blob;
+  window.File = File;
   window.downloads = [];
   window.URL.createObjectURL = (blob) => { window.downloads.push(blob); return 'blob:test'; };
   window.URL.revokeObjectURL = () => {};
@@ -50,6 +53,9 @@ async function createApp(options = {}) {
   for (const file of JS_FILES) {
     window.eval(fs.readFileSync(path.join(APP_DIR, file), 'utf8'));
   }
+  // jsdom has no crypto.subtle (the fingerprint) and no navigation (the reader).
+  window.epubs.fingerprint = async (bytes) => require('crypto').createHash('sha256').update(Buffer.from(bytes)).digest('hex');
+  window.openReader = (id) => { window.openedReader = id; };
 
   window.document.dispatchEvent(new window.Event('DOMContentLoaded', { bubbles: true, cancelable: true }));
   await new Promise((r) => setTimeout(r, 30));
@@ -87,6 +93,33 @@ function clickSheetButton(window, label) {
 
 const fakeFile = (text) => ({ text: async () => text });
 
+/** The Book page's big buttons, by label. */
+const bookButtons = (d) => Array.from(d.querySelectorAll('#detailBookActions button')).map((b) => b.textContent);
+const clickBookButton = (d, label) => {
+  const btn = d.querySelector(`#detailBookActions button[data-action="${label}"]`);
+  assert.ok(btn, `Book page button "${label}" not found`);
+  btn.click();
+};
+
+/**
+ * A tiny file that looks like an EPUB to epubs.looksLikeEpub (a zip whose
+ * first entry is mimetype = application/epub+zip), with `extra` after it so
+ * two files can differ. Node's File, so fake-indexeddb can keep it.
+ */
+function epubFile(name, extra) {
+  const head = 'PK\u0003\u0004' + '\u0000'.repeat(26) + 'mimetypeapplication/epub+zip';
+  return new File([head + (extra || '')], name, { type: 'application/epub+zip' });
+}
+
+/** Picks a file in the Book page's EPUB picker (Find… / Add EPUB…). */
+async function pickEpub(window, file) {
+  const d = window.document;
+  d.getElementById('epubPickBtn').click();
+  Object.defineProperty(d.getElementById('epubFileInput'), 'files', { value: [file], configurable: true });
+  d.getElementById('epubFileInput').dispatchEvent(new window.Event('change', { bubbles: true }));
+  await wait(60);
+}
+
 async function test(label, fn) {
   try {
     await fn();
@@ -100,7 +133,7 @@ async function test(label, fn) {
   }
 }
 
-const wait = (ms = 10) => new Promise((r) => setTimeout(r, ms));
+const wait = (ms = 20) => new Promise((r) => setTimeout(r, ms));
 
 async function main() {
 // ---------- Startup and the page ----------
@@ -190,11 +223,14 @@ await test('announcement banner shows until dismissed, and stays dismissed in th
 
 await test('pages carry a Content Security Policy and load nothing inline or from other sites', async () => {
   const landing = fs.readFileSync(path.join(APP_DIR, '..', 'index.html'), 'utf8');
-  for (const [name, html] of [['app', HTML], ['landing', landing]]) {
+  const readerHtml = fs.readFileSync(path.join(APP_DIR, 'reader.html'), 'utf8');
+  for (const [name, html] of [['app', HTML], ['landing', landing], ['reader', readerHtml]]) {
     const csp = (html.match(/<meta http-equiv="Content-Security-Policy" content="([^"]+)"/) || [])[1];
     assert.ok(csp, name + ': no CSP meta tag');
     assert.match(csp, /default-src 'self'/, name);
-    assert.doesNotMatch(csp, /unsafe-inline|unsafe-eval/, name);
+    assert.doesNotMatch(csp, /unsafe-eval/, name);
+    if (name !== 'landing') assert.match(csp, /script-src 'self';/, name + ': scripts only from the site');
+    if (name !== 'reader') assert.doesNotMatch(csp, /unsafe-inline/, name + ': inline styles only on the reader page');
     assert.doesNotMatch(html, /<script(?![^>]*\ssrc="js\/)[^>]*>/, name + ': inline or third-party <script>');
     assert.doesNotMatch(html, /\sstyle="/, name + ': style="" attribute');
     assert.doesNotMatch(html, /<style[\s>]/, name + ': <style> block');
@@ -207,14 +243,26 @@ await test('pages carry a Content Security Policy and load nothing inline or fro
   const appJs = fs.readFileSync(path.join(APP_DIR, 'js', 'app.js'), 'utf8');
   assert.doesNotMatch(appJs, /style="/, 'app.js renders a style="" attribute');
   assert.doesNotMatch(appJs, /innerHTML/, 'app.js builds elements, never HTML strings');
-  const versions = new Set(HTML.match(/\?v=[\d.]+/g));
+  const readerCsp = readerHtml.match(/<meta http-equiv="Content-Security-Policy" content="([^"]+)"/)[1];
+  assert.match(readerCsp, /frame-src blob:;/, 'reader: book pages from blob: only');
+  assert.match(readerCsp, /connect-src 'self';/, 'reader: no requests to other sites');
+  const versions = new Set(HTML.match(/\?v=[\d.]+/g).concat(readerHtml.match(/\?v=[\d.]+/g)));
   assert.strictEqual(versions.size, 1, 'every ?v= is the same version');
   assert.strictEqual(Array.from(versions)[0], '?v=' + appJs.match(/APP_VERSION = 'v([\d.]+)'/)[1], '?v= matches APP_VERSION');
 
   // The service worker keeps exactly what the page loads, under the same version.
   const sw = require('./sw.js');
   assert.strictEqual(sw.VERSION, appJs.match(/APP_VERSION = '([^']+)'/)[1], 'sw.js VERSION matches APP_VERSION');
-  const pageFiles = Array.from(HTML.matchAll(/\s(?:src|href)="((?:js\/|style\.css|manifest|icons\/)[^"]*)"/g), (m) => m[1]);
+  const pageFiles = Array.from((HTML + readerHtml).matchAll(/\s(?:src|href)="((?:js\/|style\.css|manifest|icons\/)[^"]*)"/g), (m) => m[1]);
+  assert.ok(sw.appFiles(sw.VERSION).includes('reader.html'), 'sw.js keeps the reader page');
+  const readerJs = fs.readFileSync(path.join(APP_DIR, 'js', 'reader.js'), 'utf8');
+  Array.from(readerJs.matchAll(/from '\.\/([^']+)'/g), (m) => 'js/' + m[1]).forEach((f) => assert.ok(sw.appFiles(sw.VERSION).includes(f), `sw.js doesn't keep ${f}`));
+  ['view', 'epub', 'paginator'].forEach((n) => {
+    const text = fs.readFileSync(path.join(APP_DIR, 'js', 'foliate', n + '.js'), 'utf8');
+    Array.from(text.matchAll(/(?:from |import\()'\.\/([^']+)'/g), (m) => m[1])
+      .filter((f) => !/^(comic-book|fb2|pdf|mobi|search|tts|vendor\/fflate)\.js$/.test(f)) // other formats, search and speech: never used
+      .forEach((f) => assert.ok(fs.existsSync(path.join(APP_DIR, 'js', 'foliate', f)), `foliate ${n}.js imports ${f}, which is missing`));
+  });
   pageFiles.forEach((f) => assert.ok(sw.appFiles(sw.VERSION).includes(f), `sw.js doesn't keep ${f}`));
   sw.appFiles(sw.VERSION).filter((f) => f !== './').forEach((f) => assert.ok(fs.existsSync(path.join(APP_DIR, f.split('?')[0])), `${f} is missing`));
   const manifest = JSON.parse(fs.readFileSync(path.join(APP_DIR, 'manifest.webmanifest'), 'utf8'));
@@ -416,24 +464,25 @@ await test('Book page: details in order, Finished only when set, the status butt
   const id = await window.db.addBook(Object.assign(window.db.emptyBook(), { title: 'Dune', author: 'Frank Herbert', status: 'Next Up', rating: 4 }));
   await window.openDetail(id);
   const labels = () => Array.from(d.querySelectorAll('#detailFields .field-label')).map((x) => x.textContent);
-  assert.deepStrictEqual(labels(), ['Series', 'Category', 'Status', 'Rating', 'Source']);
+  assert.deepStrictEqual(labels(), ['Series', 'Category', 'Status', 'Rating', 'Source', 'EPUB']);
   assert.strictEqual(d.querySelector('#detailFields .stars').textContent, '★★★★☆');
   assert.strictEqual(d.getElementById('detailStatusBadge').textContent, 'Next Up');
-  assert.strictEqual(d.getElementById('bookActionBtn').textContent, 'Read Now');
+  assert.deepStrictEqual(bookButtons(d), ['Read Now']);
   assert.ok(d.getElementById('detailNotes').classList.contains('empty'));
 
-  d.getElementById('bookActionBtn').click();
+  clickBookButton(d, 'Read Now');
   await wait();
   assert.strictEqual((await window.db.getBook(id)).status, 'Reading');
-  assert.strictEqual(d.getElementById('bookActionBtn').textContent, 'Mark Read');
+  assert.strictEqual(window.openedReader, undefined, 'no EPUB here: Read Now doesn\'t open the reader');
+  assert.deepStrictEqual(bookButtons(d), ['Mark Read']);
 
-  d.getElementById('bookActionBtn').click();
+  clickBookButton(d, 'Mark Read');
   await wait();
   const read = await window.db.getBook(id);
   assert.strictEqual(read.status, 'Read');
   assert.strictEqual(read.finished, window.records.localDateString(), 'Mark Read sets Finished to today');
-  assert.strictEqual(d.getElementById('bookActionBtn'), null, 'Read has no button');
-  assert.deepStrictEqual(labels(), ['Series', 'Category', 'Status', 'Rating', 'Source', 'Finished']);
+  assert.deepStrictEqual(bookButtons(d), [], 'Read has no button');
+  assert.deepStrictEqual(labels(), ['Series', 'Category', 'Status', 'Rating', 'Source', 'EPUB', 'Finished']);
 });
 
 await test('Unread: the Book page button moves the book to Next Up', async () => {
@@ -441,8 +490,8 @@ await test('Unread: the Book page button moves the book to Next Up', async () =>
   const d = window.document;
   const id = await window.db.addBook(Object.assign(window.db.emptyBook(), { title: 'T', author: 'A' }));
   await window.openDetail(id);
-  assert.strictEqual(d.getElementById('bookActionBtn').textContent, 'Next Up');
-  d.getElementById('bookActionBtn').click();
+  assert.deepStrictEqual(bookButtons(d), ['Next Up']);
+  clickBookButton(d, 'Next Up');
   await wait();
   assert.strictEqual((await window.db.getBook(id)).status, 'Next Up');
 });
@@ -625,6 +674,189 @@ await test('Delete Book leaves a tombstone, not the book, and returns to the Lib
   const [tomb] = await window.db.getAllRecords();
   assert.deepStrictEqual(Object.keys(tomb).sort(), ['deleted', 'deletedAt', 'id', 'modifiedAt', 'uid']);
   assert.ok(d.getElementById('listView').classList.contains('active'));
+});
+
+// ---------- EPUBs on the Book page and the buttons that open the reader ----------
+
+await test('Add EPUB… keeps the file on this device and links it; Read Now then opens the reader', async () => {
+  const window = await createApp();
+  const d = window.document;
+  const id = await window.db.addBook(Object.assign(window.db.emptyBook(), { title: 'Dune', author: 'Frank Herbert', status: 'Next Up' }));
+  await window.openDetail(id);
+  const epubText = () => d.getElementById('epubRow').querySelector('.field-value').textContent;
+  assert.strictEqual(epubText(), 'No EPUBAdd EPUB…');
+
+  await pickEpub(window, epubFile('dune.epub', 'one'));
+  const book = await window.db.getBook(id);
+  assert.deepStrictEqual([book.epubName, book.epubSize], ['dune.epub', epubFile('dune.epub', 'one').size]);
+  assert.match(book.epubHash, /^[0-9a-f]{64}$/);
+  const copy = await window.db.getEpub(id);
+  assert.strictEqual(copy.hash, book.epubHash);
+  assert.strictEqual(await copy.blob.text(), await epubFile('dune.epub', 'one').text(), 'the file itself is kept');
+  assert.strictEqual(epubText(), 'On this device', 'no button once the file is here');
+
+  clickBookButton(d, 'Read Now');
+  await wait();
+  assert.strictEqual((await window.db.getBook(id)).status, 'Reading');
+  assert.strictEqual(window.openedReader, id, 'Next Up with its EPUB here: Read Now moves it to Reading and opens the reader');
+
+  await window.openDetail(id);
+  assert.deepStrictEqual(bookButtons(d), ['Read Now', 'Mark Read'], 'Reading with its EPUB here: both, side by side');
+  window.openedReader = undefined;
+  clickBookButton(d, 'Read Now');
+  await wait();
+  assert.strictEqual(window.openedReader, id);
+  assert.strictEqual((await window.db.getBook(id)).status, 'Reading', 'Read Now on Reading changes nothing else');
+});
+
+await test('book pages lose their scripts, handlers and javascript: links before they are shown', async () => {
+  const window = await createApp();
+  const clean = (text, type) => window.epubs.cleanPage(text, type, window.DOMParser, new window.XMLSerializer());
+  const xhtml = '<html xmlns="http://www.w3.org/1999/xhtml"><head><script>bad()</script><meta http-equiv="refresh" content="0;url=x"/></head>'
+    + '<body onload="bad()"><p onclick="bad()">Text</p><a href=" javascript:bad()">link</a><a href="ch2.xhtml">next</a><img src="c.jpg" onerror="bad()"/></body></html>';
+  const out = clean(xhtml, 'application/xhtml+xml');
+  assert.doesNotMatch(out, /script|onload|onclick|onerror|javascript:|refresh/i);
+  assert.match(out, /<p>Text<\/p>/);
+  assert.match(out, /href="ch2.xhtml"/, 'ordinary links stay');
+  assert.match(out, /src="c.jpg"/);
+  const html = clean('<!DOCTYPE html><html><body><script>bad()</script><p>Hi</p></body></html>', 'text/html');
+  assert.doesNotMatch(html, /script/);
+  assert.match(html, /<p>Hi<\/p>/);
+  const svg = clean('<svg xmlns="http://www.w3.org/2000/svg"><script>bad()</script><a href="javascript:bad()"><rect onmouseover="bad()"/></a></svg>', 'image/svg+xml');
+  assert.doesNotMatch(svg, /script|onmouseover|javascript:/);
+  const plain = '<html xmlns="http://www.w3.org/1999/xhtml"><body><p>Nothing to remove</p></body></html>';
+  assert.strictEqual(clean(plain, 'application/xhtml+xml'), plain, 'a clean page comes back as it was');
+  assert.strictEqual(clean('p { color: red }', 'text/css'), 'p { color: red }', 'other types are left alone');
+  assert.strictEqual(clean('<p>broken', 'application/xhtml+xml'), '<p>broken', 'a page that doesn\'t parse is shown as an error, which runs nothing');
+});
+
+await test('Library rows: Reading with its EPUB here gets Read Now (opens the reader); without, Mark Read', async () => {
+  const window = await createApp();
+  const d = window.document;
+  const withEpub = await window.db.addBook(Object.assign(window.db.emptyBook(), { title: 'Here', author: 'A', status: 'Reading' }));
+  const without = await window.db.addBook(Object.assign(window.db.emptyBook(), { title: 'Elsewhere', author: 'B', status: 'Reading' }));
+  await window.db.attachEpub(withEpub, epubFile('here.epub'), { name: 'here.epub', size: 10, hash: 'a'.repeat(64) });
+  await window.renderListView();
+  const button = (id) => d.querySelector(`.row[data-book-id="${id}"] .row-action-btn`);
+  assert.strictEqual(button(withEpub).textContent, 'Read Now');
+  assert.strictEqual(button(without).textContent, 'Mark Read');
+  button(withEpub).click();
+  await wait();
+  assert.strictEqual(window.openedReader, withEpub);
+  assert.strictEqual((await window.db.getBook(withEpub)).status, 'Reading');
+});
+
+await test('linked but not on this device: Find… with the linked file brings it back; another file asks first', async () => {
+  const window = await createApp();
+  const d = window.document;
+  const linked = epubFile('pride.epub', 'linked');
+  const hash = await window.epubs.fingerprint(await linked.arrayBuffer());
+  const id = await window.db.addBook(Object.assign(window.db.emptyBook(), {
+    title: 'Pride and Prejudice', author: 'Jane Austen', status: 'Reading', epubName: 'pride.epub', epubSize: linked.size, epubHash: hash,
+  }));
+  await window.openDetail(id);
+  assert.strictEqual(d.getElementById('epubRow').querySelector('.field-value').textContent, 'Not on this deviceFind…');
+  assert.deepStrictEqual(bookButtons(d), ['Mark Read'], 'not here: no Read Now');
+
+  await pickEpub(window, epubFile('pride-2.epub', 'other'));
+  assert.strictEqual(d.getElementById('sheetTitle').textContent, 'This isn’t the linked file');
+  assert.ok(d.getElementById('sheetBody').textContent.includes('pride-2.epub is different from pride.epub'));
+  clickSheetButton(window, 'Cancel');
+  await wait(30);
+  assert.strictEqual(await window.db.getEpub(id), null, 'Cancel keeps nothing');
+  assert.strictEqual((await window.db.getBook(id)).epubHash, hash);
+
+  await pickEpub(window, linked);
+  assert.strictEqual(d.getElementById('sheet').hidden, true, 'the linked file needs no question');
+  assert.strictEqual(d.getElementById('epubRow').querySelector('.field-value').textContent, 'On this device');
+
+  await window.db.saveReadingPosition(id, { cfi: 'epubcfi(/6/4)', fraction: 0.42, chapter: 'Chapter 12' });
+  await window.openDetail(id);
+  assert.strictEqual(d.getElementById('detailProgress').textContent, '42% · Chapter 12');
+  assert.strictEqual(d.getElementById('detailProgress').hidden, false);
+
+  // Another file kept for the same book (Use It Anyway) keeps the position.
+  await window.db.attachEpub(id, epubFile('pride-2.epub', 'other'), { name: 'pride-2.epub', size: 5, hash: 'd'.repeat(64) });
+  const copy = await window.db.getEpub(id);
+  assert.deepStrictEqual([copy.name, copy.cfi, copy.fraction], ['pride-2.epub', 'epubcfi(/6/4)', 0.42]);
+});
+
+await test('Find… with another file: Use It Anyway links that file instead', async () => {
+  const window = await createApp();
+  const d = window.document;
+  const id = await window.db.addBook(Object.assign(window.db.emptyBook(), {
+    title: 'Emma', author: 'Jane Austen', epubName: 'emma.epub', epubSize: 9, epubHash: 'e'.repeat(64),
+  }));
+  await window.openDetail(id);
+  await pickEpub(window, epubFile('emma-new.epub', 'new'));
+  clickSheetButton(window, 'Use It Anyway');
+  await wait(60);
+  const book = await window.db.getBook(id);
+  assert.strictEqual(book.epubName, 'emma-new.epub');
+  assert.strictEqual((await window.db.getEpub(id)).hash, book.epubHash);
+  assert.strictEqual(d.getElementById('epubRow').querySelector('.field-value').textContent, 'On this device');
+});
+
+await test('a file that isn\'t an EPUB is refused; no room on the device says so; neither changes the book', async () => {
+  const window = await createApp();
+  const d = window.document;
+  const id = await window.db.addBook(Object.assign(window.db.emptyBook(), { title: 'Dune', author: 'Frank Herbert' }));
+  await window.openDetail(id);
+  const before = JSON.stringify(await window.db.getBook(id));
+
+  await pickEpub(window, new File(['just text'], 'notes.txt'));
+  assert.strictEqual(d.getElementById('sheetTitle').textContent, 'This file isn\'t an EPUB');
+  clickSheetButton(window, 'OK');
+
+  const quota = new Error('The quota has been exceeded.');
+  quota.name = 'QuotaExceededError';
+  window.db.attachEpub = async () => { throw quota; };
+  await pickEpub(window, epubFile('dune.epub', 'x'.repeat(2000)));
+  assert.strictEqual(d.getElementById('sheetTitle').textContent, 'Not enough space');
+  assert.ok(d.getElementById('sheetBody').textContent.includes('This device has no room for Dune’s EPUB (2 KB). The book is unchanged.'));
+  assert.strictEqual(JSON.stringify(await window.db.getBook(id)), before);
+  assert.strictEqual(await window.db.getEpub(id), null);
+});
+
+await test('deleting a book deletes its EPUB copy on this device', async () => {
+  const window = await createApp();
+  window.confirm = () => true;
+  const id = await window.db.addBook(Object.assign(window.db.emptyBook(), { title: 'T', author: 'A' }));
+  await window.db.attachEpub(id, epubFile('t.epub'), { name: 't.epub', size: 10, hash: 'b'.repeat(64) });
+  await window.openDetail(id);
+  window.document.getElementById('deleteBookBtn').click();
+  await wait();
+  assert.strictEqual(await window.db.getEpub(id), null);
+  assert.strictEqual((await window.db.getEpubIndex()).size, 0);
+});
+
+await test('the reader\'s ‹ My Books (./#book=<id>) opens that book\'s page, then the address is plain again', async () => {
+  const factory = new IDBFactory();
+  const first = await createApp({ factory });
+  const id = await first.db.addBook(Object.assign(first.db.emptyBook(), { title: 'Dune', author: 'Frank Herbert' }));
+  const window = await createApp({ factory, before: (w) => { w.history.replaceState(null, '', `/#book=${id}`); } });
+  await wait(30);
+  assert.ok(window.document.getElementById('detailView').classList.contains('active'));
+  assert.strictEqual(window.document.getElementById('detailTitle').textContent, 'Dune');
+  assert.strictEqual(window.location.hash, '');
+});
+
+await test('backups carry the EPUB link (not the file); Restore brings the link to a device without the file', async () => {
+  const window = await createApp();
+  const d = window.document;
+  const id = await window.db.addBook(Object.assign(window.db.emptyBook(), { title: 'Dune', author: 'Frank Herbert' }));
+  await window.db.attachEpub(id, epubFile('dune.epub'), { name: 'dune.epub', size: 10, hash: 'c'.repeat(64) });
+  await window.handleBackupNow();
+  const backup = JSON.parse(await window.downloads[0].text());
+  assert.deepStrictEqual([backup.books[0].epubName, backup.books[0].epubSize, backup.books[0].epubHash], ['dune.epub', 10, 'c'.repeat(64)]);
+  assert.ok(!JSON.stringify(backup).includes('mimetype'), 'no file in the backup');
+
+  const other = await createApp();
+  await other.handleRestoreFile({ target: { files: [fakeFile(JSON.stringify(backup))], value: 'x' } });
+  await wait(30);
+  const restored = (await other.db.getAllBooks())[0];
+  await other.openDetail(restored.id);
+  assert.strictEqual(other.document.getElementById('epubRow').querySelector('.field-value').textContent, 'Not on this deviceFind…');
 });
 
 // ---------- Library: rows, Find, views ----------

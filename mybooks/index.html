@@ -9,7 +9,7 @@
 <meta name="theme-color" content="#000000">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="apple-touch-icon" href="icons/icon-180.png">
-<link rel="stylesheet" href="style.css?v=1.7.2">
+<link rel="stylesheet" href="style.css?v=1.8.0">
 </head>
 <body>
 <div id="app">
@@ -87,6 +87,8 @@
         <span class="badge badge-status" id="detailStatusBadge"></span>
       </div>
       <div class="book-actions" id="detailBookActions"></div>
+      <div class="book-progress" id="detailProgress" hidden></div>
+      <input type="file" id="epubFileInput" accept=".epub,application/epub+zip">
 
       <div class="group-label">Details</div>
       <div class="field-group" id="detailFields"></div>
@@ -261,13 +263,14 @@
 
 </div>
 
-<script src="js/logic.js?v=1.7.2"></script>
-<script src="js/records.js?v=1.7.2"></script>
-<script src="js/db.js?v=1.7.2"></script>
-<script src="js/api.js?v=1.7.2"></script>
-<script src="js/csv.js?v=1.7.2"></script>
-<script src="js/rating.js?v=1.7.2"></script>
-<script src="js/app.js?v=1.7.2"></script>
+<script src="js/logic.js?v=1.8.0"></script>
+<script src="js/records.js?v=1.8.0"></script>
+<script src="js/epubs.js?v=1.8.0"></script>
+<script src="js/db.js?v=1.8.0"></script>
+<script src="js/api.js?v=1.8.0"></script>
+<script src="js/csv.js?v=1.8.0"></script>
+<script src="js/rating.js?v=1.8.0"></script>
+<script src="js/app.js?v=1.8.0"></script>
 
 </body>
 </html>

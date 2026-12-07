@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.8.0
+- A built-in EPUB reader. On a book's page, Add EPUB… keeps a DRM-free EPUB from your iCloud Drive folder on this device; Read Now opens it.
+- The reader turns pages with a tap on either side, a swipe or the arrow keys, and opens where you left off. Aa sets the theme (Light or Dark), font size, font, margins, line spacing, paragraphs, justification and columns, for every book on this device.
+- On the last page, My Books offers to mark the book Read.
+- A book's page shows whether its EPUB is on this device, how far you've read, and Find… to bring the file back when it isn't here. Picking a different file asks before it's used.
+- Deleting a book also removes its EPUB from this device. Backups record which EPUB a book uses, but not the file itself.
+- Scripts inside EPUB books never run.
+
 ## 1.7.2
 - My Books works offline: after one visit it opens without a connection, and covers you've seen keep showing.
 - When a new version is ready, "Update available" appears at the top of the library with a Restart button. My Books never reloads by itself.

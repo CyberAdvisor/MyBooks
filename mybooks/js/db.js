@@ -7,8 +7,9 @@
  * Database `book_library`, version 2:
  * - store `books` (auto-increment `id`): live books and tombstones of
  *   deleted ones; indexes title, author, category, status, uid (unique).
- * - store `epubs` (key `bookId`): EPUB files kept on this device (used from
- *   the EPUB reader on).
+ * - store `epubs` (key `bookId`): each EPUB kept on this device, with its
+ *   reading position: { bookId, blob, name, size, hash, cfi, fraction,
+ *   chapter, positionAt } (see epubs.js). Never in backups.
  */
 
 const DB_NAME = 'book_library';
@@ -115,20 +116,23 @@ function peekStoredLibrary() {
 }
 
 /**
- * Runs `work(store, done)` in one transaction and resolves with the value
- * passed to `done` once the transaction has committed. `work` uses plain
- * request callbacks (no await), so the transaction stays open on every
- * browser.
+ * Runs `work(store, done, tx)` in one transaction on `storeName` (default
+ * `books`; an array opens several, and `store` is then the first) and
+ * resolves with the value passed to `done` once the transaction has
+ * committed. `work` uses plain request callbacks (no await), so the
+ * transaction stays open on every browser. A failed transaction rejects
+ * with its error (a QuotaExceededError when the device is out of room).
  */
-async function inTransaction(mode, work) {
+async function inTransaction(mode, work, storeName) {
   const db = await openDB();
+  const names = storeName ? [].concat(storeName) : [STORE_NAME];
   return new Promise((resolve, reject) => {
-    const tx = db.transaction(STORE_NAME, mode);
+    const tx = db.transaction(names, mode);
     let result;
     tx.oncomplete = () => resolve(result);
     tx.onerror = () => reject(tx.error);
     tx.onabort = () => reject(tx.error || new Error('Transaction aborted'));
-    work(tx.objectStore(STORE_NAME), (value) => { result = value; }, tx);
+    work(tx.objectStore(names[0]), (value) => { result = value; }, tx);
   });
 }
 
@@ -147,6 +151,9 @@ function emptyBook() {
     notes: '',
     coverUrl: '',
     finished: '',      // the date it was finished, YYYY-MM-DD, or ''
+    epubName: '',      // the linked EPUB file (epubs.js): its name,
+    epubSize: null,    // size in bytes
+    epubHash: '',      // and SHA-256
   };
 }
 
@@ -189,14 +196,79 @@ async function updateBook(id, changes) {
   });
 }
 
-/** Deletes a book, leaving a tombstone so Restore and sync know it was deleted. */
+/**
+ * Deletes a book, leaving a tombstone so Restore and sync know it was
+ * deleted, and its EPUB copy on this device, in one transaction.
+ */
 async function deleteBook(id) {
-  return inTransaction('readwrite', (store) => {
+  return inTransaction('readwrite', (store, done, tx) => {
     store.get(id).onsuccess = (e) => {
       const existing = e.target.result;
       if (existing && !records.isTombstone(existing)) store.put(records.makeTombstone(existing, nowIso()));
     };
-  });
+    tx.objectStore(EPUB_STORE).delete(id);
+  }, [STORE_NAME, EPUB_STORE]);
+}
+
+// ---------- EPUB copies on this device ----------
+
+/** The book's EPUB record on this device (file and reading position), or null. */
+async function getEpub(bookId) {
+  const record = await inTransaction('readonly', (store, done) => {
+    store.get(bookId).onsuccess = (e) => done(e.target.result);
+  }, EPUB_STORE);
+  return record || null;
+}
+
+/**
+ * Every EPUB record on this device without its file: a Map of bookId to
+ * { name, size, hash, hasFile, fraction, chapter } for the Library rows and
+ * Book pages.
+ */
+async function getEpubIndex() {
+  const list = await inTransaction('readonly', (store, done) => {
+    store.getAll().onsuccess = (e) => done(e.target.result || []);
+  }, EPUB_STORE);
+  return new Map(list.map((r) => [r.bookId, {
+    name: r.name, size: r.size, hash: r.hash, blob: Boolean(r.blob), fraction: r.fraction, chapter: r.chapter,
+  }]));
+}
+
+/**
+ * Keeps `file` (a Blob) on this device as the book's EPUB and links the book
+ * to it ({ name, size, hash }), in one transaction. A position saved for the
+ * same book stays. Rejects with QuotaExceededError when there is no room;
+ * nothing changes then.
+ */
+async function attachEpub(bookId, file, info) {
+  return inTransaction('readwrite', (store, done, tx) => {
+    store.get(bookId).onsuccess = (e) => {
+      const book = e.target.result;
+      if (!book || records.isTombstone(book)) { tx.abort(); return; }
+      const link = { epubName: info.name, epubSize: info.size, epubHash: info.hash };
+      store.put(records.applyChanges(book, link, nowIso(), records.localDateString()));
+      const epubStore = tx.objectStore(EPUB_STORE);
+      epubStore.get(bookId).onsuccess = (ev) => {
+        const old = ev.target.result || {};
+        epubStore.put(Object.assign({ cfi: '', fraction: null, chapter: '', positionAt: '' }, old,
+          { bookId, blob: file, name: info.name, size: info.size, hash: info.hash }));
+        done(true);
+      };
+    };
+  }, [STORE_NAME, EPUB_STORE]);
+}
+
+/** Saves where the reader is in a book on this device. */
+async function saveReadingPosition(bookId, position) {
+  return inTransaction('readwrite', (store) => {
+    store.get(bookId).onsuccess = (e) => {
+      const record = e.target.result;
+      if (!record) return;
+      store.put(Object.assign({}, record, {
+        cfi: position.cfi || '', fraction: position.fraction, chapter: position.chapter || '', positionAt: nowIso(),
+      }));
+    };
+  }, EPUB_STORE);
 }
 
 /** Stores records as they are (Restore's merge result), all in one transaction. */
@@ -270,6 +342,10 @@ const dbExports = {
   getAllBooks,
   updateBook,
   deleteBook,
+  getEpub,
+  getEpubIndex,
+  attachEpub,
+  saveReadingPosition,
   putRecords,
   renameValue,
   bulkAddBooks,

@@ -1,7 +1,8 @@
 /**
  * e2e/offline.spec.js
  * The service worker in a real browser: the app opens offline after one
- * visit, a cover shown once shows offline, a new version waits for Restart,
+ * visit, a cover shown once shows offline, the reader opens a kept EPUB
+ * offline, a new version waits for Restart,
  * the off switch removes the worker, and the manifest and icons are served.
  * Some tests change the built sw.js under _site, so this file runs in order
  * and puts it back after each test.
@@ -59,6 +60,21 @@ test('a cover shown once still shows with no connection', async ({ page, context
     img.src = url;
   }), COVER);
   expect(loaded).toBe(true);
+  await context.setOffline(false);
+});
+
+test('a book kept on this device opens in the reader with no connection', async ({ page, context }) => {
+  const { buildEpub } = require('./epub-fixture');
+  await openWithWorker(page);
+  const id = await page.evaluate(async (b64) => {
+    const bytes = Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
+    const bookId = await window.db.addBook(Object.assign(window.db.emptyBook(), { title: 'A Test Book', author: 'Claude Test', status: 'Reading' }));
+    await window.db.attachEpub(bookId, new Blob([bytes]), { name: 'a-test-book.epub', size: bytes.length, hash: 'a'.repeat(64) });
+    return bookId;
+  }, buildEpub().toString('base64'));
+  await context.setOffline(true);
+  await page.goto(`/mybooks/reader.html?book=${id}`);
+  await expect(page.locator('#readerFoot')).toHaveText(/^Chapter 1 · \d+%$/);
   await context.setOffline(false);
 });
 
