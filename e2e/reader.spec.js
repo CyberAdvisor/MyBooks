@@ -73,6 +73,17 @@ test('Add from EPUB fills a new book from the file: title, author, description a
   expect(problems).toEqual([]);
 });
 
+test('a saved Dark theme is on the page before the reader\'s script runs: page, top bar and theme-color', async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem('mybooks_reader_settings', JSON.stringify({ theme: 'dark' })));
+  // Without reader.js the page shows only what the <head> script did.
+  await page.route('**/js/reader.js*', (route) => route.abort());
+  await page.goto('/mybooks/reader.html?book=1');
+  await expect(page.locator('html')).toHaveClass(/theme-dark/);
+  await expect(page.locator('meta[name="theme-color"]')).toHaveAttribute('content', 'rgb(0, 0, 0)');
+  const bg = await page.evaluate(() => [getComputedStyle(document.documentElement).backgroundColor, getComputedStyle(document.querySelector('.reader-bar')).backgroundColor]);
+  expect(bg).toEqual(['rgb(0, 0, 0)', 'rgb(0, 0, 0)']);
+});
+
 const fraction = (page) => page.evaluate(() => window.readerView.lastLocation.fraction);
 
 test('Read Now opens the EPUB in the reader; its scripts don\'t run; arrow keys turn pages; the place is kept', async ({ page }) => {
@@ -134,10 +145,11 @@ test('reading settings reach the book\'s pages and are kept for the next book op
   await page.locator('[data-setting="theme"] [data-value="dark"]').click();
   await expect(page.locator('#fontSizeValue')).toHaveText('20');
   await expect.poll(bookStyle).toEqual({ size: '20px', bg: 'rgb(0, 0, 0)' });
-  await expect(page.locator('body')).toHaveClass(/theme-dark/);
+  await expect(page.locator('html')).toHaveClass(/theme-dark/);
   // The browser's own bar (Safari's) follows the theme.
   await expect(page.locator('meta[name="theme-color"]')).toHaveAttribute('content', '#000000');
   await page.locator('[data-setting="theme"] [data-value="light"]').click();
+  await expect(page.locator('html')).toHaveClass(/theme-light/);
   await expect(page.locator('meta[name="theme-color"]')).toHaveAttribute('content', '#FBFAF7');
   await page.locator('[data-setting="theme"] [data-value="dark"]').click();
   await page.locator('#readerSettingsDone').click();

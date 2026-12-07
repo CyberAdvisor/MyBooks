@@ -411,9 +411,15 @@ body.reader-page { overflow: hidden; }
   margin-top: 8px; height: 44px; line-height: 44px; padding: 0 20px; border-radius: 12px;
   background: var(--blue); color: var(--on-accent); font-size: 16px; font-weight: 600; text-decoration: none;
 }
-body.theme-light .reader { background: var(--reader-light-bg); color: var(--reader-light-text); }
-body.theme-light .reader-bar { border-bottom-color: var(--reader-light-separator); }
-body.theme-light .reader-title, body.theme-light .reader-foot, body.theme-light .reader-missing-text { color: var(--reader-light-muted); }
+/* The theme sits on <html> (readertheme.js, before the first paint), and
+   <html> and the top bar carry the theme's background, so the browser's own
+   bar (Safari's on iPhone) takes the right colour. */
+html.theme-dark { background: var(--bg); }
+html.theme-light { background: var(--reader-light-bg); }
+.reader-bar { background: var(--bg); }
+html.theme-light .reader { background: var(--reader-light-bg); color: var(--reader-light-text); }
+html.theme-light .reader-bar { background: var(--reader-light-bg); border-bottom-color: var(--reader-light-separator); }
+html.theme-light .reader-title, html.theme-light .reader-foot, html.theme-light .reader-missing-text { color: var(--reader-light-muted); }
 
 .reader-sheet { gap: 14px; }
 .reader-sheet-head { display: flex; align-items: center; justify-content: space-between; }

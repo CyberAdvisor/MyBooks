@@ -1,5 +1,8 @@
 # Changelog
 
+## 1.8.2
+- In the reader, Safari's bar now has the colour of your Light or Dark theme from the moment the book opens. (In 1.8.1 it kept the colour of the page as first drawn.)
+
 ## 1.8.1
 - Add Book › Add from EPUB… makes a book from an EPUB file: title, author, description and cover come from the file, and the EPUB is kept on this device. If the book is already in your library, the EPUB is attached to it instead.
 - Settings › EPUB books › Match EPUBs…: pick the EPUBs in your iCloud Drive folder, and My Books keeps the ones its books use but this device lacks. It lists files that changed (Use New), files with no book yet (Add…) and books whose file wasn't picked.

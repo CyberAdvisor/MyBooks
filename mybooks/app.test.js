@@ -262,6 +262,9 @@ await test('pages carry a Content Security Policy and load nothing inline or fro
   const readerCsp = readerHtml.match(/<meta http-equiv="Content-Security-Policy" content="([^"]+)"/)[1];
   assert.match(readerCsp, /frame-src blob:;/, 'reader: book pages from blob: only');
   assert.match(readerCsp, /connect-src 'self';/, 'reader: no requests to other sites');
+  const readerHead = readerHtml.split('</head>')[0];
+  assert.match(readerHead, /<script src="js\/readertheme\.js\?v=[\d.]+"><\/script>/, 'reader: the theme is applied in <head>, before the first paint');
+  assert.strictEqual(readerHtml.indexOf('<script'), readerHtml.indexOf('<script src="js/readertheme.js'), 'reader: the theme script runs before any other');
   const versions = new Set(HTML.match(/\?v=[\d.]+/g).concat(readerHtml.match(/\?v=[\d.]+/g)));
   assert.strictEqual(versions.size, 1, 'every ?v= is the same version');
   assert.strictEqual(Array.from(versions)[0], '?v=' + appJs.match(/APP_VERSION = 'v([\d.]+)'/)[1], '?v= matches APP_VERSION');
