@@ -21,7 +21,7 @@ if (logic.isFramed(window)) {
 
 // App version, shown in the bottom bar and in Settings › About. Bump it,
 // every ?v= in index.html and CHANGELOG.md together on every release.
-const APP_VERSION = 'v1.7.0';
+const APP_VERSION = 'v1.7.1';
 
 // The announcement shown at the top of the Library until dismissed. Give a
 // new announcement a new id so it shows again for people who dismissed the
@@ -1039,13 +1039,42 @@ function askForBackupFirst(v1Books) {
   });
 }
 
+// How long opening the library may take before the app says another tab
+// may be holding it. An open queued behind another tab's waiting upgrade
+// gets no blocked event, so this wait is the only sign.
+const OPEN_WAIT_MS = 3000;
+let blockedMessageShown = false;
+
 /** An older My Books tab holds the database open, so the upgrade waits. */
 function showBlockedSheet() {
+  blockedMessageShown = true;
   showSheet({
     title: 'Close other My Books tabs',
     body: [el('p', { text: 'My Books is updating how it keeps your library, and another My Books tab or window is still open. Close it, then tap Try Again.' })],
     buttons: [{ label: 'Try Again', keepOpen: true, onClick: () => location.reload() }],
   });
+}
+
+/** Takes the "Close other My Books tabs" message away once the library opens. */
+function hideBlockedSheet() {
+  if (!blockedMessageShown) return;
+  blockedMessageShown = false;
+  hideSheet();
+}
+
+/**
+ * Waits for a step that opens the library, showing "Close other My Books
+ * tabs" if it takes longer than OPEN_WAIT_MS, and taking it away when the
+ * step finishes.
+ */
+async function sayBlockedIfSlow(step) {
+  const timer = setTimeout(showBlockedSheet, OPEN_WAIT_MS);
+  try {
+    return await step;
+  } finally {
+    clearTimeout(timer);
+    hideBlockedSheet();
+  }
 }
 
 /** A newer My Books in another tab needed the database, so this tab let go of it. */
@@ -1077,12 +1106,12 @@ async function init() {
   renderAnnouncement();
   wireEvents();
   try { OLD_LIST_KEYS.forEach((key) => localStorage.removeItem(key)); } catch (e) { /* nothing to clear */ }
-  db.setEventHandlers({ blocked: showBlockedSheet, unblocked: hideSheet, versionchange: showUpdatedSheet });
+  db.setEventHandlers({ blocked: showBlockedSheet, unblocked: hideBlockedSheet, versionchange: showUpdatedSheet });
 
   try {
-    const stored = await db.peekStoredLibrary();
+    const stored = await sayBlockedIfSlow(db.peekStoredLibrary());
     if (stored.version === 1 && stored.books.length > 0) await askForBackupFirst(stored.books);
-    await db.openDB();
+    await sayBlockedIfSlow(db.openDB());
     requestPersistentStorage();
     await goToLibrary();
   } catch (err) {

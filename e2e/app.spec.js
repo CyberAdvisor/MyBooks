@@ -121,6 +121,21 @@ test('an older tab holding the library open: "Close other My Books tabs", then t
   await expect(page.locator('#listContent')).toContainText('No books yet');
 });
 
+test('a tab opened while another waits to upgrade says "Close other My Books tabs" instead of staying blank', async ({ page, context }) => {
+  const oldTab = await context.newPage();
+  await openV1Library(oldTab, [], true);
+  const waiting = await context.newPage();
+  await waiting.goto('/mybooks/');
+  await expect(waiting.locator('#sheetTitle')).toHaveText('Close other My Books tabs');
+  // This tab's open is queued behind the waiting upgrade: no blocked event reaches it.
+  await page.goto('/mybooks/');
+  await expect(page.locator('#sheetTitle')).toHaveText('Close other My Books tabs', { timeout: 6000 });
+  await expect(page.locator('#sheet')).toBeVisible();
+  await oldTab.evaluate(() => window.oldTab.close());
+  await expect(page.locator('#sheet')).toBeHidden({ timeout: 6000 });
+  await expect(page.locator('#listContent')).toContainText('No books yet');
+});
+
 test('the app refuses to run inside another page', async ({ page, baseURL }) => {
   await page.setContent(`<iframe src="${baseURL}/mybooks/" width="400" height="300"></iframe>`);
   const frame = page.frameLocator('iframe');

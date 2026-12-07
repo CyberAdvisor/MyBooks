@@ -1,5 +1,8 @@
 # Changelog
 
+## 1.7.1
+- When another My Books tab is holding up the upgrade, a newly opened tab now says "Close other My Books tabs" instead of staying blank.
+
 ## 1.7.0
 - A new look: the My Books header with Find, which searches every field in every view; All · Author · Category · Series; and a bottom bar with the version, Add Book and Settings.
 - Statuses are now Reading, Next Up, Read, Unread and Wanted. To Read and Waiting books become Next Up, and Shelved books become Unread.
