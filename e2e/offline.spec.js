@@ -69,7 +69,7 @@ test('a book kept on this device opens in the reader with no connection', async 
   const id = await page.evaluate(async (b64) => {
     const bytes = Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
     const bookId = await window.db.addBook(Object.assign(window.db.emptyBook(), { title: 'A Test Book', author: 'Claude Test', status: 'Reading' }));
-    await window.db.attachEpub(bookId, new Blob([bytes]), { name: 'a-test-book.epub', size: bytes.length, hash: 'a'.repeat(64) });
+    await window.db.attachEpub(bookId, new Uint8Array(bytes).buffer, { name: 'a-test-book.epub', size: bytes.length, hash: 'a'.repeat(64) });
     return bookId;
   }, buildEpub().toString('base64'));
   await context.setOffline(true);

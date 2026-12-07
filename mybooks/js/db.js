@@ -8,8 +8,12 @@
  * - store `books` (auto-increment `id`): live books and tombstones of
  *   deleted ones; indexes title, author, category, status, uid (unique).
  * - store `epubs` (key `bookId`): each EPUB kept on this device, with its
- *   reading position: { bookId, blob, name, size, hash, cfi, fraction,
- *   chapter, positionAt } (see epubs.js). Never in backups.
+ *   reading position: { bookId, bytes, name, size, hash, cfi, fraction,
+ *   chapter, positionAt } (see epubs.js). `bytes` is the file as an
+ *   ArrayBuffer, or null when the file isn't kept here. Never in backups.
+ *   Copies once kept the file as a Blob (`blob`); Safari keeps a Blob in a
+ *   separate file beside the database and can lose it, so they are
+ *   converted to bytes (convertBlobCopies).
  */
 
 const DB_NAME = 'book_library';
@@ -230,17 +234,17 @@ async function getEpubIndex() {
     store.getAll().onsuccess = (e) => done(e.target.result || []);
   }, EPUB_STORE);
   return new Map(list.map((r) => [r.bookId, {
-    name: r.name, size: r.size, hash: r.hash, blob: Boolean(r.blob), fraction: r.fraction, chapter: r.chapter,
+    name: r.name, size: r.size, hash: r.hash, hasFile: Boolean(r.bytes), fraction: r.fraction, chapter: r.chapter,
   }]));
 }
 
 /**
- * Keeps `file` (a Blob) on this device as the book's EPUB and links the book
- * to it ({ name, size, hash }), in one transaction. A position saved for the
+ * Keeps `bytes` (the file, an ArrayBuffer) on this device as the book's EPUB
+ * and links the book to it ({ name, size, hash }), in one transaction. A position saved for the
  * same book stays. Rejects with QuotaExceededError when there is no room;
  * nothing changes then.
  */
-async function attachEpub(bookId, file, info) {
+async function attachEpub(bookId, bytes, info) {
   return inTransaction('readwrite', (store, done, tx) => {
     store.get(bookId).onsuccess = (e) => {
       const book = e.target.result;
@@ -250,8 +254,10 @@ async function attachEpub(bookId, file, info) {
       const epubStore = tx.objectStore(EPUB_STORE);
       epubStore.get(bookId).onsuccess = (ev) => {
         const old = ev.target.result || {};
-        epubStore.put(Object.assign({ cfi: '', fraction: null, chapter: '', positionAt: '' }, old,
-          { bookId, blob: file, name: info.name, size: info.size, hash: info.hash }));
+        const copy = Object.assign({ cfi: '', fraction: null, chapter: '', positionAt: '' }, old,
+          { bookId, bytes, name: info.name, size: info.size, hash: info.hash });
+        delete copy.blob;
+        epubStore.put(copy);
         done(true);
       };
     };
@@ -259,17 +265,17 @@ async function attachEpub(bookId, file, info) {
 }
 
 /**
- * Adds a new book linked to `file` (a Blob) and keeps the file on this
- * device, in one transaction: with no room (QuotaExceededError) neither is
+ * Adds a new book linked to `bytes` (the file, an ArrayBuffer) and keeps the
+ * file on this device, in one transaction: with no room (QuotaExceededError) neither is
  * saved. Returns the new book's id.
  */
-async function addBookWithEpub(book, file, info) {
+async function addBookWithEpub(book, bytes, info) {
   return inTransaction('readwrite', (store, done, tx) => {
     const linked = Object.assign({}, book, { epubName: info.name, epubSize: info.size, epubHash: info.hash });
     store.add(records.stampNewBook(linked, nowIso(), records.newUid())).onsuccess = (e) => {
       const bookId = e.target.result;
       tx.objectStore(EPUB_STORE).put({
-        bookId, blob: file, name: info.name, size: info.size, hash: info.hash, cfi: '', fraction: null, chapter: '', positionAt: '',
+        bookId, bytes, name: info.name, size: info.size, hash: info.hash, cfi: '', fraction: null, chapter: '', positionAt: '',
       });
       done(bookId);
     };
@@ -290,11 +296,52 @@ async function removeEpubCopy(bookId) {
         const copy = ev.target.result;
         if (!copy) return;
         if (!book || records.isTombstone(book)) epubStore.delete(bookId);
-        else epubStore.put(Object.assign({}, copy, { blob: null }));
+        else epubStore.put(withoutFile(copy));
         done(true);
       };
     };
   }, [STORE_NAME, EPUB_STORE]);
+}
+
+/** A copy record with its file let go (old Blob included); name, fingerprint and position stay. */
+function withoutFile(copy) {
+  const out = Object.assign({}, copy, { bytes: null });
+  delete out.blob;
+  return out;
+}
+
+/**
+ * Converts copies kept the old way (the file as a Blob) to bytes, one at a
+ * time so only one file is in memory. A Blob that can't be read any more
+ * (Safari lost its file: NotFoundError) leaves the copy without its file,
+ * so its book says Not on this device and offers Find…; its position stays.
+ * Returns { converted, lost }. Safe to run on every start: a copy already
+ * converted is skipped.
+ */
+async function convertBlobCopies() {
+  const ids = await inTransaction('readonly', (store, done) => {
+    store.getAll().onsuccess = (e) => done((e.target.result || []).filter((r) => r.blob).map((r) => r.bookId));
+  }, EPUB_STORE);
+  const counts = { converted: 0, lost: 0 };
+  for (const bookId of ids) {
+    const copy = await getEpub(bookId);
+    if (!copy || !copy.blob) continue;
+    let bytes = null;
+    try {
+      bytes = await copy.blob.arrayBuffer();
+    } catch (e) {
+      console.warn(`The EPUB kept for book ${bookId} can't be read any more (${e.name}: ${e.message}); it is now Not on this device.`);
+    }
+    await inTransaction('readwrite', (store) => {
+      store.get(bookId).onsuccess = (ev) => {
+        const current = ev.target.result;
+        if (!current || !current.blob) return; // changed meanwhile (another tab)
+        store.put(bytes ? Object.assign(withoutFile(current), { bytes }) : withoutFile(current));
+      };
+    }, EPUB_STORE);
+    counts[bytes ? 'converted' : 'lost']++;
+  }
+  return counts;
 }
 
 /** Saves where the reader is in a book on this device. */
@@ -386,6 +433,7 @@ const dbExports = {
   attachEpub,
   addBookWithEpub,
   removeEpubCopy,
+  convertBlobCopies,
   saveReadingPosition,
   putRecords,
   renameValue,

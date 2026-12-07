@@ -12,13 +12,22 @@
  * A book links its EPUB by three fields: epubName, epubSize, epubHash (the
  * file's SHA-256, hex). The file itself, the reading position and the
  * progress are kept on this device only, in db.js's `epubs` store:
- *   { bookId, blob, name, size, hash, cfi, fraction, chapter, positionAt }
+ *   { bookId, bytes, name, size, hash, cfi, fraction, chapter, positionAt }
  */
+
+/**
+ * True when a copy holds its file: a record with its bytes, or an entry of
+ * db.getEpubIndex (hasFile). An old copy still holding a Blob doesn't count
+ * until db.convertBlobCopies has read it.
+ */
+function hasFile(copy) {
+  return Boolean(copy && (copy.bytes || copy.hasFile === true));
+}
 
 /** Where a book's EPUB is: 'here' (this device holds the linked file), 'away' (linked, not here) or 'none'. */
 function epubState(book, copy) {
   if (!book || !book.epubHash) return 'none';
-  return copy && copy.blob && copy.hash === book.epubHash ? 'here' : 'away';
+  return hasFile(copy) && copy.hash === book.epubHash ? 'here' : 'away';
 }
 
 /**
@@ -198,7 +207,7 @@ function copiesOnDevice(books, index) {
   const titles = new Map(books.map((b) => [b.id, b.title || 'Untitled']));
   const copies = [];
   (index || new Map()).forEach((copy, bookId) => {
-    if (!copy || !copy.blob) return;
+    if (!hasFile(copy)) return;
     copies.push({ bookId, title: titles.get(bookId) || copy.name || 'Untitled', size: copy.size || 0, percent: percent(copy.fraction) });
   });
   copies.sort(byTitle);
@@ -338,7 +347,7 @@ function cleanPage(text, type, DOMParserCtor, serializer) {
 }
 
 const epubsExports = {
-  epubState, bookActions, percent, progressLabel, footLabel, formatSize, looksLikeEpub, fingerprint, isLinkedFile,
+  hasFile, epubState, bookActions, percent, progressLabel, footLabel, formatSize, looksLikeEpub, fingerprint, isLinkedFile,
   languageText, descriptionText, bookDetailsFromEpub, findBookForEpub, matchEpubs, copiesOnDevice,
   READER_CHOICES, FONT_SIZES, READER_DEFAULTS, normalizeReaderSettings, stepFontSize, readerBarColour, readerLayout, readerCss,
   PAGE_TYPES, stripActiveContent, cleanPage,

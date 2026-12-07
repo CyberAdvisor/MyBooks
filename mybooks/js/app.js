@@ -21,7 +21,7 @@ if (logic.isFramed(window)) {
 
 // App version, shown in the bottom bar and in Settings › About. Bump it,
 // every ?v= in index.html and CHANGELOG.md together on every release.
-const APP_VERSION = 'v1.9.0';
+const APP_VERSION = 'v1.9.1';
 
 // The announcement shown at the top of the Library until dismissed. Give a
 // new announcement a new id so it shows again for people who dismissed the
@@ -488,7 +488,7 @@ async function handleEpubPicked(event) {
   if (!picked) return;
   const book = await db.getBook(id);
   if (!book) return;
-  confirmLinkedFile(book, picked.info, () => keepEpub(book, new Blob([picked.bytes], { type: EPUB_TYPE }), picked.info));
+  confirmLinkedFile(book, picked.info, () => keepEpub(book, picked.bytes, picked.info));
 }
 
 /** Runs `use` at once, or after "Use It Anyway" when the book links a different file. */
@@ -521,12 +521,12 @@ function showKeepFailedSheet(error, title, size) {
 }
 
 /**
- * Keeps the EPUB on this device and links it to the book; says so plainly
- * when there is no room. Returns whether it was kept.
+ * Keeps the EPUB (its bytes) on this device and links it to the book; says
+ * so plainly when there is no room. Returns whether it was kept.
  */
-async function keepEpub(book, blob, info) {
+async function keepEpub(book, bytes, info) {
   try {
-    await db.attachEpub(book.id, blob, info);
+    await db.attachEpub(book.id, bytes, info);
   } catch (e) {
     showKeepFailedSheet(e, book.title, info.size);
     return false;
@@ -944,11 +944,10 @@ async function readEpubDetailsSafely(bytes, info) {
  */
 async function addFromEpub(bytes, info, done) {
   const details = await readEpubDetailsSafely(bytes, info);
-  const blob = new Blob([bytes], { type: EPUB_TYPE });
   const existing = epubs.findBookForEpub(await db.getAllBooks(), info.hash, details.title, details.author, db.makeDedupeKey);
   if (existing) {
     confirmLinkedFile(existing, info, async () => {
-      if (!(await keepEpub(existing, blob, info))) return;
+      if (!(await keepEpub(existing, bytes, info))) return;
       if (done) done();
       showAttachedSheet(existing);
     });
@@ -959,7 +958,7 @@ async function addFromEpub(bytes, info, done) {
   try {
     id = await db.addBookWithEpub(Object.assign(db.emptyBook(), {
       title: details.title, author: details.author, synopsis: details.synopsis, coverUrl, source: '',
-    }), blob, info);
+    }), bytes, info);
   } catch (e) {
     showKeepFailedSheet(e, details.title, info.size);
     return;
@@ -1052,7 +1051,7 @@ async function handleMatchFiles(event) {
         match.kept.set(book.id, 'here');
       } else {
         try {
-          await db.attachEpub(book.id, new Blob([picked.bytes], { type: EPUB_TYPE }), picked.info);
+          await db.attachEpub(book.id, picked.bytes, picked.info);
           match.kept.set(book.id, 'kept');
         } catch (e) {
           match.kept.set(book.id, 'no-room');
@@ -1102,7 +1101,7 @@ async function rereadMatchFile(entry) {
 async function useNewFile(book, entry) {
   const picked = await rereadMatchFile(entry);
   if (!picked) return;
-  if (await keepEpub(book, new Blob([picked.bytes], { type: EPUB_TYPE }), picked.info)) {
+  if (await keepEpub(book, picked.bytes, picked.info)) {
     match.kept.set(book.id, 'kept');
     await renderMatchView();
   }
@@ -1563,6 +1562,7 @@ async function init() {
     const stored = await sayBlockedIfSlow(db.peekStoredLibrary());
     if (stored.version === 1 && stored.books.length > 0) await askForBackupFirst(stored.books);
     await sayBlockedIfSlow(db.openDB());
+    await db.convertBlobCopies(); // EPUBs kept the old way become bytes (see db.js)
     requestPersistentStorage();
     await goToLibrary();
     await openBookFromAddress();

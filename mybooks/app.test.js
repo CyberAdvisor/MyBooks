@@ -713,7 +713,9 @@ await test('Add EPUB… keeps the file on this device and links it; Read Now the
   assert.match(book.epubHash, /^[0-9a-f]{64}$/);
   const copy = await window.db.getEpub(id);
   assert.strictEqual(copy.hash, book.epubHash);
-  assert.strictEqual(await copy.blob.text(), await epubFile('dune.epub', 'one').text(), 'the file itself is kept');
+  assert.ok(copy.bytes instanceof window.ArrayBuffer || copy.bytes instanceof ArrayBuffer, 'the file is kept as bytes, not a Blob');
+  assert.strictEqual(Buffer.from(copy.bytes).toString(), await epubFile('dune.epub', 'one').text(), 'the file itself is kept');
+  assert.strictEqual(copy.blob, undefined);
   assert.strictEqual(epubText(), 'On this device', 'no button once the file is here');
 
   clickBookButton(d, 'Read Now');
@@ -756,7 +758,7 @@ await test('Library rows: Reading with its EPUB here gets Read Now (opens the re
   const d = window.document;
   const withEpub = await window.db.addBook(Object.assign(window.db.emptyBook(), { title: 'Here', author: 'A', status: 'Reading' }));
   const without = await window.db.addBook(Object.assign(window.db.emptyBook(), { title: 'Elsewhere', author: 'B', status: 'Reading' }));
-  await window.db.attachEpub(withEpub, epubFile('here.epub'), { name: 'here.epub', size: 10, hash: 'a'.repeat(64) });
+  await window.db.attachEpub(withEpub, await epubFile('here.epub').arrayBuffer(), { name: 'here.epub', size: 10, hash: 'a'.repeat(64) });
   await window.renderListView();
   const button = (id) => d.querySelector(`.row[data-book-id="${id}"] .row-action-btn`);
   assert.strictEqual(button(withEpub).textContent, 'Read Now');
@@ -797,7 +799,7 @@ await test('linked but not on this device: Find… with the linked file brings i
   assert.strictEqual(d.getElementById('detailProgress').hidden, false);
 
   // Another file kept for the same book (Use It Anyway) keeps the position.
-  await window.db.attachEpub(id, epubFile('pride-2.epub', 'other'), { name: 'pride-2.epub', size: 5, hash: 'd'.repeat(64) });
+  await window.db.attachEpub(id, await epubFile('pride-2.epub', 'other').arrayBuffer(), { name: 'pride-2.epub', size: 5, hash: 'd'.repeat(64) });
   const copy = await window.db.getEpub(id);
   assert.deepStrictEqual([copy.name, copy.cfi, copy.fraction], ['pride-2.epub', 'epubcfi(/6/4)', 0.42]);
 });
@@ -840,11 +842,64 @@ await test('a file that isn\'t an EPUB is refused; no room on the device says so
   assert.strictEqual(await window.db.getEpub(id), null);
 });
 
+await test('an EPUB kept the old way (a Blob) becomes bytes at start; one Safari lost becomes Not on this device with Find…, its position kept', async () => {
+  // A library as v1.9.0 left it: two copies kept as Blobs.
+  const factory = new IDBFactory();
+  const first = await createApp({ factory });
+  const add = (title) => first.db.addBook(Object.assign(first.db.emptyBook(), {
+    title, epubName: `${title}.epub`, epubSize: 10, epubHash: title.charAt(0).toLowerCase().repeat(64),
+  }));
+  const keptId = await add('Kept');
+  const lostId = await add('Lost');
+  const kept = epubFile('Kept.epub', 'kept');
+  const lost = epubFile('Lost.epub', 'gone!'); // a different size, so the stand-in below can tell it apart
+  await new Promise((resolve, reject) => {
+    const req = factory.open('book_library');
+    req.onsuccess = () => {
+      const tx = req.result.transaction('epubs', 'readwrite');
+      const position = { cfi: '', fraction: null, chapter: '', positionAt: '' };
+      tx.objectStore('epubs').put(Object.assign({ bookId: keptId, blob: kept, name: 'Kept.epub', size: 10, hash: 'k'.repeat(64) }, position));
+      tx.objectStore('epubs').put(Object.assign({ bookId: lostId, blob: lost, name: 'Lost.epub', size: 10, hash: 'l'.repeat(64) }, position,
+        { cfi: 'epubcfi(/6/4)', fraction: 0.3, chapter: 'Ch 2' }));
+      tx.oncomplete = () => { req.result.close(); resolve(); };
+      tx.onerror = () => reject(tx.error);
+    };
+  });
+
+  // Safari has lost the second Blob's file: reading it fails as it does on the iPhone.
+  const realRead = Blob.prototype.arrayBuffer;
+  Blob.prototype.arrayBuffer = function read() {
+    return this.size === lost.size ? Promise.reject(new DOMException('The object can not be found here.', 'NotFoundError')) : realRead.call(this);
+  };
+  let window;
+  try {
+    window = await createApp({ factory });
+    await wait(60);
+  } finally {
+    Blob.prototype.arrayBuffer = realRead;
+  }
+
+  const keptCopy = await window.db.getEpub(keptId);
+  assert.strictEqual(Buffer.from(keptCopy.bytes).toString(), await kept.text(), 'a readable Blob is kept as its bytes');
+  assert.strictEqual(keptCopy.blob, undefined);
+  const lostCopy = await window.db.getEpub(lostId);
+  assert.deepStrictEqual([lostCopy.bytes, lostCopy.blob, lostCopy.cfi, lostCopy.fraction], [null, undefined, 'epubcfi(/6/4)', 0.3], 'the lost file goes; the position stays');
+
+  const d = window.document;
+  const epubText = () => d.getElementById('epubRow').querySelector('.field-value').textContent;
+  await window.openDetail(lostId);
+  assert.strictEqual(epubText(), 'Not on this deviceFind…');
+  assert.strictEqual(d.getElementById('detailProgress').textContent, '30% · Ch 2');
+  await window.openDetail(keptId);
+  assert.strictEqual(epubText(), 'On this device');
+  assert.strictEqual(JSON.stringify(await window.db.convertBlobCopies()), '{"converted":0,"lost":0}', 'nothing left to convert on the next start');
+});
+
 await test('deleting a book deletes its EPUB copy on this device', async () => {
   const window = await createApp();
   window.confirm = () => true;
   const id = await window.db.addBook(Object.assign(window.db.emptyBook(), { title: 'T', author: 'A' }));
-  await window.db.attachEpub(id, epubFile('t.epub'), { name: 't.epub', size: 10, hash: 'b'.repeat(64) });
+  await window.db.attachEpub(id, await epubFile('t.epub').arrayBuffer(), { name: 't.epub', size: 10, hash: 'b'.repeat(64) });
   await window.openDetail(id);
   window.document.getElementById('deleteBookBtn').click();
   await wait();
@@ -867,7 +922,7 @@ await test('backups carry the EPUB link (not the file); Restore brings the link 
   const window = await createApp();
   const d = window.document;
   const id = await window.db.addBook(Object.assign(window.db.emptyBook(), { title: 'Dune', author: 'Frank Herbert' }));
-  await window.db.attachEpub(id, epubFile('dune.epub'), { name: 'dune.epub', size: 10, hash: 'c'.repeat(64) });
+  await window.db.attachEpub(id, await epubFile('dune.epub').arrayBuffer(), { name: 'dune.epub', size: 10, hash: 'c'.repeat(64) });
   await window.handleBackupNow();
   const backup = JSON.parse(await window.downloads[0].text());
   assert.deepStrictEqual([backup.books[0].epubName, backup.books[0].epubSize, backup.books[0].epubHash], ['dune.epub', 10, 'c'.repeat(64)]);
@@ -1291,7 +1346,7 @@ await test('Add from EPUB with no room makes no book and points to On this devic
 
 await test('db.addBookWithEpub saves the book, linked, and its copy together', async () => {
   const window = await createApp();
-  const id = await window.db.addBookWithEpub(Object.assign(window.db.emptyBook(), { title: 'T' }), epubFile('t.epub'), { name: 't.epub', size: 3, hash: 'f'.repeat(64) });
+  const id = await window.db.addBookWithEpub(Object.assign(window.db.emptyBook(), { title: 'T' }), await epubFile('t.epub').arrayBuffer(), { name: 't.epub', size: 3, hash: 'f'.repeat(64) });
   const book = await window.db.getBook(id);
   assert.deepStrictEqual([book.epubName, book.epubSize, book.epubHash, Boolean(book.uid)], ['t.epub', 3, 'f'.repeat(64), true]);
   assert.strictEqual((await window.db.getEpub(id)).hash, 'f'.repeat(64));
@@ -1338,7 +1393,7 @@ await test('On this device lists each copy with its size and %; Remove asks, the
   const d = window.document;
   const add = async (title, size) => {
     const id = await window.db.addBook(Object.assign(window.db.emptyBook(), { title }));
-    await window.db.attachEpub(id, epubFile(`${title}.epub`), { name: `${title}.epub`, size, hash: title.charAt(0).toLowerCase().repeat(64) });
+    await window.db.attachEpub(id, await epubFile(`${title}.epub`).arrayBuffer(), { name: `${title}.epub`, size, hash: title.charAt(0).toLowerCase().repeat(64) });
     return id;
   };
   const duneId = await add('Dune', 2400000);
@@ -1360,7 +1415,7 @@ await test('On this device lists each copy with its size and %; Remove asks, the
   clickSheetButton(window, 'Remove');
   await wait(60);
   const copy = await window.db.getEpub(duneId);
-  assert.deepStrictEqual([copy.blob, copy.cfi, copy.fraction], [null, 'epubcfi(/6/8)', 0.42]);
+  assert.deepStrictEqual([copy.bytes, copy.cfi, copy.fraction], [null, 'epubcfi(/6/8)', 0.42]);
   const book = await window.db.getBook(duneId);
   assert.strictEqual(book.epubName, 'Dune.epub', 'the link stays');
   assert.strictEqual(window.epubs.epubState(book, copy), 'away');
@@ -1382,7 +1437,7 @@ await test('On this device: an empty device says so; a long list shows 3 rows an
   assert.strictEqual(d.getElementById('deviceContent').textContent, 'No EPUBs are kept on this device.');
   for (const t of ['A', 'B', 'C', 'D', 'E']) {
     const id = await window.db.addBook(Object.assign(window.db.emptyBook(), { title: t }));
-    await window.db.attachEpub(id, epubFile(`${t}.epub`), { name: `${t}.epub`, size: 1000, hash: t.toLowerCase().repeat(64) });
+    await window.db.attachEpub(id, await epubFile(`${t}.epub`).arrayBuffer(), { name: `${t}.epub`, size: 1000, hash: t.toLowerCase().repeat(64) });
   }
   await window.openDeviceView();
   const rows = () => Array.from(d.querySelectorAll('#deviceContent .list-row')).map((r) => r.querySelector('.list-row-title').textContent);

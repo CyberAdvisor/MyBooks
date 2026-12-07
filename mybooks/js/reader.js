@@ -138,7 +138,7 @@ function wireControls() {
 
 /** Opens the book's file with foliate-js, removing scripts from its pages first. */
 async function openBook(copy) {
-  const file = new File([copy.blob], copy.name || 'book.epub', { type: 'application/epub+zip' });
+  const file = new File([copy.bytes], copy.name || 'book.epub', { type: 'application/epub+zip' });
   const book = await makeBook(file);
   const target = book.transformTarget;
   if (target) {
@@ -182,6 +182,7 @@ async function start() {
     $('readerMissingBtn').href = `./#book=${id}`;
   }
   try {
+    await db.convertBlobCopies(); // a copy kept the old way (see db.js)
     reader.book = id ? await db.getBook(id) : null;
     if (!reader.book) {
       showMissing('This book isn\'t in your library', 'It may have been deleted on this device.');

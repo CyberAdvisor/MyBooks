@@ -481,12 +481,13 @@ const HASH = 'a'.repeat(64);
 
 test('epubs: epubState is here only when this device holds the linked file', () => {
   const book = { epubName: 'd.epub', epubSize: 1, epubHash: HASH };
-  assert.strictEqual(epubs.epubState(book, { blob: {}, hash: HASH }), 'here');
-  assert.strictEqual(epubs.epubState(book, { blob: true, hash: HASH }), 'here', 'an index entry (no file loaded) counts');
-  assert.strictEqual(epubs.epubState(book, { blob: {}, hash: 'b'.repeat(64) }), 'away', 'another file is not the linked one');
-  assert.strictEqual(epubs.epubState(book, { blob: null, hash: HASH }), 'away', 'a position without its file');
+  assert.strictEqual(epubs.epubState(book, { bytes: new ArrayBuffer(4), hash: HASH }), 'here');
+  assert.strictEqual(epubs.epubState(book, { hasFile: true, hash: HASH }), 'here', 'an index entry (no file loaded) counts');
+  assert.strictEqual(epubs.epubState(book, { bytes: new ArrayBuffer(4), hash: 'b'.repeat(64) }), 'away', 'another file is not the linked one');
+  assert.strictEqual(epubs.epubState(book, { bytes: null, hash: HASH }), 'away', 'a position without its file');
+  assert.strictEqual(epubs.epubState(book, { blob: {}, hash: HASH }), 'away', 'a copy still holding a Blob is not counted until it is read');
   assert.strictEqual(epubs.epubState(book, null), 'away');
-  assert.strictEqual(epubs.epubState({ epubHash: '' }, { blob: {}, hash: HASH }), 'none');
+  assert.strictEqual(epubs.epubState({ epubHash: '' }, { bytes: new ArrayBuffer(4), hash: HASH }), 'none');
 });
 
 test('epubs: bookActions: Read Now opens the reader only with the EPUB here; Reading gets both on its page', () => {
@@ -598,7 +599,7 @@ test('epubs: matchEpubs sorts files into Matched, Changed, No book yet and Missi
     book(4, 'Foundation', 'found.epub', 'h-found'),
     { id: 5, title: 'Paper', epubHash: '' },
   ];
-  const index = new Map([[4, { blob: true, hash: 'h-found' }]]); // Foundation is here; Neuromancer isn't
+  const index = new Map([[4, { hasFile: true, hash: 'h-found' }]]); // Foundation is here; Neuromancer isn't
   const files = [
     { name: 'dune-renamed.epub', hash: 'h-dune' },
     { name: 'dune-copy.epub', hash: 'h-dune' }, // picked twice: counts once
@@ -615,10 +616,10 @@ test('epubs: matchEpubs sorts files into Matched, Changed, No book yet and Missi
 test('epubs: copiesOnDevice counts files kept here (not removed ones), sorted by title, with size and %', () => {
   const books = [{ id: 1, title: 'Dune' }, { id: 2, title: 'Austen' }];
   const index = new Map([
-    [1, { blob: true, size: 2400000, fraction: 1, name: 'dune.epub' }],
-    [2, { blob: true, size: 700000, fraction: null, name: 'pp.epub' }],
-    [3, { blob: false, size: 9, name: 'removed.epub' }],
-    [9, { blob: true, size: 100, name: 'orphan.epub' }],
+    [1, { hasFile: true, size: 2400000, fraction: 1, name: 'dune.epub' }],
+    [2, { hasFile: true, size: 700000, fraction: null, name: 'pp.epub' }],
+    [3, { hasFile: false, size: 9, name: 'removed.epub' }],
+    [9, { hasFile: true, size: 100, name: 'orphan.epub' }],
   ]);
   const space = epubs.copiesOnDevice(books, index);
   assert.strictEqual(space.count, 3);

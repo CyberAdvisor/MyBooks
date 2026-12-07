@@ -1,5 +1,8 @@
 # Changelog
 
+## 1.9.1
+- EPUBs kept on this device are now stored in a way Safari keeps reliably. On iPhone, Safari could lose a stored EPUB, and the reader then said "This EPUB couldn't be opened". Existing copies are converted the first time this version opens. A copy Safari had already lost shows Not on this device, with Find… to bring the file back, and your place in the book is kept.
+
 ## 1.9.0
 - In the reader's Light theme, the strip by Safari's bottom toolbar is now light too, instead of black.
 

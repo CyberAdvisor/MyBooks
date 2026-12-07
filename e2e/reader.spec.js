@@ -193,3 +193,32 @@ test('‹ My Books returns to the Book page; a book without its EPUB here says s
   await expect(page.locator('#readerMissingTitle')).toHaveText('This book’s EPUB isn’t on this device');
   await expect(page.locator('#readerSettingsBtn')).toBeHidden();
 });
+
+test('an EPUB kept the old way (a Blob) opens in the reader, which keeps it as bytes from then on', async ({ page }) => {
+  const problems = watchProblems(page);
+  await page.goto('/mybooks/');
+  await expect(page.locator('#versionLink')).toHaveText(/^v\d/);
+  const id = await page.evaluate(async (b64) => {
+    const bytes = Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
+    const hash = 'e'.repeat(64);
+    const bookId = await window.db.addBook(Object.assign(window.db.emptyBook(), {
+      title: 'A Test Book', author: 'Claude Test', status: 'Reading', epubName: 'a-test-book.epub', epubSize: bytes.length, epubHash: hash,
+    }));
+    // The copy as v1.9.0 kept it: the file as a Blob.
+    const db = await window.db.openDB();
+    await new Promise((resolve, reject) => {
+      const tx = db.transaction('epubs', 'readwrite');
+      tx.objectStore('epubs').put({
+        bookId, blob: new Blob([bytes], { type: 'application/epub+zip' }), name: 'a-test-book.epub', size: bytes.length, hash, cfi: '', fraction: null, chapter: '', positionAt: '',
+      });
+      tx.oncomplete = resolve;
+      tx.onerror = () => reject(tx.error);
+    });
+    return bookId;
+  }, EPUB.toString('base64'));
+  await page.goto(`/mybooks/reader.html?book=${id}`);
+  await waitForBook(page);
+  const copy = await page.evaluate((bookId) => window.db.getEpub(bookId).then((c) => [c.bytes instanceof ArrayBuffer, c.bytes.byteLength, 'blob' in c]), id);
+  expect(copy).toEqual([true, EPUB.length, false]);
+  expect(problems).toEqual([]);
+});
