@@ -1,0 +1,121 @@
+/**
+ * sw.js
+ * My Books' service worker: keeps the app's files on the device so it opens
+ * without a connection, and keeps each cover image once it has been shown.
+ *
+ * - The app's files live in a cache named after the version
+ *   (`mybooks-v1.7.2`); a new version fills its own cache, then waits until
+ *   the app says "go" (Restart on the update bar). It never takes over by
+ *   itself. Older version caches are deleted when it takes over.
+ * - Covers (images from other https sites) live in `mybooks-covers`, which
+ *   versions share.
+ * - Everything else (Open Library searches) goes to the network as before.
+ *
+ * Bump VERSION with APP_VERSION and every ?v= in index.html (app.test.js
+ * checks they match). If this worker ever goes wrong, copy sw-off.js over
+ * this file in a PR: it removes the worker and its caches everywhere.
+ *
+ * The rules below are plain functions, exported for the Node tests.
+ */
+
+const VERSION = 'v1.7.2';
+const CACHE_PREFIX = 'mybooks-';
+const COVERS_CACHE = CACHE_PREFIX + 'covers';
+const SCRIPTS = ['logic', 'records', 'db', 'api', 'csv', 'rating', 'app'];
+const ICONS = ['icons/icon-180.png', 'icons/icon-192.png', 'icons/icon-512.png'];
+
+/** The cache that holds a version's app files. */
+function appCacheName(version) {
+  return CACHE_PREFIX + version;
+}
+
+/** The app's files for a version, as index.html asks for them (same ?v=). */
+function appFiles(version) {
+  const v = '?v=' + version.replace(/^v/, '');
+  return ['./', 'style.css' + v]
+    .concat(SCRIPTS.map((name) => `js/${name}.js${v}`))
+    .concat(['manifest.webmanifest', 'sample-import.csv'], ICONS);
+}
+
+/** Caches to delete once a version takes over: older versions' app files. */
+function cachesToDelete(names, version) {
+  return names.filter((n) => n.startsWith(CACHE_PREFIX) && n !== appCacheName(version) && n !== COVERS_CACHE);
+}
+
+/**
+ * How a request is answered:
+ *   'page'    - opening My Books: the cached page
+ *   'app'     - one of the app's own files: cached, else the network
+ *   'cover'   - an image from another https site: kept once shown
+ *   'network' - anything else, left to the browser
+ */
+function routeFor(request, scope) {
+  if (request.method !== 'GET') return 'network';
+  const url = new URL(request.url);
+  const inScope = url.href.startsWith(scope);
+  if (request.mode === 'navigate') return inScope ? 'page' : 'network';
+  if (inScope) return 'app';
+  if (request.destination === 'image' && url.protocol === 'https:' && url.origin !== new URL(scope).origin) return 'cover';
+  return 'network';
+}
+
+const swExports = { VERSION, COVERS_CACHE, appCacheName, appFiles, cachesToDelete, routeFor };
+
+if (typeof module !== 'undefined' && module.exports) {
+  module.exports = swExports;
+} else {
+  const APP_CACHE = appCacheName(VERSION);
+
+  // Fill this version's cache, fetching past the browser's HTTP cache so a
+  // stale page can't slip in.
+  self.addEventListener('install', (event) => {
+    event.waitUntil(caches.open(APP_CACHE).then((cache) =>
+      cache.addAll(appFiles(VERSION).map((file) => new Request(file, { cache: 'reload' })))));
+  });
+
+  self.addEventListener('activate', (event) => {
+    event.waitUntil(caches.keys()
+      .then((names) => Promise.all(cachesToDelete(names, VERSION).map((n) => caches.delete(n))))
+      .then(() => self.clients.claim()));
+  });
+
+  // 'skip-waiting': Restart on the update bar. 'version': which version is waiting.
+  self.addEventListener('message', (event) => {
+    const type = event.data && event.data.type;
+    if (type === 'skip-waiting') self.skipWaiting();
+    if (type === 'version' && event.source) event.source.postMessage({ type: 'version', version: VERSION });
+  });
+
+  self.addEventListener('fetch', (event) => {
+    const route = routeFor(event.request, self.registration.scope);
+    if (route === 'page') event.respondWith(fromCache(event.request, './'));
+    else if (route === 'app') event.respondWith(fromCache(event.request, event.request));
+    else if (route === 'cover') event.respondWith(cover(event.request));
+  });
+
+  /** This version's cached copy, else the network. */
+  async function fromCache(request, key) {
+    const cache = await caches.open(APP_CACHE);
+    const hit = await cache.match(key, { ignoreSearch: key === './' });
+    return hit || fetch(request);
+  }
+
+  /**
+   * A cover: the kept copy, else fetched and kept. Fetched as a shareable
+   * (CORS) image when the site allows it; otherwise as the browser's opaque
+   * kind, which still shows and is still kept.
+   */
+  async function cover(request) {
+    const cache = await caches.open(COVERS_CACHE);
+    const hit = await cache.match(request.url);
+    if (hit) return hit;
+    let response;
+    try {
+      response = await fetch(request.url, { mode: 'cors', credentials: 'omit' });
+    } catch (e) {
+      response = await fetch(request);
+    }
+    if (response.ok || response.type === 'opaque') cache.put(request.url, response.clone()).catch(() => {});
+    return response;
+  }
+}

@@ -8,4 +8,4 @@ rm -rf _site
 mkdir -p _site/mybooks
 cp index.html site.css _site/
 cp -R images _site/
-cp -R mybooks/index.html mybooks/style.css mybooks/js mybooks/sample-import.csv _site/mybooks/
+cp -R mybooks/index.html mybooks/style.css mybooks/js mybooks/sample-import.csv mybooks/sw.js mybooks/manifest.webmanifest mybooks/icons _site/mybooks/

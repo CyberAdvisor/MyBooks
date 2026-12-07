@@ -7,6 +7,10 @@
  */
 const { test, expect } = require('@playwright/test');
 
+// These tests fake Open Library per page; a service worker's own requests
+// would go past those fakes, so it stays off here (offline.spec.js has it on).
+test.use({ serviceWorkers: 'block' });
+
 // A 1x1 PNG, served for every faked cover.
 const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=', 'base64');
 

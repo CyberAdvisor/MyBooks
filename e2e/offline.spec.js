@@ -1,0 +1,100 @@
+/**
+ * e2e/offline.spec.js
+ * The service worker in a real browser: the app opens offline after one
+ * visit, a cover shown once shows offline, a new version waits for Restart,
+ * the off switch removes the worker, and the manifest and icons are served.
+ * Some tests change the built sw.js under _site, so this file runs in order
+ * and puts it back after each test.
+ */
+const { test, expect } = require('@playwright/test');
+const fs = require('fs');
+const path = require('path');
+
+test.describe.configure({ mode: 'serial' });
+
+const BUILT_SW = path.join(__dirname, '..', '_site', 'mybooks', 'sw.js');
+const OFF_SWITCH = path.join(__dirname, '..', 'mybooks', 'sw-off.js');
+let originalSw;
+test.beforeAll(() => { originalSw = fs.readFileSync(BUILT_SW, 'utf8'); });
+test.afterEach(() => fs.writeFileSync(BUILT_SW, originalSw));
+
+// A 1x1 PNG, served for the faked cover.
+const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=', 'base64');
+
+/** Opens the app and waits until its service worker runs the page. */
+async function openWithWorker(page) {
+  await page.goto('/mybooks/');
+  await expect(page.locator('#versionLink')).toHaveText(/^v\d/);
+  await page.waitForFunction(() => navigator.serviceWorker.controller !== null);
+}
+
+const askForUpdate = (page) => page.evaluate(() => navigator.serviceWorker.getRegistration().then((r) => r.update()));
+
+test('after one visit the app opens with no connection', async ({ page, context }) => {
+  await openWithWorker(page);
+  await context.setOffline(true);
+  await page.reload();
+  await expect(page.locator('#versionLink')).toHaveText(/^v\d/);
+  await expect(page.locator('#listContent')).toContainText('No books yet');
+  await context.setOffline(false);
+});
+
+test('a cover shown once still shows with no connection', async ({ page, context }) => {
+  const COVER = 'https://covers.openlibrary.org/b/id/123-L.jpg';
+  await context.route('https://covers.openlibrary.org/**', (route) => route.fulfill({ contentType: 'image/png', body: PNG }));
+  await openWithWorker(page);
+  await page.evaluate(async (url) => {
+    await window.db.addBook(Object.assign(window.db.emptyBook(), { title: 'Dune', author: 'Frank Herbert', coverUrl: url }));
+    await window.renderListView();
+  }, COVER);
+  await expect.poll(() => page.evaluate(async (url) => Boolean(await (await caches.open('mybooks-covers')).match(url)), COVER)).toBe(true);
+
+  await context.unroute('https://covers.openlibrary.org/**');
+  await context.setOffline(true);
+  await page.reload();
+  const loaded = await page.evaluate((url) => new Promise((resolve) => {
+    const img = new Image();
+    img.onload = () => resolve(img.naturalWidth > 0);
+    img.onerror = () => resolve(false);
+    img.src = url;
+  }), COVER);
+  expect(loaded).toBe(true);
+  await context.setOffline(false);
+});
+
+test('a new version waits for Restart, then takes over', async ({ page }) => {
+  await openWithWorker(page);
+  await expect(page.locator('#updateBar')).toBeHidden();
+  fs.writeFileSync(BUILT_SW, originalSw.replace(/const VERSION = '[^']+';/, "const VERSION = 'v9.9.9';"));
+  await askForUpdate(page);
+  await expect(page.locator('#updateBar')).toBeVisible();
+  await expect(page.locator('#updateDetail')).toHaveText('v9.9.9 is ready.');
+
+  await Promise.all([page.waitForEvent('load'), page.locator('#updateRestartBtn').click()]);
+  await expect(page.locator('#updateBar')).toBeHidden();
+  const keys = await page.evaluate(() => caches.keys());
+  expect(keys).toContain('mybooks-v9.9.9');
+  expect(keys.filter((k) => /^mybooks-v/.test(k))).toEqual(['mybooks-v9.9.9']);
+});
+
+test('the off switch removes the worker and its caches, and the app still opens', async ({ page }) => {
+  await openWithWorker(page);
+  fs.writeFileSync(BUILT_SW, fs.readFileSync(OFF_SWITCH, 'utf8'));
+  await askForUpdate(page);
+  await expect.poll(() => page.evaluate(async () => (await caches.keys()).every((k) => !k.startsWith('mybooks-'))
+    && (await navigator.serviceWorker.getRegistrations()).length === 0)).toBe(true);
+  await page.reload();
+  await expect(page.locator('#listContent')).toContainText('No books yet');
+});
+
+test('the manifest and its icons are served', async ({ request }) => {
+  const res = await request.get('/mybooks/manifest.webmanifest');
+  expect(res.ok()).toBe(true);
+  const manifest = await res.json();
+  expect(manifest.name).toBe('My Books');
+  for (const src of manifest.icons.map((i) => i.src).concat('icons/icon-180.png')) {
+    const icon = await request.get('/mybooks/' + src);
+    expect(icon.ok(), src).toBe(true);
+    expect(icon.headers()['content-type']).toBe('image/png');
+  }
+});

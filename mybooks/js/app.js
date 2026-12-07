@@ -21,7 +21,7 @@ if (logic.isFramed(window)) {
 
 // App version, shown in the bottom bar and in Settings › About. Bump it,
 // every ?v= in index.html and CHANGELOG.md together on every release.
-const APP_VERSION = 'v1.7.1';
+const APP_VERSION = 'v1.7.2';
 
 // The announcement shown at the top of the Library until dismissed. Give a
 // new announcement a new id so it shows again for people who dismissed the
@@ -38,6 +38,10 @@ const COLLAPSE_STATE_KEY = 'book_library_collapsed_sections';
 // Where the category and source lists used to be kept; they are now built
 // from the books, so these are cleared at start.
 const OLD_LIST_KEYS = ['book_library_categories', 'book_library_sources'];
+
+// Under "No books yet" when My Books runs from the Home Screen, which keeps
+// a library of its own (logic.isHomeScreenApp).
+const HOME_SCREEN_HINT = 'Have a library in Safari? The Home Screen app keeps its own. In Safari, open Settings › Back Up Now; then here, Settings › Restore from Backup…';
 
 const RATING_OPTIONS = [1, 2, 3, 4, 5];
 const STATUS_OPTIONS = logic.STATUS_ORDER;
@@ -192,7 +196,10 @@ async function renderListView() {
   const container = $('listContent');
 
   if (allBooks.length === 0) {
-    fill(container, [el('div', { class: 'empty-state', text: 'No books yet. Tap Add Book below to get started.' })]);
+    fill(container, [el('div', { class: 'empty-state' }, [
+      el('p', { text: 'No books yet. Tap Add Book below to get started.' }),
+      logic.isHomeScreenApp(window) ? el('p', { class: 'empty-hint', text: HOME_SCREEN_HINT }) : null,
+    ])]);
     return;
   }
   const books = logic.filterBooks(allBooks, state.searchQuery);
@@ -995,6 +1002,8 @@ function wireEvents() {
   $('csvHelpBtn').addEventListener('click', () => showView('csvHelpView'));
   $('sourcesListBtn').addEventListener('click', () => openListsView('source'));
   $('categoriesListBtn').addEventListener('click', () => openListsView('category'));
+
+  $('updateRestartBtn').addEventListener('click', restartIntoUpdate);
 }
 
 /** Shows the announcement banner unless this browser has dismissed it. */
@@ -1017,6 +1026,79 @@ function renderAnnouncement() {
 function dismissAnnouncement() {
   try { localStorage.setItem(ANNOUNCEMENT_DISMISSED_KEY, ANNOUNCEMENT.id); } catch (e) { /* hides for this visit only */ }
   $('announcement').hidden = true;
+}
+
+// ---------- Offline: the service worker and the update bar ----------
+
+// How often a running app asks whether a new version is out (also at start
+// and whenever it comes back to the front).
+const UPDATE_CHECK_MS = 60 * 60 * 1000;
+const update = {
+  registration: null,
+  waiting: null,     // the new version's worker, waiting for Restart
+  restarting: false, // this tab tapped Restart
+};
+
+/**
+ * Registers sw.js (see that file), where the browser has service workers,
+ * and offers "Update available · Restart" when a new version is waiting.
+ * The new version never takes over by itself.
+ */
+async function startServiceWorker() {
+  const sw = navigator.serviceWorker;
+  if (!sw) return;
+  const hadController = Boolean(sw.controller);
+  sw.addEventListener('controllerchange', () => {
+    if (update.restarting) { location.reload(); return; }
+    // Another tab restarted into the new version: offer the same here.
+    if (hadController) showUpdateBar(null);
+  });
+  sw.addEventListener('message', (event) => {
+    if (event.data && event.data.type === 'version') $('updateDetail').textContent = `${event.data.version} is ready.`;
+  });
+  try {
+    update.registration = await sw.register('sw.js');
+  } catch (e) {
+    return; // not offered here (private browsing, a blocked worker): My Books runs as before
+  }
+  if (!update.registration) return;
+  watchForUpdate(update.registration);
+  checkForUpdate();
+  setInterval(checkForUpdate, UPDATE_CHECK_MS);
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') checkForUpdate(); });
+}
+
+function checkForUpdate() {
+  if (update.registration) update.registration.update().catch(() => { /* offline: next time */ });
+}
+
+/** Offers a waiting version, now or once one finishes installing. Not on the first install. */
+function watchForUpdate(registration) {
+  const offer = (worker) => { if (worker && navigator.serviceWorker.controller) showUpdateBar(worker); };
+  offer(registration.waiting);
+  registration.addEventListener('updatefound', () => {
+    const worker = registration.installing;
+    if (!worker) return;
+    worker.addEventListener('statechange', () => { if (worker.state === 'installed') offer(worker); });
+  });
+}
+
+/** Shows the update bar; `worker` is the waiting version (null: one already took over). */
+function showUpdateBar(worker) {
+  update.waiting = worker;
+  $('updateDetail').textContent = 'A new version is ready.';
+  $('updateBar').hidden = false;
+  if (worker) worker.postMessage({ type: 'version' });
+}
+
+/** Restart: the waiting version takes over (then the page reloads), or just reload. */
+function restartIntoUpdate() {
+  if (update.waiting) {
+    update.restarting = true;
+    update.waiting.postMessage({ type: 'skip-waiting' });
+  } else {
+    location.reload();
+  }
 }
 
 // ---------- Start-up ----------
@@ -1114,6 +1196,7 @@ async function init() {
     await sayBlockedIfSlow(db.openDB());
     requestPersistentStorage();
     await goToLibrary();
+    startServiceWorker();
   } catch (err) {
     // Show start-up failures instead of a blank screen. Most common cause:
     // IndexedDB unavailable (e.g. the page opened from disk as file://).

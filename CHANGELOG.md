@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.7.2
+- My Books works offline: after one visit it opens without a connection, and covers you've seen keep showing.
+- When a new version is ready, "Update available" appears at the top of the library with a Restart button. My Books never reloads by itself.
+- My Books can be added to the Home Screen with its own icon. On iPhone and iPad the Home Screen app keeps a library of its own: back up in Safari, then restore in the Home Screen app. Its empty library says how.
+
 ## 1.7.1
 - When another My Books tab is holding up the upgrade, a newly opened tab now says "Close other My Books tabs" instead of staying blank.
 

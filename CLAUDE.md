@@ -4,6 +4,7 @@ A free, private book-library tracker that runs in the browser (mybooks.fyi/myboo
 # Layout
 - Repo root: the mybooks.fyi landing page (`index.html`, `images/`). Separate from the app; nothing below applies to it.
 - `mybooks/`: the app. Plain HTML, CSS and browser JavaScript, no build step, no framework.
+- `mybooks/sw.js`: the service worker (app files cached per version, covers kept once shown, updates wait for Restart). `mybooks/sw-off.js`: its off switch, not published; copy it over `sw.js` in a PR to remove the worker and its caches everywhere. `mybooks/manifest.webmanifest` and `mybooks/icons/` (PNGs rendered from `icon.svg`).
 - `mybooks/js/`: `logic.js` (pure rules: statuses, Find, grouping, lists), `records.js` (pure record rules: uid, change times, Finished, tombstones, backup check and merge), `db.js` (IndexedDB), `api.js` (Open Library), `csv.js`, `rating.js`, `app.js` (DOM wiring only, no business logic). Scripts load in that order.
 
 # Commands (from the repo root)
@@ -18,7 +19,7 @@ A free, private book-library tracker that runs in the browser (mybooks.fyi/myboo
 - Build new books with `Object.assign(db.emptyBook(), {...})`; compare duplicates with `db.makeDedupeKey()`. Write books only through `db` (it stamps `uid` and `modifiedAt`, and sets Finished when Status becomes Read).
 - `app.js` builds elements with `el()` (text content); never `innerHTML` with any value.
 - Colours only through the `:root` variables in `mybooks/style.css` (star-rating tier colours excepted).
-- Every release bumps `APP_VERSION` (`app.js`) and every `?v=` in `mybooks/index.html` together, with a `CHANGELOG.md` section.
+- Every release bumps `APP_VERSION` (`app.js`), every `?v=` in `mybooks/index.html` and `VERSION` in `mybooks/sw.js` together, with a `CHANGELOG.md` section. A file the page loads must be in `sw.js`'s `appFiles` (app.test.js checks both).
 - No scripts or other resources from other sites on any page of mybooks.fyi (they could read the app's storage).
 - User-facing words: "My Books", "book", "library", the status names in `logic.STATUS_ORDER`; other products named only where the app uses them (Open Library, GitHub, iCloud Drive, Source values).
 
@@ -35,6 +36,8 @@ A free, private book-library tracker that runs in the browser (mybooks.fyi/myboo
 - `setDetailMode()` alone shows and hides the Detail view's nav rows and content blocks.
 - jsdom does no layout and enforces no Content Security Policy: layout, CSP and real image loading belong in `e2e/` (Playwright).
 - `app.test.js` needs a fresh `fake-indexeddb` `IDBFactory` per test; the shared one leaks data between tests.
+- The service worker serves the cached page first: a reload shows the version the worker holds, and a new one arrives through the update bar. Browser tests that fake Open Library per page block service workers (`app.spec.js`); `offline.spec.js` runs them, with the worker's own requests routable (set in `playwright.config.js`).
+- A Home Screen web app on iPhone and iPad keeps its own storage, apart from Safari's: same site, separate library.
 - Dropbox sync was built and reverted (v1.1–1.5): a device loaded zero books from a correct file and no fetch-layer workaround helped. Don't retry a cloud sync without console access to the failing device.
 
 # Compact instructions

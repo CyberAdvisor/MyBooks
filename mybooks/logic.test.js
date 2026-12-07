@@ -1,7 +1,7 @@
 /**
  * logic.test.js
  * Plain Node unit tests for the pure, DOM/fetch-free modules: logic.js,
- * records.js, csv.js, rating.js, and the parsing/selection functions in api.js (the
+ * records.js, csv.js, rating.js, the service worker's rules (sw.js), and the parsing/selection functions in api.js (the
  * functions in api.js that hit the network are exercised separately, as
  * part of the user flows in app.test.js, with fetch mocked out).
  *
@@ -14,6 +14,7 @@ const csv = require('./js/csv.js');
 const rating = require('./js/rating.js');
 const api = require('./js/api.js');
 const records = require('./js/records.js');
+const sw = require('./sw.js');
 
 let pass = 0, fail = 0;
 function test(label, fn) {
@@ -436,6 +437,43 @@ test('logic: shouldShowAnnouncement hides only the announcement that was dismiss
   assert.strictEqual(logic.shouldShowAnnouncement(a, '2026-12-whats-coming'), false);
   assert.strictEqual(logic.shouldShowAnnouncement(a, 'an-older-one'), true);
   assert.strictEqual(logic.shouldShowAnnouncement(null, null), false);
+});
+
+test('logic: isHomeScreenApp is true from the Home Screen (iOS standalone or display-mode standalone), false in a tab', () => {
+  const media = (standalone) => (q) => ({ matches: standalone && q === '(display-mode: standalone)' });
+  assert.strictEqual(logic.isHomeScreenApp({ navigator: { standalone: true } }), true);
+  assert.strictEqual(logic.isHomeScreenApp({ navigator: {}, matchMedia: media(true) }), true);
+  assert.strictEqual(logic.isHomeScreenApp({ navigator: { standalone: false }, matchMedia: media(false) }), false);
+  assert.strictEqual(logic.isHomeScreenApp({ navigator: {} }), false, 'no matchMedia: a tab');
+});
+
+// ---------- sw.js (the service worker's rules) ----------
+
+test('sw: appFiles lists the page, styles, every script, manifest, icons and the CSV example, with the version\'s ?v=', () => {
+  const files = sw.appFiles('v1.7.2');
+  assert.strictEqual(files[0], './');
+  assert.ok(files.includes('style.css?v=1.7.2'));
+  ['logic', 'records', 'db', 'api', 'csv', 'rating', 'app'].forEach((n) => assert.ok(files.includes(`js/${n}.js?v=1.7.2`), n));
+  ['manifest.webmanifest', 'sample-import.csv', 'icons/icon-180.png', 'icons/icon-192.png', 'icons/icon-512.png'].forEach((f) => assert.ok(files.includes(f), f));
+});
+
+test('sw: cachesToDelete drops older versions\' caches, keeps this version, the covers and other sites\' caches', () => {
+  assert.deepStrictEqual(
+    sw.cachesToDelete(['mybooks-v1.7.1', 'mybooks-v1.7.2', 'mybooks-covers', 'something-else'], 'v1.7.2'),
+    ['mybooks-v1.7.1']
+  );
+});
+
+test('sw: routeFor: opening the app, its files, covers from other https sites, everything else to the network', () => {
+  const scope = 'https://example.github.io/mybooks-next/mybooks/';
+  const req = (url, extra) => Object.assign({ url, method: 'GET', mode: 'no-cors', destination: '' }, extra);
+  assert.strictEqual(sw.routeFor(req(scope + '?x=1', { mode: 'navigate' }), scope), 'page');
+  assert.strictEqual(sw.routeFor(req('https://example.github.io/mybooks-next/', { mode: 'navigate' }), scope), 'network', 'the landing page is not the app');
+  assert.strictEqual(sw.routeFor(req(scope + 'js/app.js?v=1.7.2', { destination: 'script' }), scope), 'app');
+  assert.strictEqual(sw.routeFor(req('https://covers.openlibrary.org/b/id/1-L.jpg', { destination: 'image' }), scope), 'cover');
+  assert.strictEqual(sw.routeFor(req('http://covers.example/1.jpg', { destination: 'image' }), scope), 'network', 'not https');
+  assert.strictEqual(sw.routeFor(req('https://openlibrary.org/search.json?title=Dune', { mode: 'cors' }), scope), 'network');
+  assert.strictEqual(sw.routeFor(req(scope + 'js/app.js', { method: 'POST' }), scope), 'network');
 });
 
 console.log(`\n${pass} passed, ${fail} failed`);

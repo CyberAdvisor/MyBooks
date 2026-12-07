@@ -116,6 +116,62 @@ await test('the Library shows the My Books header, Find, the view bar and the ve
   assert.match(d.getElementById('versionLink').getAttribute('href'), /CHANGELOG\.md$/);
   assert.ok(d.getElementById('listContent').textContent.includes('No books yet'));
   assert.strictEqual(d.getElementById('sheet').hidden, true, 'a new library asks nothing');
+  assert.strictEqual(d.getElementById('updateBar').hidden, true, 'no service worker here: no update bar');
+  assert.ok(!d.getElementById('listContent').textContent.includes('Have a library in Safari?'), 'a browser tab gets no Home Screen hint');
+});
+
+await test('from the Home Screen, the empty Library says how to bring a Safari library across', async () => {
+  const window = await createApp({ before: (w) => { w.matchMedia = (q) => ({ matches: q === '(display-mode: standalone)' }); } });
+  const text = window.document.getElementById('listContent').textContent;
+  assert.ok(text.includes('No books yet'));
+  assert.ok(text.includes('Have a library in Safari? The Home Screen app keeps its own.'));
+});
+
+/**
+ * A stand-in for navigator.serviceWorker: `controller` says whether a
+ * version already runs this page, `waiting` whether a new one waits.
+ * Returns it with the messages sent to the waiting worker.
+ */
+function fakeServiceWorker({ controller, waiting }) {
+  const listeners = {};
+  const posted = [];
+  const worker = { state: 'installed', postMessage: (m) => posted.push(m), addEventListener() {} };
+  const registration = { waiting: waiting ? worker : null, installing: null, update: async () => {}, addEventListener() {} };
+  const sw = {
+    controller: controller ? {} : null,
+    register: async () => registration,
+    addEventListener: (type, fn) => { (listeners[type] = listeners[type] || []).push(fn); },
+    emit: (type, event) => (listeners[type] || []).forEach((fn) => fn(event || {})),
+  };
+  return { sw, posted };
+}
+const withServiceWorker = (fake) => ({ before: (w) => Object.defineProperty(w.navigator, 'serviceWorker', { value: fake.sw }) });
+
+await test('a waiting new version shows "Update available" with its version; Restart tells it to take over', async () => {
+  const fake = fakeServiceWorker({ controller: true, waiting: true });
+  const window = await createApp(withServiceWorker(fake));
+  const d = window.document;
+  assert.strictEqual(d.getElementById('updateBar').hidden, false);
+  assert.strictEqual(d.getElementById('updateDetail').textContent, 'A new version is ready.');
+  assert.strictEqual(JSON.stringify(fake.posted), '[{"type":"version"}]');
+  fake.sw.emit('message', { data: { type: 'version', version: 'v9.9.9' } });
+  assert.strictEqual(d.getElementById('updateDetail').textContent, 'v9.9.9 is ready.');
+  d.getElementById('updateRestartBtn').click();
+  assert.strictEqual(JSON.stringify(fake.posted), '[{"type":"version"},{"type":"skip-waiting"}]', 'Restart, and nothing before it, lets the new version in');
+});
+
+await test('the first install offers no update; another tab restarting into a new version does', async () => {
+  const first = fakeServiceWorker({ controller: false, waiting: true });
+  const window = await createApp(withServiceWorker(first));
+  assert.strictEqual(window.document.getElementById('updateBar').hidden, true);
+  first.sw.emit('controllerchange');
+  assert.strictEqual(window.document.getElementById('updateBar').hidden, true, 'taking over a page it didn\'t run is not an update');
+
+  const running = fakeServiceWorker({ controller: true, waiting: false });
+  const other = await createApp(withServiceWorker(running));
+  assert.strictEqual(other.document.getElementById('updateBar').hidden, true);
+  running.sw.emit('controllerchange');
+  assert.strictEqual(other.document.getElementById('updateBar').hidden, false);
 });
 
 await test('announcement banner shows until dismissed, and stays dismissed in this browser', async () => {
@@ -154,6 +210,15 @@ await test('pages carry a Content Security Policy and load nothing inline or fro
   const versions = new Set(HTML.match(/\?v=[\d.]+/g));
   assert.strictEqual(versions.size, 1, 'every ?v= is the same version');
   assert.strictEqual(Array.from(versions)[0], '?v=' + appJs.match(/APP_VERSION = 'v([\d.]+)'/)[1], '?v= matches APP_VERSION');
+
+  // The service worker keeps exactly what the page loads, under the same version.
+  const sw = require('./sw.js');
+  assert.strictEqual(sw.VERSION, appJs.match(/APP_VERSION = '([^']+)'/)[1], 'sw.js VERSION matches APP_VERSION');
+  const pageFiles = Array.from(HTML.matchAll(/\s(?:src|href)="((?:js\/|style\.css|manifest|icons\/)[^"]*)"/g), (m) => m[1]);
+  pageFiles.forEach((f) => assert.ok(sw.appFiles(sw.VERSION).includes(f), `sw.js doesn't keep ${f}`));
+  sw.appFiles(sw.VERSION).filter((f) => f !== './').forEach((f) => assert.ok(fs.existsSync(path.join(APP_DIR, f.split('?')[0])), `${f} is missing`));
+  const manifest = JSON.parse(fs.readFileSync(path.join(APP_DIR, 'manifest.webmanifest'), 'utf8'));
+  manifest.icons.forEach((icon) => assert.ok(sw.appFiles(sw.VERSION).includes(icon.src), `sw.js doesn't keep ${icon.src}`));
 });
 
 // ---------- Database version 2: the upgrade from version 1 ----------

@@ -6,7 +6,10 @@
 <meta name="referrer" content="strict-origin-when-cross-origin">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>My Books</title>
-<link rel="stylesheet" href="style.css?v=1.7.1">
+<meta name="theme-color" content="#000000">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icons/icon-180.png">
+<link rel="stylesheet" href="style.css?v=1.7.2">
 </head>
 <body>
 <div id="app">
@@ -33,6 +36,13 @@
         <button class="segment" data-mode="categories">Category</button>
         <button class="segment" data-mode="series">Series</button>
       </div>
+    </div>
+    <div class="update-bar" id="updateBar" role="status" hidden>
+      <div class="update-text">
+        <span class="update-title">Update available</span>
+        <span class="update-detail" id="updateDetail">A new version is ready.</span>
+      </div>
+      <button class="update-btn" id="updateRestartBtn">Restart</button>
     </div>
     <div class="announcement" id="announcement" role="status" hidden>
       <svg class="announcement-icon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9z"/></svg>
@@ -251,13 +261,13 @@
 
 </div>
 
-<script src="js/logic.js?v=1.7.1"></script>
-<script src="js/records.js?v=1.7.1"></script>
-<script src="js/db.js?v=1.7.1"></script>
-<script src="js/api.js?v=1.7.1"></script>
-<script src="js/csv.js?v=1.7.1"></script>
-<script src="js/rating.js?v=1.7.1"></script>
-<script src="js/app.js?v=1.7.1"></script>
+<script src="js/logic.js?v=1.7.2"></script>
+<script src="js/records.js?v=1.7.2"></script>
+<script src="js/db.js?v=1.7.2"></script>
+<script src="js/api.js?v=1.7.2"></script>
+<script src="js/csv.js?v=1.7.2"></script>
+<script src="js/rating.js?v=1.7.2"></script>
+<script src="js/app.js?v=1.7.2"></script>
 
 </body>
 </html>

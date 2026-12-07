@@ -4,6 +4,10 @@
 // Chromium can't be downloaded.
 const { defineConfig } = require('@playwright/test');
 
+// Lets the tests' faked sites answer the service worker's own requests too
+// (offline.spec.js); without it they would go past the fakes.
+process.env.PW_EXPERIMENTAL_SERVICE_WORKER_NETWORK_EVENTS = '1';
+
 module.exports = defineConfig({
   testDir: 'e2e',
   timeout: 30000,

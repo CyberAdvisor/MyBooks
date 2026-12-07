@@ -269,11 +269,21 @@ function shouldShowAnnouncement(announcement, dismissedId) {
   return Boolean(announcement && announcement.id && announcement.id !== dismissedId);
 }
 
+/**
+ * True when My Books runs as a Home Screen web app rather than in a browser
+ * tab. On iPhone and iPad such an app keeps a library of its own, apart from
+ * Safari's, so the empty Library says how to bring one across.
+ */
+function isHomeScreenApp(win) {
+  if (win.navigator && win.navigator.standalone === true) return true;
+  return Boolean(typeof win.matchMedia === 'function' && win.matchMedia('(display-mode: standalone)').matches);
+}
+
 const logicExports = {
   STATUS_ORDER, normalizeStatus, getStatusAction, filterBooks, groupBooksByStatus,
   buildValueList, buildAuthorsIndex, buildCategoriesIndex, buildSeriesIndex, canonicalValue,
   booksByAuthor, booksByCategory, booksBySeries,
-  isFramed, shouldShowAnnouncement,
+  isFramed, shouldShowAnnouncement, isHomeScreenApp,
 };
 
 if (typeof module !== 'undefined' && module.exports) {
