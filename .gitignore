@@ -2,3 +2,5 @@
 node_modules/
 _site/
 CLAUDE.local.md
+test-results/
+playwright-report/

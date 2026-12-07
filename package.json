@@ -7,9 +7,12 @@
     "node": ">=22"
   },
   "scripts": {
-    "test": "node mybooks/logic.test.js && node mybooks/app.test.js"
+    "test": "npm run test:unit && npm run test:e2e",
+    "test:unit": "node mybooks/logic.test.js && node mybooks/app.test.js",
+    "test:e2e": "playwright test"
   },
   "devDependencies": {
+    "@playwright/test": "1.65.2",
     "fake-indexeddb": "6.2.9",
     "jsdom": "31.0.1"
   }

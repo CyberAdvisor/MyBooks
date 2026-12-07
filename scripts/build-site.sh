@@ -1,0 +1,11 @@
+#!/usr/bin/env bash
+# Builds _site/: only what visitors need (the landing page and the app),
+# not tests, docs or tooling. Used by the CI deploy and the browser tests,
+# so both see exactly the published files.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+rm -rf _site
+mkdir -p _site/mybooks
+cp index.html site.css _site/
+cp -R images _site/
+cp -R mybooks/index.html mybooks/style.css mybooks/js mybooks/sample-import.csv _site/mybooks/

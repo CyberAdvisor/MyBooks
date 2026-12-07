@@ -72,12 +72,13 @@ This app was built with [Claude](https://claude.ai). To make changes (add a feat
 - `CLAUDE.md` (repo root) - the commands, conventions and non-obvious gotchas Claude needs; Claude Code reads it automatically
 - `mybooks/logic.test.js` - Node unit tests for the pure logic/CSV/rating/API-parsing functions
 - `mybooks/app.test.js` - integration tests that load the real app into a simulated browser and click through actual user flows
+- `e2e/` - browser tests (Playwright, Chromium) against the built site, for what a simulated browser can't check: the Content Security Policy, covers loading and frame refusal
 
 **To customize:**
 
 1. Clone your copy of the repo and open it with Claude Code (or attach `CLAUDE.md` and the files you want changed to a Claude conversation).
 2. Describe the change you want.
-3. Ask Claude to run the tests: `npm ci` once, then `npm test` from the repo root (Node 22 or later).
+3. Ask Claude to run the tests: `npm ci` and `npx playwright install chromium` once, then `npm test` from the repo root (Node 22 or later).
 4. Commit and push; GitHub Pages publishes the change.
 
 ## Limitations

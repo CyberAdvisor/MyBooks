@@ -8,7 +8,8 @@ A free, private book-library tracker that runs in the browser (mybooks.fyi/myboo
 
 # Commands (from the repo root)
 - Install: `npm ci`
-- All tests: `npm test`   one suite: `node mybooks/logic.test.js` or `node mybooks/app.test.js`
+- All tests: `npm test` (unit, then browser)   unit only: `npm run test:unit`   one suite: `node mybooks/logic.test.js` or `node mybooks/app.test.js`
+- Browser tests: `npm run test:e2e` (Playwright, Chromium; builds `_site` with `scripts/build-site.sh` and serves it locally; Open Library is faked). First run: `npx playwright install chromium`, or set `PW_CHROMIUM_PATH` to an installed Chrome.
 - Serve locally: `npx serve .` then open `/mybooks/` (owner runs it; IndexedDB and Open Library need http(s), not `file://`)
 - Bulk covers (owner's own Google Books key): `python3 mybooks/refresh_covers_from_google.py --help`
 
@@ -28,7 +29,7 @@ A free, private book-library tracker that runs in the browser (mybooks.fyi/myboo
 - Google Books is never called from the browser (its keyless quota is shared and exhausted); it lives only in the Python script with the user's own key.
 - Covers are an https URL or a resized `data:` URI (max 600 px, JPEG 0.85); there is deliberately no way to clear one.
 - `setDetailMode()` alone shows and hides the Detail view's nav rows and content blocks.
-- jsdom does no layout: a popover or menu clipped by `overflow: hidden` passes `app.test.js`; check it in a real browser.
+- jsdom does no layout and enforces no Content Security Policy: layout, CSP and real image loading belong in `e2e/` (Playwright).
 - `app.test.js` needs a fresh `fake-indexeddb` `IDBFactory` per test; the shared one leaks data between tests.
 - Dropbox sync was built and reverted (v1.1–1.5): a device loaded zero books from a correct file and no fetch-layer workaround helped. Don't retry a cloud sync without console access to the failing device.
 
