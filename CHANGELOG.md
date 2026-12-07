@@ -1,5 +1,17 @@
 # Changelog
 
+## 1.7.0
+- A new look: the My Books header with Find, which searches every field in every view; All · Author · Category · Series; and a bottom bar with the version, Add Book and Settings.
+- Statuses are now Reading, Next Up, Read, Unread and Wanted. To Read and Waiting books become Next Up, and Shelved books become Unread.
+- Each row and book page has one button to move a book along: Next Up, Read Now or Mark Read.
+- Books record the date you finished them. It's set when a book becomes Read, and you can change it on Edit Book.
+- Settings holds Backup, Restore, CSV import, the Source and Category lists, and links about My Books.
+- Sources and categories come from your books. Rename one in Settings and every book using it changes.
+- Restore adds and updates books instead of replacing your library: the newer change wins, and a book you deleted stays deleted. A file with a problem is refused before anything changes, and older backups still restore.
+- Backups are named mybooks-backup-YYYY-MM-DD.json. CSV import reads an optional finished column.
+- Before the upgrade, My Books offers once to back up your library.
+- You can pinch to zoom in the app.
+
 ## 1.6.0
 - A banner at the top of the Library links to "What's coming" on mybooks.fyi; tap × to hide it.
 - MyBooks no longer loads analytics or any other outside script.

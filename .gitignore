@@ -4,3 +4,4 @@ _site/
 CLAUDE.local.md
 test-results/
 playwright-report/
+__pycache__/

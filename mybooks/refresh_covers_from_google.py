@@ -2,15 +2,19 @@
 """
 refresh_covers_from_google.py
 
-Standalone tool (no MyBooks app code involved) to fill in missing book
-covers using the official Google Books API, for books exported from the
-app's Backup screen.
+Standalone tool (no My Books app code involved) to fill in missing book
+covers using the official Google Books API, for books in a backup file
+from Settings › Back Up Now. Reads and writes both backup shapes: the
+current one ({"format": "mybooks-backup", "version": 2, "books": [...]})
+and the older bare list of books.
 
 Why it works this way:
   - The app's data lives only in the browser (IndexedDB) - there's no API
     to write into it directly. The bridge is the app's own Backup/Restore
-    JSON format: export a backup, run this script on that file, then
-    Restore the updated file back into the app.
+    JSON format: back up, run this script on that file, then Restore the
+    updated file into the app. Restore merges book by book and the newer
+    change wins, so every book this script changes gets a new change time
+    (modifiedAt) in a current-format file.
   - Only fills in `coverUrl` for books that don't already have one, same
     "never overwrite what's already there" rule the app itself uses for
     Refresh from Online Sources (use --force to override this).
@@ -39,6 +43,7 @@ app's own no-dependencies philosophy. Requires Python 3.7+.
 """
 import argparse
 import base64
+import datetime
 import json
 import mimetypes
 import os
@@ -121,10 +126,15 @@ def main():
         print("but Google Books' keyless quota is commonly exhausted and this will likely fail with a 429.\n")
 
     with open(args.backup_file, "r", encoding="utf-8") as f:
-        books = json.load(f)
+        backup = json.load(f)
 
-    if not isinstance(books, list):
-        sys.exit("Error: this doesn't look like a MyBooks backup file (expected a JSON array of books).")
+    if isinstance(backup, list):
+        books = backup
+    elif isinstance(backup, dict) and backup.get("format") == "mybooks-backup" and isinstance(backup.get("books"), list):
+        books = backup["books"]
+    else:
+        sys.exit("Error: this doesn't look like a My Books backup file.")
+    changed_at = datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z")
 
     found, skipped, not_found = 0, 0, 0
 
@@ -157,17 +167,19 @@ def main():
             else:
                 book["coverUrl"] = cover_url
                 print(f"    Found cover: {cover_url}")
+            if "modifiedAt" in book:
+                book["modifiedAt"] = changed_at
             found += 1
 
         time.sleep(args.delay)
 
     output_path = args.output or f"{os.path.splitext(args.backup_file)[0]}_updated.json"
     with open(output_path, "w", encoding="utf-8") as f:
-        json.dump(books, f, indent=2, ensure_ascii=False)
+        json.dump(backup, f, indent=2, ensure_ascii=False)
 
     print(f"\nDone. {found} cover(s) found, {skipped} skipped, {not_found} not found.")
     print(f"Wrote: {output_path}")
-    print("Import this file in the app via Backup -> Restore from Backup File.")
+    print("Restore this file in the app: Settings -> Restore from Backup...")
 
 
 if __name__ == "__main__":

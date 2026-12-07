@@ -43,7 +43,7 @@ It calls the Open Library public API directly from your browser when you search 
 - **Browsers can clear it unexpectedly**, especially on iOS - storage can be evicted under storage pressure, after a restart, or after a period of inactivity. This is a platform limitation, not something the app can prevent.
 - **Manual backup/restore is built in** for exactly this reason: open the Backup tab, tap "Backup Now" to download a dated `.json` file, and restore from it later if your library ever disappears.
 - **No sharing between devices.** Adding a book on your phone doesn't make it appear on your laptop - each browser/device has its own separate library, though you can move a backup file between devices manually (AirDrop, iCloud Drive, email, whatever you'd normally use to move a file).
-- **Your library is never sent anywhere** except the two APIs above, and only when you actively search or refresh - the data about what you own, are reading, or rated never leaves your device otherwise.
+- **The only outside requests the app makes are Open Library searches** (the title and author you search for, when you search or refresh) - what you own, are reading or rated stays in your browser.
 - **The code being public does not expose your data** - see the hosting note below.
 
 ## Hosting your own copy on GitHub Pages
@@ -94,7 +94,7 @@ Importing a CSV brings in title, author, status, notes, and the rest - but not a
 
 **One at a time**: open a book's detail screen, tap Edit, and either paste a copied cover image onto the cover thumbnail or use Upload Photo. Fine for a handful of books.
 
-**In bulk, for a whole library at once**: use the standalone `mybooks/refresh_covers_from_google.py` script together with a free Google Books API key. This is the only place Google Books data enters this app at all - it's not called from the browser, for reasons covered in `CLAUDE_CONTEXT.md`.
+**In bulk, for a whole library at once**: use the standalone `mybooks/refresh_covers_from_google.py` script together with a free Google Books API key. This is the only place Google Books data enters this app at all - it's not called from the browser, because Google Books' keyless quota is shared by everyone and usually used up.
 
 1. Get a free key: [console.cloud.google.com](https://console.cloud.google.com) → create/select a project → enable the **Books API** → **Credentials** → **Create Credentials → API key**. No billing required.
 2. In the app, go to **Backup** and tap **Backup Now** to export your library as a `.json` file.

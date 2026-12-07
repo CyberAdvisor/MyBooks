@@ -1,49 +1,28 @@
 /**
  * csv.js
- * CSV import/export for book records. Format is designed from scratch
- * (not matched to any external tool's export schema).
+ * CSV import for book records. Format is designed from scratch (not matched
+ * to any external tool's export schema). There is no CSV export: Backup is
+ * the way to take a library out.
  *
- * Column order: title,author,status,synopsis,source,category,series,seriesNumber,rating,notes
- * - "source" holds a single value (e.g. "Kindle") - one selection only, same as "category".
- *   A cell with an old-style semicolon-separated list (from before source was single-select)
- *   is still readable on import: only the first value is kept.
- * - Fields containing commas, quotes, or newlines are double-quote wrapped per CSV spec
+ * Columns (any order, all optional but title/author are expected):
+ * title,author,status,synopsis,source,category,series,seriesNumber,rating,notes,finished
+ * - "status": one of My Books' statuses; old names map (To Read and Waiting
+ *   become Next Up, Shelved becomes Unread); blank or unknown becomes Unread.
+ * - "source" holds a single value (e.g. "Kindle"). An old-style
+ *   semicolon-separated cell keeps only its first value.
+ * - "finished": the date the book was finished, YYYY-MM-DD; anything else is
+ *   left blank. A Read book without one keeps Finished blank.
+ * - Fields containing commas, quotes, or newlines are double-quote wrapped (RFC 4180).
  */
+
+const inNode = typeof module !== 'undefined' && module.exports;
+const csvLogic = inNode ? require('./logic.js') : window.logic;
+const csvRecords = inNode ? require('./records.js') : window.records;
 
 const CSV_COLUMNS = [
   'title', 'author', 'status', 'synopsis', 'source',
-  'category', 'series', 'seriesNumber', 'rating', 'notes',
+  'category', 'series', 'seriesNumber', 'rating', 'notes', 'finished',
 ];
-
-/** Escapes a single CSV field per RFC 4180. */
-function escapeCsvField(value) {
-  const str = value === null || value === undefined ? '' : String(value);
-  if (/[",\n]/.test(str)) {
-    return `"${str.replace(/"/g, '""')}"`;
-  }
-  return str;
-}
-
-/** Serializes an array of book records into a CSV string (with header row). */
-function booksToCsv(books) {
-  const header = CSV_COLUMNS.join(',');
-  const rows = books.map((book) => {
-    const record = {
-      title: book.title,
-      author: book.author,
-      status: book.status,
-      synopsis: book.synopsis,
-      source: book.source || '',
-      category: book.category,
-      series: book.series,
-      seriesNumber: book.seriesNumber,
-      rating: book.rating,
-      notes: book.notes,
-    };
-    return CSV_COLUMNS.map((col) => escapeCsvField(record[col])).join(',');
-  });
-  return [header, ...rows].join('\n');
-}
 
 /**
  * Parses a single CSV line into an array of field strings, honoring quoted
@@ -82,8 +61,8 @@ function parseCsvLine(line) {
 
 /**
  * Parses a full CSV string (header + rows) into an array of book-shaped
- * objects. Unknown/missing columns are tolerated; "source" keeps only its
- * first value if the cell holds an old-style semicolon-separated list.
+ * objects, following the column rules at the top of this file. Unknown or
+ * missing columns are tolerated.
  */
 function csvToBooks(csvText) {
   const lines = csvText.split(/\r\n|\n|\r/).filter((line) => line.trim() !== '');
@@ -102,21 +81,22 @@ function csvToBooks(csvText) {
     books.push({
       title: record.title || '',
       author: record.author || '',
-      status: record.status || 'To Read',
+      status: csvLogic.normalizeStatus(record.status) || 'Unread',
       synopsis: record.synopsis || '',
       source: record.source ? record.source.split(';')[0].trim() : '',
       category: record.category || '',
       series: record.series || '',
       seriesNumber: record.seriesNumber ? Number(record.seriesNumber) || record.seriesNumber : null,
-      rating: record.rating ? Number(record.rating) || null : null,
+      rating: /^[1-5]$/.test(String(record.rating || '').trim()) ? Number(record.rating) : null,
       notes: record.notes || '',
+      finished: csvRecords.isValidDate(String(record.finished || '').trim()) ? record.finished.trim() : '',
     });
   }
 
   return books;
 }
 
-const csvExports = { CSV_COLUMNS, escapeCsvField, booksToCsv, parseCsvLine, csvToBooks };
+const csvExports = { CSV_COLUMNS, parseCsvLine, csvToBooks };
 
 if (typeof module !== 'undefined' && module.exports) {
   module.exports = csvExports;

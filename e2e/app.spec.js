@@ -1,7 +1,9 @@
 /**
  * e2e/app.spec.js
  * Real-browser checks that jsdom can't make: the Content Security Policy,
- * covers loading as images, and refusing to run inside a frame.
+ * covers loading as images, refusing to run inside a frame, the upgrade of
+ * a version-1 library in a real IndexedDB, and an upgrade held up by
+ * another tab.
  */
 const { test, expect } = require('@playwright/test');
 
@@ -38,7 +40,7 @@ async function fakeOpenLibrary(page) {
 test('the app starts with no errors or policy violations', async ({ page }) => {
   const problems = await watchProblems(page);
   await page.goto('/mybooks/');
-  await expect(page.locator('#libraryVersion')).toHaveText(/^v\d/);
+  await expect(page.locator('#versionLink')).toHaveText(/^v\d/);
   await expect(page.locator('#listContent')).toContainText('No books yet');
   expect(problems).toEqual([]);
 });
@@ -47,7 +49,7 @@ test('a book added from a search shows its cover', async ({ page }) => {
   const problems = await watchProblems(page);
   await fakeOpenLibrary(page);
   await page.goto('/mybooks/');
-  await page.locator('#tabAdd').click();
+  await page.locator('#navAdd').click();
   await page.locator('#addSearchTitle').fill('Dune');
   await page.locator('#addSearchBtn').click();
   await page.locator('#addMatchResults .match-item').first().click();
@@ -64,6 +66,59 @@ test('a book added from a search shows its cover', async ({ page }) => {
   }));
   expect(loaded).toBe(true);
   expect(problems).toEqual([]);
+});
+
+/**
+ * Opens the database as v1.6 did, from a page on the same origin (the
+ * landing page; Playwright's evaluate isn't bound by its CSP). With books,
+ * it creates and fills a version-1 library and closes it; with keepOpen it
+ * holds the connection open, like an old tab, and never lets go.
+ */
+async function openV1Library(page, books, keepOpen) {
+  await page.goto('/');
+  await page.evaluate(([list, hold]) => new Promise((resolve, reject) => {
+    const req = indexedDB.open('book_library', 1);
+    req.onupgradeneeded = () => {
+      const store = req.result.createObjectStore('books', { keyPath: 'id', autoIncrement: true });
+      ['title', 'author', 'category', 'status'].forEach((n) => store.createIndex(n, n, { unique: false }));
+      list.forEach((b) => store.add(b));
+    };
+    req.onsuccess = () => { if (!hold) req.result.close(); else window.oldTab = req.result; resolve(); };
+    req.onerror = () => reject(req.error);
+  }), [books, keepOpen]);
+}
+
+test('a version-1 library upgrades: backup offered once, statuses mapped, books kept', async ({ page }) => {
+  const problems = await watchProblems(page);
+  await openV1Library(page, [
+    { title: 'Dune', author: 'Frank Herbert', status: 'To Read', source: 'Kindle', rating: 5, coverUrl: '' },
+    { title: 'Sapiens', author: 'Yuval Noah Harari', status: 'Shelved', source: ['Library', 'Personal'], coverUrl: '' },
+  ], false);
+  await page.goto('/mybooks/');
+  await expect(page.locator('#sheetTitle')).toHaveText('Back up your library first');
+  const download = page.waitForEvent('download');
+  await page.getByRole('button', { name: 'Back Up Now' }).click();
+  expect((await download).suggestedFilename()).toMatch(/^mybooks-backup-\d{4}-\d{2}-\d{2}\.json$/);
+
+  await expect(page.locator('.section-header[data-status="Next Up"] .count')).toHaveText('1');
+  await expect(page.locator('.section-header[data-status="Unread"] .count')).toHaveText('1');
+  await expect(page.locator('#listContent')).toContainText('Sapiens');
+  await expect(page.locator('#sheet')).toBeHidden();
+
+  await page.reload();
+  await expect(page.locator('#listContent')).toContainText('Dune');
+  await expect(page.locator('#sheet')).toBeHidden();
+  expect(problems).toEqual([]);
+});
+
+test('an older tab holding the library open: "Close other My Books tabs", then the upgrade carries on', async ({ page, context }) => {
+  const oldTab = await context.newPage();
+  await openV1Library(oldTab, [], true);
+  await page.goto('/mybooks/');
+  await expect(page.locator('#sheetTitle')).toHaveText('Close other My Books tabs');
+  await oldTab.evaluate(() => window.oldTab.close());
+  await expect(page.locator('#sheet')).toBeHidden();
+  await expect(page.locator('#listContent')).toContainText('No books yet');
 });
 
 test('the app refuses to run inside another page', async ({ page, baseURL }) => {

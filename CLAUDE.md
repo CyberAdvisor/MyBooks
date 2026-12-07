@@ -4,7 +4,7 @@ A free, private book-library tracker that runs in the browser (mybooks.fyi/myboo
 # Layout
 - Repo root: the mybooks.fyi landing page (`index.html`, `images/`). Separate from the app; nothing below applies to it.
 - `mybooks/`: the app. Plain HTML, CSS and browser JavaScript, no build step, no framework.
-- `mybooks/js/`: `logic.js` (pure rules), `db.js` (IndexedDB), `api.js` (Open Library), `csv.js`, `rating.js`, `app.js` (DOM wiring only, no business logic).
+- `mybooks/js/`: `logic.js` (pure rules: statuses, Find, grouping, lists), `records.js` (pure record rules: uid, change times, Finished, tombstones, backup check and merge), `db.js` (IndexedDB), `api.js` (Open Library), `csv.js`, `rating.js`, `app.js` (DOM wiring only, no business logic). Scripts load in that order.
 
 # Commands (from the repo root)
 - Install: `npm ci`
@@ -15,15 +15,19 @@ A free, private book-library tracker that runs in the browser (mybooks.fyi/myboo
 
 # Conventions
 - Every module exports both ways: `module.exports` for Node tests, `window.<name>` in the browser. New rules go in a testable module, not `app.js`.
-- Build new books with `Object.assign(db.emptyBook(), {...})`; compare duplicates with `db.makeDedupeKey()`.
+- Build new books with `Object.assign(db.emptyBook(), {...})`; compare duplicates with `db.makeDedupeKey()`. Write books only through `db` (it stamps `uid` and `modifiedAt`, and sets Finished when Status becomes Read).
+- `app.js` builds elements with `el()` (text content); never `innerHTML` with any value.
 - Colours only through the `:root` variables in `mybooks/style.css` (star-rating tier colours excepted).
 - Every release bumps `APP_VERSION` (`app.js`) and every `?v=` in `mybooks/index.html` together, with a `CHANGELOG.md` section.
 - No scripts or other resources from other sites on any page of mybooks.fyi (they could read the app's storage).
-- User-facing words: "book", "library", the status names in `logic.STATUS_ORDER`; other products named only where the app uses them (Open Library, GitHub, iCloud Drive, Source values).
+- User-facing words: "My Books", "book", "library", the status names in `logic.STATUS_ORDER`; other products named only where the app uses them (Open Library, GitHub, iCloud Drive, Source values).
 
 # Gotchas
-- Any path that sets a book's `category` or `source` from outside (search, import, restore) must also call `addCategoryIfNew()` / `addSourceIfNew()`, or the book vanishes from the Categories view.
+- Category and Source lists are built from the books (`logic.buildValueList`; sources plus the four seeds), not stored: a value no book uses disappears.
 - `Uncategorized` is a virtual bucket for `category: ''`, never a stored category.
+- Deleting a book leaves a tombstone (`deleted: true`) in the `books` store; `db.getAllBooks()` returns live books only, `db.getAllRecords()` both.
+- IndexedDB work inside a transaction uses request callbacks, never `await` (older Safari closes the transaction across a microtask).
+- Database version changes: `db.js` upgrade plus `records.migrateV1Record`-style migration, a v1 upgrade test in `app.test.js` and in `e2e/`, and the backup prompt and blocked/updated messages kept working.
 - Open Library search failures throw; only a real zero-result search returns `[]`. Synopsis enrichment fails silently on purpose.
 - Refresh from Online Sources fills only empty synopsis, category and cover fields; it never overwrites.
 - Google Books is never called from the browser (its keyless quota is shared and exhausted); it lives only in the Python script with the user's own key.

@@ -19,18 +19,13 @@ function getRatingColorClass(rating) {
 }
 
 /**
- * Builds a small HTML snippet of filled/empty star glyphs for a rating,
- * wrapped in a span carrying the tier color class. Returns '' if there's
- * no rating to show.
+ * Filled and empty star glyphs for a rating (e.g. 3 -> ★★★☆☆). Returns ''
+ * if there's no rating to show. app.js puts this in an element's text, with
+ * getRatingColorClass() as its class.
  */
-function buildStarsHtml(rating) {
+function starGlyphs(rating) {
   if (!rating) return '';
-  const colorClass = getRatingColorClass(rating);
-  let stars = '';
-  for (let i = 1; i <= RATING_MAX; i++) {
-    stars += i <= rating ? '★' : '☆'; // ★ : ☆
-  }
-  return `<span class="stars ${colorClass}">${stars}</span>`;
+  return '★'.repeat(rating) + '☆'.repeat(RATING_MAX - rating);
 }
 
 /** Clamps and validates a rating value to an integer in [1, 5], or null. */
@@ -43,7 +38,7 @@ function normalizeRating(value) {
   return num;
 }
 
-const ratingExports = { RATING_MIN, RATING_MAX, getRatingColorClass, buildStarsHtml, normalizeRating };
+const ratingExports = { RATING_MIN, RATING_MAX, getRatingColorClass, starGlyphs, normalizeRating };
 
 if (typeof module !== 'undefined' && module.exports) {
   module.exports = ratingExports;
