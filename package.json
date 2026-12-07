@@ -7,7 +7,10 @@
     "node": ">=22"
   },
   "scripts": {
-    "test": "node mybooks/logic.test.js && node mybooks/app.test.js"
+    "test": "node mybooks/logic.test.js && node mybooks/app.test.js",
+    "build": "node scripts/build-site.mjs",
+    "deploy:draft": "npm test && npm run build && npx --yes netlify-cli@27.23.1 deploy --dir=_site",
+    "deploy:live": "npm test && npm run build && npx --yes netlify-cli@27.23.1 deploy --prod --dir=_site"
   },
   "devDependencies": {
     "fake-indexeddb": "6.2.9",

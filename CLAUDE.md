@@ -9,6 +9,8 @@ A free, private book-library tracker that runs in the browser (mybooks.fyi/myboo
 # Commands (from the repo root)
 - Install: `npm ci`
 - All tests: `npm test`   one suite: `node mybooks/logic.test.js` or `node mybooks/app.test.js`
+- Build the public site into `_site/`: `npm run build` (`scripts/build-site.mjs` lists every public path; add new public files there)
+- Deploy (owner's Mac, logged in with `npx netlify-cli login`): `npm run deploy:draft` gives a free preview URL; test there first. `npm run deploy:live` publishes to mybooks.fyi, costs 15 Netlify credits, and runs only when the owner says so. Batch changes into few live deploys.
 - Serve locally: `npx serve .` then open `/mybooks/` (owner runs it; IndexedDB and Open Library need http(s), not `file://`)
 - Bulk covers (owner's own Google Books key): `python3 mybooks/refresh_covers_from_google.py --help`
 
