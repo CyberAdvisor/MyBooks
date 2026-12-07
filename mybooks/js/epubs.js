@@ -2,7 +2,9 @@
  * epubs.js
  * Pure rules for EPUB books: whether a book's EPUB is on this device, the
  * buttons a book gets, its progress line, recognising and fingerprinting a
- * picked file, the reader's settings and the CSS they make, and removing
+ * picked file, a new book's details read from its file, sorting picked
+ * files for Match EPUBs, the copies kept on this device, the reader's
+ * settings and the CSS they make, and removing
  * scripts from a book's pages before they are shown. No DOM of the page and
  * no IndexedDB: app.js, reader.js and db.js call these, and logic.test.js
  * tests them directly.
@@ -89,6 +91,120 @@ function isLinkedFile(book, hash) {
   return Boolean(book && book.epubHash && book.epubHash === hash);
 }
 
+// ---------- Details read from an EPUB (Add from EPUB, Match EPUBs) ----------
+
+/** A foliate-js language map (a string, or { lang: text }) as one string. */
+function languageText(value) {
+  if (!value) return '';
+  if (typeof value === 'string') return value.trim();
+  if (typeof value === 'object') {
+    const first = Object.values(value).find((v) => typeof v === 'string' && v.trim());
+    return first ? first.trim() : '';
+  }
+  return '';
+}
+
+const BLOCK_TAGS = ['p', 'div', 'li', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'blockquote'];
+
+/**
+ * A description as plain text: HTML (as many EPUBs write it) turned into
+ * paragraphs, spaces tidied. `DOMParserCtor` comes from the window; plain
+ * text without tags comes back trimmed.
+ */
+function descriptionText(html, DOMParserCtor) {
+  if (typeof html !== 'string' || !html.trim()) return '';
+  let text = html;
+  if (/<[a-z!/]/i.test(html) && DOMParserCtor) {
+    const doc = new DOMParserCtor().parseFromString(html, 'text/html');
+    doc.querySelectorAll('br').forEach((br) => br.replaceWith('\n'));
+    doc.querySelectorAll(BLOCK_TAGS.join(',')).forEach((node) => node.append('\n\n'));
+    text = doc.body ? doc.body.textContent : '';
+  }
+  return text
+    .split('\n').map((line) => line.replace(/[ \t ]+/g, ' ').trim()).join('\n')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+}
+
+/**
+ * A new book's title, author and synopsis from an EPUB's details (foliate-js
+ * `book.metadata`). Several authors are joined with ", ". A file with no
+ * title takes its file name without ".epub".
+ */
+function bookDetailsFromEpub(metadata, fileName, DOMParserCtor) {
+  const m = metadata || {};
+  const authors = [].concat(m.author || []).map((a) => languageText(a && typeof a === 'object' && 'name' in a ? a.name : a)).filter(Boolean);
+  const title = languageText(m.title) || String(fileName || '').replace(/\.epub$/i, '').trim();
+  return { title, author: authors.join(', '), synopsis: descriptionText(m.description, DOMParserCtor) };
+}
+
+/**
+ * The book an EPUB belongs to: the one that links this exact file, else
+ * one with the same title and author (makeDedupeKey). null when none.
+ */
+function findBookForEpub(books, hash, title, author, makeDedupeKey) {
+  const byHash = books.find((b) => b.epubHash && b.epubHash === hash);
+  if (byHash) return byHash;
+  const key = makeDedupeKey(title, author);
+  return books.find((b) => makeDedupeKey(b.title, b.author) === key) || null;
+}
+
+// ---------- Match EPUBs and On this device ----------
+
+const byTitle = (a, b) => String(a.title || '').localeCompare(String(b.title || ''));
+
+/**
+ * Sorts picked files (each { name, size, hash, … }) against the library:
+ *   matched - a book links this exact file
+ *   changed - a book links a file of the same name with another fingerprint
+ *   noBook  - no book links it
+ *   missing - a book links a file that isn't on this device (index: bookId
+ *             -> copy, as db.getEpubIndex gives) and wasn't picked
+ * A file picked twice counts once. Each list is sorted by title (noBook by
+ * file name): matched/changed entries are { book, file }, noBook { file },
+ * missing { book }.
+ */
+function matchEpubs(books, index, files) {
+  const linked = books.filter((b) => b.epubHash);
+  const seen = new Set();
+  const unique = files.filter((f) => !seen.has(f.hash) && seen.add(f.hash));
+  const result = { matched: [], changed: [], noBook: [], missing: [] };
+  const claimed = new Set();
+  const rest = [];
+  unique.forEach((file) => {
+    const book = linked.find((b) => b.epubHash === file.hash);
+    if (book) { result.matched.push({ book, file }); claimed.add(book.id); } else rest.push(file);
+  });
+  rest.forEach((file) => {
+    const book = linked.find((b) => !claimed.has(b.id) && b.epubName === file.name);
+    if (book) { result.changed.push({ book, file }); claimed.add(book.id); } else result.noBook.push({ file });
+  });
+  linked.forEach((book) => {
+    if (!claimed.has(book.id) && epubState(book, (index && index.get(book.id)) || null) !== 'here') result.missing.push({ book });
+  });
+  result.matched.sort((a, b) => byTitle(a.book, b.book));
+  result.changed.sort((a, b) => byTitle(a.book, b.book));
+  result.missing.sort((a, b) => byTitle(a.book, b.book));
+  result.noBook.sort((a, b) => a.file.name.localeCompare(b.file.name));
+  return result;
+}
+
+/**
+ * The EPUB copies kept on this device (index as db.getEpubIndex gives,
+ * books the live books): { count, bytes, copies: [{ bookId, title, size,
+ * percent }] } sorted by title. A copy whose book is gone shows its file name.
+ */
+function copiesOnDevice(books, index) {
+  const titles = new Map(books.map((b) => [b.id, b.title || 'Untitled']));
+  const copies = [];
+  (index || new Map()).forEach((copy, bookId) => {
+    if (!copy || !copy.blob) return;
+    copies.push({ bookId, title: titles.get(bookId) || copy.name || 'Untitled', size: copy.size || 0, percent: percent(copy.fraction) });
+  });
+  copies.sort(byTitle);
+  return { count: copies.length, bytes: copies.reduce((n, c) => n + c.size, 0), copies };
+}
+
 // ---------- Reader settings ----------
 
 const READER_CHOICES = {
@@ -135,6 +251,11 @@ const FONT_STACKS = {
   sans: "-apple-system, BlinkMacSystemFont, 'Helvetica Neue', system-ui, sans-serif",
 };
 const LINE_HEIGHTS = { tight: 1.3, normal: 1.5, loose: 1.75 };
+
+/** The colour for the browser's own bar around the reader (theme-color): the page's background. */
+function readerBarColour(settings) {
+  return THEME_COLOURS[normalizeReaderSettings(settings).theme].bg;
+}
 
 /** The paginator's layout attributes for the settings. */
 function readerLayout(settings) {
@@ -218,7 +339,8 @@ function cleanPage(text, type, DOMParserCtor, serializer) {
 
 const epubsExports = {
   epubState, bookActions, percent, progressLabel, footLabel, formatSize, looksLikeEpub, fingerprint, isLinkedFile,
-  READER_CHOICES, FONT_SIZES, READER_DEFAULTS, normalizeReaderSettings, stepFontSize, readerLayout, readerCss,
+  languageText, descriptionText, bookDetailsFromEpub, findBookForEpub, matchEpubs, copiesOnDevice,
+  READER_CHOICES, FONT_SIZES, READER_DEFAULTS, normalizeReaderSettings, stepFontSize, readerBarColour, readerLayout, readerCss,
   PAGE_TYPES, stripActiveContent, cleanPage,
 };
 

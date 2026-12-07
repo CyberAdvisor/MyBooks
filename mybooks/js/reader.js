@@ -52,6 +52,9 @@ function applySettings() {
   const s = reader.settings;
   document.body.classList.toggle('theme-light', s.theme === 'light');
   document.body.classList.toggle('theme-dark', s.theme === 'dark');
+  // The browser's own bar (Safari's on iPhone) takes the page's colour.
+  const barColour = document.querySelector('meta[name="theme-color"]');
+  if (barColour) barColour.setAttribute('content', epubs.readerBarColour(s));
   document.querySelectorAll('#readerSettings [data-setting]').forEach((group) => {
     group.querySelectorAll('.segment').forEach((btn) => {
       btn.classList.toggle('active', btn.dataset.value === s[group.dataset.setting]);

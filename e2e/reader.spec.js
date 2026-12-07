@@ -54,6 +54,25 @@ async function waitForBook(page) {
   await expect(page.locator('#readerFoot')).toContainText('%');
 }
 
+test('Add from EPUB fills a new book from the file: title, author, description and cover', async ({ page }) => {
+  const problems = watchProblems(page);
+  await page.goto('/mybooks/');
+  await expect(page.locator('#versionLink')).toHaveText(/^v\d/);
+  await page.locator('#navAdd').click();
+  const chooser = page.waitForEvent('filechooser');
+  await page.locator('#addEpubBtn').click();
+  await (await chooser).setFiles({ name: 'a-test-book.epub', mimeType: 'application/epub+zip', buffer: EPUB });
+  await expect(page.locator('#editTitle')).toHaveValue('A Test Book');
+  await expect(page.locator('#editAuthor')).toHaveValue('Claude Test');
+  await expect(page.locator('#editSynopsis')).toHaveValue('A small book for tests.');
+  const book = await page.evaluate(() => window.db.getAllBooks().then((books) => books[0]));
+  expect([book.status, book.source, book.epubName]).toEqual(['Unread', '', 'a-test-book.epub']);
+  expect(book.coverUrl).toMatch(/^data:image\/jpeg;base64,/);
+  await page.locator('#editDoneBtn').click();
+  await expect(page.locator('#epubRow .field-value')).toHaveText('On this device');
+  expect(problems).toEqual([]);
+});
+
 const fraction = (page) => page.evaluate(() => window.readerView.lastLocation.fraction);
 
 test('Read Now opens the EPUB in the reader; its scripts don\'t run; arrow keys turn pages; the place is kept', async ({ page }) => {
@@ -116,6 +135,11 @@ test('reading settings reach the book\'s pages and are kept for the next book op
   await expect(page.locator('#fontSizeValue')).toHaveText('20');
   await expect.poll(bookStyle).toEqual({ size: '20px', bg: 'rgb(0, 0, 0)' });
   await expect(page.locator('body')).toHaveClass(/theme-dark/);
+  // The browser's own bar (Safari's) follows the theme.
+  await expect(page.locator('meta[name="theme-color"]')).toHaveAttribute('content', '#000000');
+  await page.locator('[data-setting="theme"] [data-value="light"]').click();
+  await expect(page.locator('meta[name="theme-color"]')).toHaveAttribute('content', '#FBFAF7');
+  await page.locator('[data-setting="theme"] [data-value="dark"]').click();
   await page.locator('#readerSettingsDone').click();
 
   await page.reload();

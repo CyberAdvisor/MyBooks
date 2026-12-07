@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.8.1
+- Add Book › Add from EPUB… makes a book from an EPUB file: title, author, description and cover come from the file, and the EPUB is kept on this device. If the book is already in your library, the EPUB is attached to it instead.
+- Settings › EPUB books › Match EPUBs…: pick the EPUBs in your iCloud Drive folder, and My Books keeps the ones its books use but this device lacks. It lists files that changed (Use New), files with no book yet (Add…) and books whose file wasn't picked.
+- Settings › EPUB books › On this device shows how many EPUBs this device keeps and the space they use. Remove frees a copy and keeps the book and your place in it.
+- "Not enough space" now says where to free some.
+- In the reader, Safari's bar follows the Light or Dark theme.
+
 ## 1.8.0
 - A built-in EPUB reader. On a book's page, Add EPUB… keeps a DRM-free EPUB from your iCloud Drive folder on this device; Read Now opens it.
 - The reader turns pages with a tap on either side, a swipe or the arrow keys, and opens where you left off. Aa sets the theme (Light or Dark), font size, font, margins, line spacing, paragraphs, justification and columns, for every book on this device.

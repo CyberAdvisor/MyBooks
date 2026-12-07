@@ -565,5 +565,72 @@ test('records: the EPUB link is checked in backups and restored; a version-2 fil
   assert.ok(records.sameContent(v2Book(), Object.assign(v2Book(), { epubName: '', epubSize: null, epubHash: '' })), 'a book stored before the link fields equals one with them empty');
 });
 
+// ---------- EPUB details, Match EPUBs, On this device, the reader's bar ----------
+
+test('epubs: bookDetailsFromEpub reads title, authors and description; a file without a title uses its name', () => {
+  const details = epubs.bookDetailsFromEpub({
+    title: { en: ' Pride and Prejudice ' },
+    author: [{ name: 'Jane Austen' }, { name: { fr: 'Anon' } }],
+    description: 'A novel  of manners.',
+  }, 'pg1342.epub');
+  assert.deepStrictEqual(details, { title: 'Pride and Prejudice', author: 'Jane Austen, Anon', synopsis: 'A novel of manners.' });
+  // foliate-js gives a single author as the contributor itself, not a list
+  assert.strictEqual(epubs.bookDetailsFromEpub({ title: 'Dune', author: { name: 'Frank Herbert' } }, 'd.epub').author, 'Frank Herbert');
+  assert.deepStrictEqual(epubs.bookDetailsFromEpub(null, 'Some Book.EPUB'), { title: 'Some Book', author: '', synopsis: '' });
+});
+
+test('epubs: findBookForEpub finds the book linking the file first, else the same title and author', () => {
+  const books = [
+    { id: 1, title: 'Dune', author: 'Frank Herbert', epubHash: '' },
+    { id: 2, title: 'Other', author: 'X', epubHash: 'abc' },
+  ];
+  assert.strictEqual(epubs.findBookForEpub(books, 'abc', 'Dune', 'Frank Herbert', records.makeDedupeKey).id, 2);
+  assert.strictEqual(epubs.findBookForEpub(books, 'zzz', ' dune ', 'FRANK HERBERT', records.makeDedupeKey).id, 1);
+  assert.strictEqual(epubs.findBookForEpub(books, 'zzz', 'Emma', 'Jane Austen', records.makeDedupeKey), null);
+});
+
+test('epubs: matchEpubs sorts files into Matched, Changed, No book yet and Missing', () => {
+  const book = (id, title, epubName, epubHash) => ({ id, title, epubName, epubSize: 1, epubHash });
+  const books = [
+    book(1, 'Dune', 'dune.epub', 'h-dune'),
+    book(2, 'Children of Time', 'cot.epub', 'h-cot-old'),
+    book(3, 'Neuromancer', 'neuro.epub', 'h-neuro'),
+    book(4, 'Foundation', 'found.epub', 'h-found'),
+    { id: 5, title: 'Paper', epubHash: '' },
+  ];
+  const index = new Map([[4, { blob: true, hash: 'h-found' }]]); // Foundation is here; Neuromancer isn't
+  const files = [
+    { name: 'dune-renamed.epub', hash: 'h-dune' },
+    { name: 'dune-copy.epub', hash: 'h-dune' }, // picked twice: counts once
+    { name: 'cot.epub', hash: 'h-cot-new' },
+    { name: 'accelerando.epub', hash: 'h-acc' },
+  ];
+  const r = epubs.matchEpubs(books, index, files);
+  assert.deepStrictEqual(r.matched.map((m) => [m.book.id, m.file.name]), [[1, 'dune-renamed.epub']], 'matched by fingerprint, not name');
+  assert.deepStrictEqual(r.changed.map((m) => [m.book.id, m.file.name]), [[2, 'cot.epub']]);
+  assert.deepStrictEqual(r.noBook.map((m) => m.file.name), ['accelerando.epub']);
+  assert.deepStrictEqual(r.missing.map((m) => m.book.id), [3], 'a copy already here isn\'t missing; a book with no link isn\'t either');
+});
+
+test('epubs: copiesOnDevice counts files kept here (not removed ones), sorted by title, with size and %', () => {
+  const books = [{ id: 1, title: 'Dune' }, { id: 2, title: 'Austen' }];
+  const index = new Map([
+    [1, { blob: true, size: 2400000, fraction: 1, name: 'dune.epub' }],
+    [2, { blob: true, size: 700000, fraction: null, name: 'pp.epub' }],
+    [3, { blob: false, size: 9, name: 'removed.epub' }],
+    [9, { blob: true, size: 100, name: 'orphan.epub' }],
+  ]);
+  const space = epubs.copiesOnDevice(books, index);
+  assert.strictEqual(space.count, 3);
+  assert.strictEqual(space.bytes, 3100100);
+  assert.deepStrictEqual(space.copies.map((c) => [c.title, c.percent]), [['Austen', null], ['Dune', 100], ['orphan.epub', null]]);
+});
+
+test('epubs: readerBarColour is the reader page\'s background for the theme', () => {
+  assert.strictEqual(epubs.readerBarColour({ theme: 'light' }), '#FBFAF7');
+  assert.strictEqual(epubs.readerBarColour({ theme: 'dark' }), '#000000');
+  assert.strictEqual(epubs.readerBarColour({}), '#FBFAF7', 'unset: the default theme');
+});
+
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail === 0 ? 0 : 1);

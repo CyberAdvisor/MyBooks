@@ -18,7 +18,7 @@ const { IDBFactory, IDBKeyRange } = require('fake-indexeddb');
 
 const APP_DIR = __dirname;
 const HTML = fs.readFileSync(path.join(APP_DIR, 'index.html'), 'utf8');
-const JS_FILES = ['js/logic.js', 'js/records.js', 'js/epubs.js', 'js/db.js', 'js/api.js', 'js/csv.js', 'js/rating.js', 'js/app.js'];
+const JS_FILES = ['js/logic.js', 'js/records.js', 'js/epubs.js', 'js/db.js', 'js/api.js', 'js/csv.js', 'js/rating.js', 'js/epubfile.js', 'js/app.js'];
 
 let pass = 0, fail = 0;
 const failures = [];
@@ -56,6 +56,11 @@ async function createApp(options = {}) {
   // jsdom has no crypto.subtle (the fingerprint) and no navigation (the reader).
   window.epubs.fingerprint = async (bytes) => require('crypto').createHash('sha256').update(Buffer.from(bytes)).digest('hex');
   window.openReader = (id) => { window.openedReader = id; };
+  // foliate-js reads a file's details in the browser tests (e2e); here each
+  // file's details come from window.epubDetails, by file name.
+  window.epubDetails = {};
+  window.epubfile.readEpubDetails = async (blob, name) => Object.assign(
+    { title: name.replace(/\.epub$/, ''), author: '', synopsis: '', cover: null }, window.epubDetails[name]);
 
   window.document.dispatchEvent(new window.Event('DOMContentLoaded', { bubbles: true, cancelable: true }));
   await new Promise((r) => setTimeout(r, 30));
@@ -110,6 +115,17 @@ function epubFile(name, extra) {
   const head = 'PK\u0003\u0004' + '\u0000'.repeat(26) + 'mimetypeapplication/epub+zip';
   return new File([head + (extra || '')], name, { type: 'application/epub+zip' });
 }
+
+/** Picks files in a file input (Add from EPUB…, Match EPUBs…) and waits for the app. */
+async function pickFiles(window, inputId, files, ms) {
+  const input = window.document.getElementById(inputId);
+  Object.defineProperty(input, 'files', { value: files, configurable: true });
+  input.dispatchEvent(new window.Event('change', { bubbles: true }));
+  await wait(ms || 80);
+}
+
+/** A file's fingerprint, as the app computes it. */
+const hashOf = async (window, file) => window.epubs.fingerprint(await file.arrayBuffer());
 
 /** Picks a file in the Book page's EPUB picker (Find… / Add EPUB…). */
 async function pickEpub(window, file) {
@@ -814,6 +830,7 @@ await test('a file that isn\'t an EPUB is refused; no room on the device says so
   await pickEpub(window, epubFile('dune.epub', 'x'.repeat(2000)));
   assert.strictEqual(d.getElementById('sheetTitle').textContent, 'Not enough space');
   assert.ok(d.getElementById('sheetBody').textContent.includes('This device has no room for Dune’s EPUB (2 KB). The book is unchanged.'));
+  assert.ok(d.getElementById('sheetBody').textContent.includes('Settings › EPUB books › On this device lists the copies you can remove.'));
   assert.strictEqual(JSON.stringify(await window.db.getBook(id)), before);
   assert.strictEqual(await window.db.getEpub(id), null);
 });
@@ -1190,6 +1207,190 @@ await test('Refresh: zero matches alerts; a match with nothing new alerts "No ne
   await wait();
   assert.ok(alertMessage.includes('No new information'));
   assert.strictEqual((await window.db.getBook(id)).synopsis, 'Already have one');
+});
+
+// ---------- Add from EPUB, Match EPUBs, On this device ----------
+
+await test('Add from EPUB makes a new Unread book from the file (Source blank, cover resized), keeps the EPUB here and opens Edit', async () => {
+  const window = await createApp();
+  const d = window.document;
+  window.epubDetails['emma.epub'] = { title: 'Emma', author: 'Jane Austen', synopsis: 'A comedy of manners.', cover: new Blob(['img'], { type: 'image/png' }) };
+  window.resizeImageToDataUrl = async () => 'data:image/jpeg;base64,COVER';
+  d.getElementById('navAdd').click();
+  const file = epubFile('emma.epub', 'emma');
+  await pickFiles(window, 'addEpubFileInput', [file]);
+
+  const books = await window.db.getAllBooks();
+  assert.strictEqual(books.length, 1);
+  const book = books[0];
+  assert.deepStrictEqual([book.title, book.author, book.synopsis, book.status, book.source, book.coverUrl],
+    ['Emma', 'Jane Austen', 'A comedy of manners.', 'Unread', '', 'data:image/jpeg;base64,COVER']);
+  assert.deepStrictEqual([book.epubName, book.epubSize, book.epubHash], ['emma.epub', file.size, await hashOf(window, file)]);
+  assert.strictEqual(window.epubs.epubState(book, await window.db.getEpub(book.id)), 'here');
+  assert.ok(d.getElementById('detailView').classList.contains('active'));
+  assert.strictEqual(d.getElementById('editModeBlock').style.display, 'block', 'opens in Edit');
+  assert.deepStrictEqual([d.getElementById('editTitle').value, d.getElementById('editSource').value], ['Emma', '']);
+});
+
+await test('Add from EPUB for a book already there (same title and author) attaches the EPUB and says so; nothing else changes', async () => {
+  const window = await createApp();
+  const d = window.document;
+  const id = await window.db.addBook(Object.assign(window.db.emptyBook(), { title: 'Dune', author: 'Frank Herbert', status: 'Next Up', notes: 'mine' }));
+  window.epubDetails['dune.epub'] = { title: 'Dune', author: 'frank herbert', synopsis: 'From the file.' };
+  await pickFiles(window, 'addEpubFileInput', [epubFile('dune.epub')]);
+
+  assert.strictEqual((await window.db.getAllBooks()).length, 1, 'no second Dune');
+  const book = await window.db.getBook(id);
+  assert.deepStrictEqual([book.epubName, book.status, book.notes, book.synopsis], ['dune.epub', 'Next Up', 'mine', '']);
+  assert.strictEqual(d.getElementById('sheetTitle').textContent, 'EPUB added to Dune');
+  assert.strictEqual(d.getElementById('sheetBody').textContent, 'Dune by Frank Herbert is already in your library, so this EPUB was attached to it. Nothing else about the book changed.');
+  clickSheetButton(window, 'Open Book');
+  await wait();
+  assert.strictEqual(d.getElementById('detailTitle').textContent, 'Dune');
+  assert.strictEqual(d.getElementById('epubRow').querySelector('.field-value').textContent, 'On this device');
+});
+
+await test('Add from EPUB for a book linking a different file asks first; Use It Anyway attaches it', async () => {
+  const window = await createApp();
+  const d = window.document;
+  const id = await window.db.addBook(Object.assign(window.db.emptyBook(), {
+    title: 'Dune', author: 'Frank Herbert', epubName: 'dune-1965.epub', epubSize: 5, epubHash: 'a'.repeat(64),
+  }));
+  window.epubDetails['dune-2021.epub'] = { title: 'Dune', author: 'Frank Herbert' };
+  await pickFiles(window, 'addEpubFileInput', [epubFile('dune-2021.epub', 'new')]);
+  assert.strictEqual(d.getElementById('sheetTitle').textContent, 'This isn’t the linked file');
+  assert.strictEqual((await window.db.getBook(id)).epubName, 'dune-1965.epub', 'nothing changes before the answer');
+  clickSheetButton(window, 'Use It Anyway');
+  await wait(60);
+  assert.strictEqual((await window.db.getBook(id)).epubName, 'dune-2021.epub');
+  assert.strictEqual(d.getElementById('sheetTitle').textContent, 'EPUB added to Dune');
+});
+
+await test('Add from EPUB with no room makes no book and points to On this device; a file that isn\'t an EPUB is refused', async () => {
+  const window = await createApp();
+  const d = window.document;
+  await pickFiles(window, 'addEpubFileInput', [new File(['text'], 'notes.txt')]);
+  assert.strictEqual(d.getElementById('sheetTitle').textContent, 'This file isn\'t an EPUB');
+  clickSheetButton(window, 'OK');
+
+  const quota = new Error('The quota has been exceeded.');
+  quota.name = 'QuotaExceededError';
+  const realAdd = window.db.addBookWithEpub;
+  window.db.addBookWithEpub = async () => { throw quota; };
+  await pickFiles(window, 'addEpubFileInput', [epubFile('big.epub', 'x'.repeat(3000))]);
+  assert.strictEqual(d.getElementById('sheetTitle').textContent, 'Not enough space');
+  assert.ok(d.getElementById('sheetBody').textContent.includes('Settings › EPUB books › On this device'));
+  assert.strictEqual((await window.db.getAllBooks()).length, 0);
+  window.db.addBookWithEpub = realAdd;
+});
+
+await test('db.addBookWithEpub saves the book, linked, and its copy together', async () => {
+  const window = await createApp();
+  const id = await window.db.addBookWithEpub(Object.assign(window.db.emptyBook(), { title: 'T' }), epubFile('t.epub'), { name: 't.epub', size: 3, hash: 'f'.repeat(64) });
+  const book = await window.db.getBook(id);
+  assert.deepStrictEqual([book.epubName, book.epubSize, book.epubHash, Boolean(book.uid)], ['t.epub', 3, 'f'.repeat(64), true]);
+  assert.strictEqual((await window.db.getEpub(id)).hash, 'f'.repeat(64));
+});
+
+await test('Match EPUBs keeps linked files this device lacks, and lists Matched, Changed, No book yet and Missing', async () => {
+  const window = await createApp();
+  const d = window.document;
+  const duneFile = epubFile('dune.epub', 'dune');
+  const cotNew = epubFile('cot.epub', 'cot-new');
+  const add = (over) => window.db.addBook(Object.assign(window.db.emptyBook(), over));
+  const duneId = await add({ title: 'Dune', author: 'Frank Herbert', epubName: 'dune-old-name.epub', epubSize: duneFile.size, epubHash: await hashOf(window, duneFile) });
+  const cotId = await add({ title: 'Children of Time', author: 'Adrian Tchaikovsky', epubName: 'cot.epub', epubSize: 4, epubHash: 'c'.repeat(64) });
+  await add({ title: 'Neuromancer', author: 'William Gibson', epubName: 'neuro.epub', epubSize: 4, epubHash: 'e'.repeat(64) });
+  window.epubDetails['accelerando.epub'] = { title: 'Accelerando', author: 'Charles Stross' };
+
+  await pickFiles(window, 'matchFileInput', [duneFile, cotNew, epubFile('accelerando.epub', 'acc'), new File(['x'], 'notes.txt')], 150);
+  assert.ok(d.getElementById('matchView').classList.contains('active'));
+  assert.strictEqual(d.getElementById('matchSummary').textContent, '4 files checked. One wasn’t an EPUB.');
+  const groups = () => Array.from(d.querySelectorAll('#matchContent .group-label')).map((g) => g.textContent);
+  assert.deepStrictEqual(groups(), ['Matched · 1', 'Changed · 1', 'No book yet · 1', 'Missing · 1']);
+  const rowsOf = (key) => Array.from(d.querySelector(`#matchContent [data-group="${key}"]`).nextElementSibling.querySelectorAll('.list-row')).map((r) => r.textContent);
+  assert.deepStrictEqual(rowsOf('matched'), ['Dunedune.epub · now on this device']);
+  assert.strictEqual(window.epubs.epubState(await window.db.getBook(duneId), await window.db.getEpub(duneId)), 'here', 'the Matched file is kept here');
+  assert.deepStrictEqual(rowsOf('noBook'), ['accelerando.epubCharles StrossAdd…']);
+  assert.deepStrictEqual(rowsOf('missing'), ['Neuromancerlinked file wasn’t among those picked']);
+
+  // Use New: Children of Time takes the new file
+  d.querySelector('#matchContent [data-group="changed"]').nextElementSibling.querySelector('button').click();
+  await wait(80);
+  assert.strictEqual((await window.db.getBook(cotId)).epubHash, await hashOf(window, cotNew));
+  assert.deepStrictEqual(groups(), ['Matched · 2', 'No book yet · 1', 'Missing · 1']);
+
+  // Add…: a new book from the file, opened in Edit
+  d.querySelector('#matchContent [data-group="noBook"]').nextElementSibling.querySelector('button').click();
+  await wait(80);
+  const added = (await window.db.getAllBooks()).find((b) => b.title === 'Accelerando');
+  assert.ok(added && added.epubName === 'accelerando.epub' && added.status === 'Unread');
+  assert.strictEqual(d.getElementById('editModeBlock').style.display, 'block');
+});
+
+await test('On this device lists each copy with its size and %; Remove asks, then frees the copy and keeps the position', async () => {
+  const window = await createApp();
+  const d = window.document;
+  const add = async (title, size) => {
+    const id = await window.db.addBook(Object.assign(window.db.emptyBook(), { title }));
+    await window.db.attachEpub(id, epubFile(`${title}.epub`), { name: `${title}.epub`, size, hash: title.charAt(0).toLowerCase().repeat(64) });
+    return id;
+  };
+  const duneId = await add('Dune', 2400000);
+  await add('Austen', 700000);
+  await window.db.saveReadingPosition(duneId, { cfi: 'epubcfi(/6/8)', fraction: 0.42, chapter: 'Ch 3' });
+
+  await window.openSettings();
+  assert.strictEqual(d.getElementById('deviceSummary').textContent, '2 · 3.1 MB');
+  d.getElementById('deviceListBtn').click();
+  await wait();
+  assert.ok(d.getElementById('deviceView').classList.contains('active'));
+  assert.strictEqual(d.getElementById('deviceTotal').textContent, '2 EPUBs · 3.1 MB on this device');
+  assert.deepStrictEqual(Array.from(d.querySelectorAll('#deviceContent .list-row')).map((r) => r.textContent),
+    ['Austen700 KBRemove', 'Dune2.4 MB · 42%Remove']);
+
+  d.querySelector(`#deviceContent button[data-book-id="${duneId}"]`).click();
+  assert.strictEqual(d.getElementById('sheetTitle').textContent, 'Remove this copy?');
+  assert.strictEqual(d.getElementById('sheetBody').textContent, 'The EPUB of Dune leaves this device. The book and its reading position stay.');
+  clickSheetButton(window, 'Remove');
+  await wait(60);
+  const copy = await window.db.getEpub(duneId);
+  assert.deepStrictEqual([copy.blob, copy.cfi, copy.fraction], [null, 'epubcfi(/6/8)', 0.42]);
+  const book = await window.db.getBook(duneId);
+  assert.strictEqual(book.epubName, 'Dune.epub', 'the link stays');
+  assert.strictEqual(window.epubs.epubState(book, copy), 'away');
+  assert.strictEqual(d.getElementById('deviceTotal').textContent, '1 EPUB · 700 KB on this device');
+
+  // Find… brings it back at the same place
+  await window.openDetail(duneId);
+  assert.strictEqual(d.getElementById('epubRow').querySelector('.field-value').textContent, 'Not on this deviceFind…');
+  assert.strictEqual(d.getElementById('detailProgress').textContent, '42% · Ch 3');
+});
+
+await test('On this device: an empty device says so; a long list shows 3 rows and "+ N more", which shows the rest', async () => {
+  const window = await createApp();
+  const d = window.document;
+  await window.openSettings();
+  assert.strictEqual(d.getElementById('deviceSummary').textContent, 'None');
+  d.getElementById('deviceListBtn').click();
+  await wait();
+  assert.strictEqual(d.getElementById('deviceContent').textContent, 'No EPUBs are kept on this device.');
+  for (const t of ['A', 'B', 'C', 'D', 'E']) {
+    const id = await window.db.addBook(Object.assign(window.db.emptyBook(), { title: t }));
+    await window.db.attachEpub(id, epubFile(`${t}.epub`), { name: `${t}.epub`, size: 1000, hash: t.toLowerCase().repeat(64) });
+  }
+  await window.openDeviceView();
+  const rows = () => Array.from(d.querySelectorAll('#deviceContent .list-row')).map((r) => r.querySelector('.list-row-title').textContent);
+  assert.deepStrictEqual(rows(), ['A', 'B', 'C', '+ 2 more']);
+  d.querySelector('#deviceContent .more-row').click();
+  await wait();
+  assert.deepStrictEqual(rows(), ['A', 'B', 'C', 'D', 'E']);
+});
+
+await test('epubs.descriptionText turns an EPUB\'s HTML description into plain paragraphs', async () => {
+  const window = await createApp();
+  const text = window.epubs.descriptionText('<p>First  <i>part</i>.</p><p>Second<br/>line &amp; more.</p>', window.DOMParser);
+  assert.strictEqual(text, 'First part.\n\nSecond\nline & more.');
 });
 
 console.log(`\n${pass} passed, ${fail} failed`);

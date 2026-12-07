@@ -1,7 +1,8 @@
 /**
  * e2e/epub-fixture.js
  * Builds a small EPUB in memory for the browser tests: three chapters long
- * enough to turn pages, a table of contents, and, in chapter 1, things that
+ * enough to turn pages, a table of contents, a description and a cover
+ * image (for Add from EPUB), and, in chapter 1, things that
  * would run code if the reader let them: a script element, a script file,
  * an onerror handler and a javascript: link. Each would set
  * `bookScriptRan` on the reader page.
@@ -20,14 +21,14 @@ function crc32(buf) {
   return (crc ^ 0xffffffff) >>> 0;
 }
 
-/** A zip of [name, text] entries, in order, uncompressed. */
+/** A zip of [name, text or Buffer] entries, in order, uncompressed. */
 function zip(entries) {
   const locals = [];
   const centrals = [];
   let offset = 0;
   entries.forEach(([name, text]) => {
     const nameBuf = Buffer.from(name, 'utf8');
-    const data = Buffer.from(text, 'utf8');
+    const data = Buffer.isBuffer(text) ? text : Buffer.from(text, 'utf8');
     const crc = crc32(data);
     const local = Buffer.alloc(30);
     local.writeUInt32LE(0x04034b50, 0); local.writeUInt16LE(20, 4); local.writeUInt16LE(0, 6);
@@ -49,6 +50,9 @@ function zip(entries) {
   end.writeUInt32LE(centralSize, 12); end.writeUInt32LE(offset, 16);
   return Buffer.concat(locals.concat(centrals, [end]));
 }
+
+// A 2×3 px blue PNG: the test book's cover.
+const COVER_PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAIAAAADCAIAAAA2iEnWAAAAEklEQVR4nGPQj12hH7uCAYUCAEkLBzkhKut+AAAAAElFTkSuQmCC', 'base64');
 
 const PARAGRAPH = 'It is a truth universally acknowledged, that a single reader in possession of a good book, '
   + 'must be in want of a quiet afternoon. However little known the feelings of such a reader may be, '
@@ -79,6 +83,7 @@ function buildEpub() {
 <metadata xmlns:dc="http://purl.org/dc/elements/1.1/">
 <dc:identifier id="id">urn:uuid:4b0e3c8e-0000-4000-8000-000000000001</dc:identifier>
 <dc:title>A Test Book</dc:title><dc:creator>Claude Test</dc:creator><dc:language>en</dc:language>
+<dc:description>&lt;p&gt;A small book &lt;i&gt;for&lt;/i&gt; tests.&lt;/p&gt;</dc:description>
 <meta property="dcterms:modified">2026-12-07T00:00:00Z</meta>
 </metadata>
 <manifest>
@@ -87,6 +92,7 @@ function buildEpub() {
 <item id="ch2" href="ch2.xhtml" media-type="application/xhtml+xml"/>
 <item id="ch3" href="ch3.xhtml" media-type="application/xhtml+xml"/>
 <item id="js" href="run.js" media-type="application/javascript"/>
+<item id="cover" href="cover.png" media-type="image/png" properties="cover-image"/>
 </manifest>
 <spine><itemref idref="ch1"/><itemref idref="ch2"/><itemref idref="ch3"/></spine>
 </package>`],
@@ -97,6 +103,7 @@ function buildEpub() {
     ['OEBPS/ch2.xhtml', chapter(2, {})],
     ['OEBPS/ch3.xhtml', chapter(3, {})],
     ['OEBPS/run.js', 'parent.bookScriptRan = "script file";'],
+    ['OEBPS/cover.png', COVER_PNG],
   ]);
 }
 

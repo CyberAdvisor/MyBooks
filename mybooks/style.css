@@ -19,6 +19,7 @@
   --fill: #2C2C2E;              /* control fill: segmented track, Find, row press state */
   --fill-raised: #3A3A3C;       /* selected segment */
   --blue-tint: rgba(10, 132, 255, 0.22); /* status badge and secondary buttons */
+  --red-tint: rgba(255, 69, 58, 0.18);   /* Remove buttons */
   --placeholder: #48484A;       /* cover placeholder while no image is set */
   --backdrop: rgba(0, 0, 0, 0.6);
   /* The reader's Light theme (the page around the book; the book's own
@@ -177,8 +178,23 @@ body {
 .epub-value { display: flex; align-items: center; gap: 10px; }
 .inline-btn {
   background: var(--blue-tint); color: var(--blue); border: none; border-radius: 14px; height: 28px;
-  padding: 0 12px; font-family: inherit; font-size: 14px; font-weight: 600; cursor: pointer;
+  padding: 0 12px; font-family: inherit; font-size: 14px; font-weight: 600; cursor: pointer; flex: none;
 }
+.inline-btn.destructive { background: var(--red-tint); color: var(--red); }
+
+/* Rows on the EPUB screens (Match EPUBs, On this device): a title, a line under it, a button */
+.list-row {
+  display: flex; align-items: center; gap: 10px; width: 100%; min-height: 52px; padding: 6px 14px;
+  background: none; border: none; border-top: 0.5px solid var(--separator);
+  color: var(--label); font-family: inherit; text-align: left;
+}
+.list-row:first-child { border-top: none; }
+.list-row-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.list-row-title { font-size: 15px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.list-row-detail { font-size: 12px; color: var(--muted-label); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.more-row { cursor: pointer; }
+.more-row .list-row-title { flex: 1; }
+.more-row:active { background: var(--fill); }
 
 /* Cover editing (Edit Book): click + paste an image, or Upload Photo */
 .detail-cover.editable { cursor: pointer; outline: none; }

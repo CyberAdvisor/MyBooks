@@ -9,7 +9,7 @@
 <meta name="theme-color" content="#000000">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="apple-touch-icon" href="icons/icon-180.png">
-<link rel="stylesheet" href="style.css?v=1.8.0">
+<link rel="stylesheet" href="style.css?v=1.8.1">
 </head>
 <body>
 <div id="app">
@@ -163,6 +163,10 @@
 
       <button class="big-button secondary" id="addBlankBtn">Add Without a Match</button>
       <div class="group-note">Without a Match uses the title and author above.</div>
+
+      <label class="big-button secondary" for="addEpubFileInput" id="addEpubBtn">Add from EPUB…</label>
+      <input type="file" id="addEpubFileInput" accept=".epub,application/epub+zip">
+      <div class="group-note">Fills in the book from the file and keeps the EPUB on this device. A book already in your library gets the EPUB instead.</div>
     </div>
   </div>
 
@@ -195,6 +199,14 @@
       </div>
       <div class="group-note">Rename a value here and every book using it changes.</div>
 
+      <div class="group-label">EPUB books</div>
+      <div class="field-group">
+        <label class="settings-row" for="matchFileInput"><span class="settings-label action">Match EPUBs…</span></label>
+        <input type="file" id="matchFileInput" accept=".epub,application/epub+zip" multiple>
+        <button class="settings-row" id="deviceListBtn"><span class="settings-label">On this device</span><span class="settings-value" id="deviceSummary"></span><span class="chev-right" aria-hidden="true">›</span></button>
+      </div>
+      <div class="group-note">Match EPUBs: pick the EPUBs in your iCloud Drive folder to bring back the ones this device doesn't have.</div>
+
       <div class="group-label">About</div>
       <div class="field-group">
         <a class="settings-row" id="changelogLink" href="https://github.com/CyberAdvisor/MyBooks/blob/main/CHANGELOG.md" target="_blank" rel="noopener"><span class="settings-label">Change log</span><span class="settings-value" id="settingsVersion"></span><span class="chev-right" aria-hidden="true">›</span></a>
@@ -215,6 +227,32 @@
       <div class="group-note top">Tap one to rename it</div>
       <div class="field-group" id="listsContent"></div>
       <div class="group-note" id="listsNote"></div>
+    </div>
+  </div>
+
+  <!-- ===================== SETTINGS › MATCH EPUBS ===================== -->
+  <div id="matchView" class="view">
+    <div class="navbar">
+      <button class="nav-back" id="matchBackBtn">‹ Settings</button>
+      <h2 class="screen-title">Match EPUBs</h2>
+    </div>
+    <div class="page-body">
+      <div class="group-note top" id="matchSummary" role="status"></div>
+      <div id="matchContent"></div>
+    </div>
+  </div>
+
+  <!-- ===================== SETTINGS › ON THIS DEVICE ===================== -->
+  <div id="deviceView" class="view">
+    <div class="navbar">
+      <button class="nav-back" id="deviceBackBtn">‹ Settings</button>
+      <h2 class="screen-title">On this device</h2>
+    </div>
+    <div class="page-body">
+      <div class="group-note top" id="deviceTotal"></div>
+      <div class="group-label">EPUBs</div>
+      <div class="field-group" id="deviceContent"></div>
+      <div class="group-note">Removing a copy keeps the book and its reading position. Its Book page then says Not on this device, and Find… or Match EPUBs brings the file back.</div>
     </div>
   </div>
 
@@ -263,14 +301,15 @@
 
 </div>
 
-<script src="js/logic.js?v=1.8.0"></script>
-<script src="js/records.js?v=1.8.0"></script>
-<script src="js/epubs.js?v=1.8.0"></script>
-<script src="js/db.js?v=1.8.0"></script>
-<script src="js/api.js?v=1.8.0"></script>
-<script src="js/csv.js?v=1.8.0"></script>
-<script src="js/rating.js?v=1.8.0"></script>
-<script src="js/app.js?v=1.8.0"></script>
+<script src="js/logic.js?v=1.8.1"></script>
+<script src="js/records.js?v=1.8.1"></script>
+<script src="js/epubs.js?v=1.8.1"></script>
+<script src="js/db.js?v=1.8.1"></script>
+<script src="js/api.js?v=1.8.1"></script>
+<script src="js/csv.js?v=1.8.1"></script>
+<script src="js/rating.js?v=1.8.1"></script>
+<script src="js/epubfile.js?v=1.8.1"></script>
+<script src="js/app.js?v=1.8.1"></script>
 
 </body>
 </html>

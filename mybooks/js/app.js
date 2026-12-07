@@ -1,8 +1,8 @@
 /**
  * app.js
  * DOM-facing application controller. Wires together db.js, records.js,
- * epubs.js, api.js, csv.js, rating.js and logic.js to render the screens and handle
- * what the user does.
+ * epubs.js, epubfile.js, api.js, csv.js, rating.js and logic.js to render
+ * the screens and handle what the user does.
  *
  * This file holds no business rules of its own beyond DOM wiring: filtering,
  * grouping, statuses, record stamps, backups and merging live in the modules
@@ -21,7 +21,7 @@ if (logic.isFramed(window)) {
 
 // App version, shown in the bottom bar and in Settings › About. Bump it,
 // every ?v= in index.html and CHANGELOG.md together on every release.
-const APP_VERSION = 'v1.8.0';
+const APP_VERSION = 'v1.8.1';
 
 // The announcement shown at the top of the Library until dismissed. Give a
 // new announcement a new id so it shows again for people who dismissed the
@@ -175,7 +175,7 @@ function hideSheet() {
 
 // ---------- View switching ----------
 
-const SETTINGS_VIEWS = ['settingsView', 'listsView', 'csvHelpView'];
+const SETTINGS_VIEWS = ['settingsView', 'listsView', 'csvHelpView', 'matchView', 'deviceView'];
 
 function showView(viewId) {
   document.querySelectorAll('.view').forEach((v) => v.classList.toggle('active', v.id === viewId));
@@ -458,6 +458,22 @@ function pickEpubFor(id) {
   $('epubFileInput').click();
 }
 
+const EPUB_TYPE = 'application/epub+zip';
+
+/**
+ * Reads a picked file and checks that it is an EPUB: { bytes, info: { name,
+ * size, hash } }, or null after saying it isn't one. `quiet` skips the
+ * message (Match EPUBs counts such files instead).
+ */
+async function readPickedEpub(file, quiet) {
+  const bytes = await file.arrayBuffer();
+  if (!epubs.looksLikeEpub(bytes)) {
+    if (!quiet) showSheet({ title: 'This file isn\'t an EPUB', body: [el('p', { text: `${file.name} can't be read as an EPUB book. Pick a file ending in .epub.` })], buttons: [{ label: 'OK' }] });
+    return null;
+  }
+  return { bytes, info: { name: file.name, size: file.size, hash: await epubs.fingerprint(bytes) } };
+}
+
 /**
  * A file picked with Find… or Add EPUB…: checked to be an EPUB,
  * fingerprinted, and kept on this device as the book's EPUB. A file other
@@ -468,47 +484,55 @@ async function handleEpubPicked(event) {
   event.target.value = ''; // allow picking the same file again
   const id = state.epubPickFor;
   if (!file || !id) return;
-  const bytes = await file.arrayBuffer();
-  if (!epubs.looksLikeEpub(bytes)) {
-    showSheet({ title: 'This file isn\'t an EPUB', body: [el('p', { text: `${file.name} can't be read as an EPUB book. Pick a file ending in .epub.` })], buttons: [{ label: 'OK' }] });
-    return;
-  }
-  const info = { name: file.name, size: file.size, hash: await epubs.fingerprint(bytes) };
+  const picked = await readPickedEpub(file);
+  if (!picked) return;
   const book = await db.getBook(id);
   if (!book) return;
-  const keep = () => keepEpub(book, new Blob([bytes], { type: 'application/epub+zip' }), info);
-  if (book.epubHash && !epubs.isLinkedFile(book, info.hash)) {
-    showSheet({
-      title: 'This isn’t the linked file',
-      body: [
-        el('p', { text: `${info.name} is different from ${book.epubName}, the file linked to this book.` }),
-        el('p', { text: 'Use it anyway? Your reading position is kept where the new file allows.' }),
-      ],
-      buttons: [{ label: 'Use It Anyway', onClick: keep }, { label: 'Cancel', secondary: true }],
-    });
-    return;
-  }
-  await keep();
+  confirmLinkedFile(book, picked.info, () => keepEpub(book, new Blob([picked.bytes], { type: EPUB_TYPE }), picked.info));
 }
 
-/** Keeps the EPUB on this device and links it to the book; says so plainly when there is no room. */
+/** Runs `use` at once, or after "Use It Anyway" when the book links a different file. */
+function confirmLinkedFile(book, info, use) {
+  if (!book.epubHash || epubs.isLinkedFile(book, info.hash)) return use();
+  showSheet({
+    title: 'This isn’t the linked file',
+    body: [
+      el('p', { text: `${info.name} is different from ${book.epubName}, the file linked to this book.` }),
+      el('p', { text: 'Use it anyway? Your reading position is kept where the new file allows.' }),
+    ],
+    buttons: [{ label: 'Use It Anyway', onClick: use }, { label: 'Cancel', secondary: true }],
+  });
+  return undefined;
+}
+
+/** Says a book's EPUB couldn't be kept: no room (with where to free some), or another error. */
+function showKeepFailedSheet(error, title, size) {
+  const noRoom = error && error.name === 'QuotaExceededError';
+  showSheet({
+    title: noRoom ? 'Not enough space' : 'This EPUB couldn’t be kept',
+    body: noRoom
+      ? [
+        el('p', { text: `This device has no room for ${title || 'this book'}’s EPUB (${epubs.formatSize(size)}). The book is unchanged.` }),
+        el('p', { text: 'Settings › EPUB books › On this device lists the copies you can remove.' }),
+      ]
+      : [el('p', { text: `${(error && error.message) || String(error)} The book is unchanged.` })],
+    buttons: [{ label: 'OK' }],
+  });
+}
+
+/**
+ * Keeps the EPUB on this device and links it to the book; says so plainly
+ * when there is no room. Returns whether it was kept.
+ */
 async function keepEpub(book, blob, info) {
   try {
     await db.attachEpub(book.id, blob, info);
   } catch (e) {
-    const noRoom = e && e.name === 'QuotaExceededError';
-    showSheet({
-      title: noRoom ? 'Not enough space' : 'This EPUB couldn’t be kept',
-      body: [el('p', {
-        text: noRoom
-          ? `This device has no room for ${book.title || 'this book'}’s EPUB (${epubs.formatSize(info.size)}). The book is unchanged.`
-          : `${(e && e.message) || String(e)} The book is unchanged.`,
-      })],
-      buttons: [{ label: 'OK' }],
-    });
-    return;
+    showKeepFailedSheet(e, book.title, info.size);
+    return false;
   }
   if (state.currentDetailId === book.id && $('detailView').classList.contains('active')) await renderDetailView();
+  return true;
 }
 
 /** Cover, title and author at the top of the Book page (a saved book or a match). */
@@ -886,13 +910,243 @@ async function addBookBlank() {
   return id;
 }
 
+// ---------- Add from EPUB ----------
+
+/** Add from EPUB… on Add Book: one file. */
+async function handleAddFromEpub(event) {
+  const file = event.target.files[0];
+  event.target.value = '';
+  if (!file) return;
+  const picked = await readPickedEpub(file);
+  if (picked) await addFromEpub(picked.bytes, picked.info);
+}
+
+/**
+ * The file's title, author, synopsis and cover (epubfile.js); a file whose
+ * details can't be read gets its file name as the title and nothing else.
+ */
+async function readEpubDetailsSafely(bytes, info) {
+  try {
+    return await epubfile.readEpubDetails(new Blob([bytes], { type: EPUB_TYPE }), info.name);
+  } catch (e) {
+    console.warn('Couldn\'t read the EPUB\'s details:', e);
+    return Object.assign(epubs.bookDetailsFromEpub(null, info.name), { cover: null });
+  }
+}
+
+/**
+ * Adds a book from an EPUB (Add Book, and Add… in Match EPUBs). A book that
+ * links this file, or has the same title and author, gets the EPUB attached
+ * (asking first when it links a different file) and says so; otherwise a
+ * new Unread book with Source blank is made from the file's details, with
+ * the EPUB kept on this device, and opens in Edit.
+ * `done` runs once a book has the EPUB (Match EPUBs updates its list).
+ */
+async function addFromEpub(bytes, info, done) {
+  const details = await readEpubDetailsSafely(bytes, info);
+  const blob = new Blob([bytes], { type: EPUB_TYPE });
+  const existing = epubs.findBookForEpub(await db.getAllBooks(), info.hash, details.title, details.author, db.makeDedupeKey);
+  if (existing) {
+    confirmLinkedFile(existing, info, async () => {
+      if (!(await keepEpub(existing, blob, info))) return;
+      if (done) done();
+      showAttachedSheet(existing);
+    });
+    return;
+  }
+  const coverUrl = details.cover ? await resizeImageToDataUrl(details.cover) : '';
+  let id;
+  try {
+    id = await db.addBookWithEpub(Object.assign(db.emptyBook(), {
+      title: details.title, author: details.author, synopsis: details.synopsis, coverUrl, source: '',
+    }), blob, info);
+  } catch (e) {
+    showKeepFailedSheet(e, details.title, info.size);
+    return;
+  }
+  if (done) done();
+  clearAddForm();
+  await openDetail(id);
+  await enterEditMode();
+}
+
+/** "EPUB added to …": the book was already in the library, so the EPUB went to it. */
+function showAttachedSheet(book) {
+  const who = book.author ? `${book.title || 'This book'} by ${book.author}` : (book.title || 'This book');
+  showSheet({
+    title: `EPUB added to ${book.title || 'this book'}`,
+    body: [el('p', { text: `${who} is already in your library, so this EPUB was attached to it. Nothing else about the book changed.` })],
+    buttons: [{ label: 'Open Book', onClick: () => openDetail(book.id) }, { label: 'Done', secondary: true }],
+  });
+}
+
 // ---------- Settings ----------
 
 async function openSettings() {
   const allBooks = await db.getAllBooks();
   $('sourcesCount').textContent = String(logic.buildValueList(allBooks, 'source', SOURCE_SEEDS).length);
   $('categoriesCount').textContent = String(logic.buildValueList(allBooks, 'category', []).length);
+  const space = epubs.copiesOnDevice(allBooks, await db.getEpubIndex());
+  $('deviceSummary').textContent = space.count ? `${space.count} · ${epubs.formatSize(space.bytes)}` : 'None';
   showView('settingsView');
+}
+
+// Rows a Match EPUBs group or the On this device list shows before "+ N more".
+const ROWS_SHOWN = 3;
+
+/** A row of the EPUB screens: a title, a line under it, and an optional button. */
+function epubListRow(title, detail, button) {
+  return el('div', { class: 'list-row' }, [
+    el('span', { class: 'list-row-text' }, [
+      el('span', { class: 'list-row-title', text: title }),
+      detail ? el('span', { class: 'list-row-detail', text: detail }) : null,
+    ]),
+    button || null,
+  ]);
+}
+
+/**
+ * Rows, the first ROWS_SHOWN of them and a "+ N more" row that shows the
+ * rest when tapped (`expanded` says it was).
+ */
+function rowsWithMore(rows, expanded, onExpand) {
+  if (expanded || rows.length <= ROWS_SHOWN) return rows;
+  return rows.slice(0, ROWS_SHOWN).concat(el('button', { class: 'list-row more-row', onclick: onExpand }, [
+    el('span', { class: 'list-row-title', text: `+ ${rows.length - ROWS_SHOWN} more` }),
+    el('span', { class: 'chev-right', text: '›', 'aria-hidden': 'true' }),
+  ]));
+}
+
+// ---------- Settings › Match EPUBs ----------
+
+const match = {
+  files: [],        // the picked files that are EPUBs: { file, name, size, hash, author }
+  notEpubs: 0,      // picked files that aren't EPUBs
+  kept: new Map(),  // bookId -> 'kept' | 'here' | 'no-room': Matched files and this device
+  done: new Set(),  // hashes acted on here (Use New, Add…)
+  expanded: {},     // group -> shows every row
+};
+
+/**
+ * Match EPUBs…: checks each picked file in turn (an EPUB, its fingerprint),
+ * keeps on this device the ones a book links but this device lacks, then
+ * lists every file and linked book as Matched, Changed, No book yet or
+ * Missing (epubs.matchEpubs).
+ */
+async function handleMatchFiles(event) {
+  const files = Array.from(event.target.files || []);
+  event.target.value = '';
+  if (!files.length) return;
+  Object.assign(match, { files: [], notEpubs: 0, kept: new Map(), done: new Set(), expanded: {} });
+  fill($('matchContent'), []);
+  showView('matchView');
+  const index = await db.getEpubIndex();
+  for (let i = 0; i < files.length; i++) {
+    $('matchSummary').textContent = `Checking ${i + 1} of ${files.length}…`;
+    const picked = await readPickedEpub(files[i], true);
+    if (!picked) { match.notEpubs++; continue; }
+    const entry = Object.assign({ file: files[i], author: '' }, picked.info);
+    const book = (await db.getAllBooks()).find((b) => b.epubHash === entry.hash);
+    if (book && !match.kept.has(book.id)) {
+      if (epubs.epubState(book, index.get(book.id)) === 'here') {
+        match.kept.set(book.id, 'here');
+      } else {
+        try {
+          await db.attachEpub(book.id, new Blob([picked.bytes], { type: EPUB_TYPE }), picked.info);
+          match.kept.set(book.id, 'kept');
+        } catch (e) {
+          match.kept.set(book.id, 'no-room');
+        }
+      }
+    } else if (!book) {
+      entry.author = (await readEpubDetailsSafely(picked.bytes, picked.info)).author;
+    }
+    match.files.push(entry);
+  }
+  await renderMatchView();
+}
+
+/** The Match EPUBs list, from the files checked and the library as it is now. */
+async function renderMatchView() {
+  const books = await db.getAllBooks();
+  const result = epubs.matchEpubs(books, await db.getEpubIndex(), match.files);
+  const checked = match.files.length + match.notEpubs;
+  $('matchSummary').textContent = `${plural(checked, 'file')} checked.`
+    + (match.notEpubs ? ` ${match.notEpubs === 1 ? 'One wasn’t an EPUB' : `${match.notEpubs} weren’t EPUBs`}.` : '');
+  const keptText = { here: 'on this device', kept: 'now on this device', 'no-room': 'no room on this device' };
+  const groups = [
+    ['matched', 'Matched', result.matched.map(({ book, file }) => epubListRow(book.title || 'Untitled', `${file.name} · ${keptText[match.kept.get(book.id)] || 'on this device'}`))],
+    ['changed', 'Changed', result.changed.map(({ book, file }) => epubListRow(book.title || 'Untitled', 'file differs from the one linked',
+      el('button', { class: 'inline-btn', text: 'Use New', onclick: () => useNewFile(book, file) })))],
+    ['noBook', 'No book yet', result.noBook.map(({ file }) => epubListRow(file.name, match.done.has(file.hash) ? 'added' : file.author,
+      match.done.has(file.hash) ? null : el('button', { class: 'inline-btn', text: 'Add…', onclick: () => addMatchFile(file) })))],
+    ['missing', 'Missing', result.missing.map(({ book }) => epubListRow(book.title || 'Untitled', 'linked file wasn’t among those picked'))],
+  ];
+  fill($('matchContent'), groups.filter(([, , rows]) => rows.length).flatMap(([key, label, rows]) => [
+    el('div', { class: 'group-label', 'data-group': key, text: `${label} · ${rows.length}` }),
+    el('div', { class: 'field-group' }, rowsWithMore(rows, match.expanded[key], () => { match.expanded[key] = true; renderMatchView(); })),
+  ]));
+}
+
+/** Reads a listed file again: its bytes and info, checked to be the file that was checked. */
+async function rereadMatchFile(entry) {
+  const picked = await readPickedEpub(entry.file);
+  if (picked && picked.info.hash !== entry.hash) {
+    showSheet({ title: 'This file has changed', body: [el('p', { text: `${entry.name} changed since it was checked. Run Match EPUBs again.` })], buttons: [{ label: 'OK' }] });
+    return null;
+  }
+  return picked;
+}
+
+/** Use New (Changed): links the book to the new file and keeps it here. */
+async function useNewFile(book, entry) {
+  const picked = await rereadMatchFile(entry);
+  if (!picked) return;
+  if (await keepEpub(book, new Blob([picked.bytes], { type: EPUB_TYPE }), picked.info)) {
+    match.kept.set(book.id, 'kept');
+    await renderMatchView();
+  }
+}
+
+/** Add… (No book yet): Add from EPUB for this file. */
+async function addMatchFile(entry) {
+  const picked = await rereadMatchFile(entry);
+  if (!picked) return;
+  await addFromEpub(picked.bytes, picked.info, () => { match.done.add(entry.hash); renderMatchView(); });
+}
+
+// ---------- Settings › On this device ----------
+
+let deviceExpanded = false;
+
+async function openDeviceView() {
+  deviceExpanded = false;
+  await renderDeviceView();
+  showView('deviceView');
+}
+
+/** Every EPUB kept on this device: how many and how much space, and each with Remove. */
+async function renderDeviceView() {
+  const space = epubs.copiesOnDevice(await db.getAllBooks(), await db.getEpubIndex());
+  $('deviceTotal').textContent = `${plural(space.count, 'EPUB')} · ${epubs.formatSize(space.bytes)} on this device`;
+  const rows = space.copies.map((copy) => epubListRow(copy.title,
+    epubs.formatSize(copy.size) + (copy.percent === null ? '' : ` · ${copy.percent}%`),
+    el('button', { class: 'inline-btn destructive', text: 'Remove', 'data-book-id': String(copy.bookId), onclick: () => confirmRemoveCopy(copy) })));
+  fill($('deviceContent'), rows.length
+    ? rowsWithMore(rows, deviceExpanded, () => { deviceExpanded = true; renderDeviceView(); })
+    : [el('div', { class: 'match-note', text: 'No EPUBs are kept on this device.' })]);
+}
+
+/** Remove: asks, then removes the copy; the book and its reading position stay. */
+function confirmRemoveCopy(copy) {
+  showSheet({
+    title: 'Remove this copy?',
+    body: [el('p', { text: `The EPUB of ${copy.title} leaves this device. The book and its reading position stay.` })],
+    buttons: [
+      { label: 'Remove', onClick: async () => { await db.removeEpubCopy(copy.bookId); await renderDeviceView(); } },
+      { label: 'Cancel', secondary: true },
+    ],
+  });
 }
 
 /** Settings › Sources or Categories: every value with its book count. */
@@ -1036,6 +1290,8 @@ function wireEvents() {
   $('settingsBackBtn').addEventListener('click', goToLibrary);
   $('listsBackBtn').addEventListener('click', openSettings);
   $('csvHelpBackBtn').addEventListener('click', openSettings);
+  $('matchBackBtn').addEventListener('click', openSettings);
+  $('deviceBackBtn').addEventListener('click', openSettings);
 
   $('announcementDismiss').addEventListener('click', dismissAnnouncement);
 
@@ -1092,6 +1348,7 @@ function wireEvents() {
   // Add Book
   $('addSearchBtn').addEventListener('click', searchAddMatches);
   $('addBlankBtn').addEventListener('click', addBookBlank);
+  $('addEpubFileInput').addEventListener('change', handleAddFromEpub);
 
   // Settings
   $('backupNowBtn').addEventListener('click', handleBackupNow);
@@ -1101,6 +1358,8 @@ function wireEvents() {
   $('csvHelpBtn').addEventListener('click', () => showView('csvHelpView'));
   $('sourcesListBtn').addEventListener('click', () => openListsView('source'));
   $('categoriesListBtn').addEventListener('click', () => openListsView('category'));
+  $('matchFileInput').addEventListener('change', handleMatchFiles);
+  $('deviceListBtn').addEventListener('click', openDeviceView);
 
   $('updateRestartBtn').addEventListener('click', restartIntoUpdate);
 }

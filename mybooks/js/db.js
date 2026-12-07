@@ -258,6 +258,45 @@ async function attachEpub(bookId, file, info) {
   }, [STORE_NAME, EPUB_STORE]);
 }
 
+/**
+ * Adds a new book linked to `file` (a Blob) and keeps the file on this
+ * device, in one transaction: with no room (QuotaExceededError) neither is
+ * saved. Returns the new book's id.
+ */
+async function addBookWithEpub(book, file, info) {
+  return inTransaction('readwrite', (store, done, tx) => {
+    const linked = Object.assign({}, book, { epubName: info.name, epubSize: info.size, epubHash: info.hash });
+    store.add(records.stampNewBook(linked, nowIso(), records.newUid())).onsuccess = (e) => {
+      const bookId = e.target.result;
+      tx.objectStore(EPUB_STORE).put({
+        bookId, blob: file, name: info.name, size: info.size, hash: info.hash, cfi: '', fraction: null, chapter: '', positionAt: '',
+      });
+      done(bookId);
+    };
+  }, [STORE_NAME, EPUB_STORE]);
+}
+
+/**
+ * Removes a book's EPUB file from this device. The book, its link and its
+ * reading position stay (its Book page then says Not on this device); a
+ * copy whose book is gone is removed entirely.
+ */
+async function removeEpubCopy(bookId) {
+  return inTransaction('readwrite', (store, done, tx) => {
+    const epubStore = tx.objectStore(EPUB_STORE);
+    store.get(bookId).onsuccess = (e) => {
+      const book = e.target.result;
+      epubStore.get(bookId).onsuccess = (ev) => {
+        const copy = ev.target.result;
+        if (!copy) return;
+        if (!book || records.isTombstone(book)) epubStore.delete(bookId);
+        else epubStore.put(Object.assign({}, copy, { blob: null }));
+        done(true);
+      };
+    };
+  }, [STORE_NAME, EPUB_STORE]);
+}
+
 /** Saves where the reader is in a book on this device. */
 async function saveReadingPosition(bookId, position) {
   return inTransaction('readwrite', (store) => {
@@ -345,6 +384,8 @@ const dbExports = {
   getEpub,
   getEpubIndex,
   attachEpub,
+  addBookWithEpub,
+  removeEpubCopy,
   saveReadingPosition,
   putRecords,
   renameValue,
