@@ -159,7 +159,9 @@ await test('the Library shows the My Books header, Find, the view bar and the ve
   const d = window.document;
   assert.strictEqual(d.title, 'My Books');
   assert.strictEqual(d.querySelector('.brand-name').textContent, 'My Books');
-  assert.strictEqual(d.querySelector('.brand-tagline').textContent, 'Find. Read. Remember.');
+  assert.strictEqual(d.querySelector('.brand-tagline').textContent, 'Find. Read. Organize.');
+  const manifest = JSON.parse(fs.readFileSync(path.join(APP_DIR, 'manifest.webmanifest'), 'utf8'));
+  assert.strictEqual(manifest.description, 'Find. Read. Organize.', 'the Home Screen app\'s description matches the header');
   assert.deepStrictEqual(Array.from(d.querySelectorAll('#librarySegmented .segment')).map((b) => b.textContent), ['All', 'Author', 'Category', 'Series']);
   assert.match(d.getElementById('versionLink').textContent, /^v\d+\.\d+\.\d+$/);
   assert.match(d.getElementById('versionLink').getAttribute('href'), /CHANGELOG\.md$/);

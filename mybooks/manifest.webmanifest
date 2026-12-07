@@ -1,7 +1,7 @@
 {
   "name": "My Books",
   "short_name": "My Books",
-  "description": "Find. Read. Remember.",
+  "description": "Find. Read. Organize.",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",

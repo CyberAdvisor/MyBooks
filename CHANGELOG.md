@@ -1,5 +1,8 @@
 # Changelog
 
+## 1.8.3
+- The Library's subtitle is now "Find. Read. Organize."
+
 ## 1.8.2
 - In the reader, Safari's bar now has the colour of your Light or Dark theme from the moment the book opens. (In 1.8.1 it kept the colour of the page as first drawn.)
 
