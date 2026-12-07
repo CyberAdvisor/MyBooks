@@ -1,5 +1,8 @@
 # Changelog
 
+## 1.9.0
+- In the reader's Light theme, the strip by Safari's bottom toolbar is now light too, instead of black.
+
 ## 1.8.3
 - The Library's subtitle is now "Find. Read. Organize."
 

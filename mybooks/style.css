@@ -412,10 +412,11 @@ body.reader-page { overflow: hidden; }
   background: var(--blue); color: var(--on-accent); font-size: 16px; font-weight: 600; text-decoration: none;
 }
 /* The theme sits on <html> (readertheme.js, before the first paint), and
-   <html> and the top bar carry the theme's background, so the browser's own
-   bar (Safari's on iPhone) takes the right colour. */
+   <html>, <body> and the top bar carry the theme's background, so the
+   browser's own bars (Safari's top and bottom on iPhone) take the right
+   colour. */
 html.theme-dark { background: var(--bg); }
-html.theme-light { background: var(--reader-light-bg); }
+html.theme-light, html.theme-light body.reader-page { background: var(--reader-light-bg); }
 .reader-bar { background: var(--bg); }
 html.theme-light .reader { background: var(--reader-light-bg); color: var(--reader-light-text); }
 html.theme-light .reader-bar { background: var(--reader-light-bg); border-bottom-color: var(--reader-light-separator); }

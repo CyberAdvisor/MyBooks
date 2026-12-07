@@ -73,16 +73,21 @@ test('Add from EPUB fills a new book from the file: title, author, description a
   expect(problems).toEqual([]);
 });
 
-test('a saved Dark theme is on the page before the reader\'s script runs: page, top bar and theme-color', async ({ page }) => {
-  await page.addInitScript(() => localStorage.setItem('mybooks_reader_settings', JSON.stringify({ theme: 'dark' })));
-  // Without reader.js the page shows only what the <head> script did.
-  await page.route('**/js/reader.js*', (route) => route.abort());
-  await page.goto('/mybooks/reader.html?book=1');
-  await expect(page.locator('html')).toHaveClass(/theme-dark/);
-  await expect(page.locator('meta[name="theme-color"]')).toHaveAttribute('content', 'rgb(0, 0, 0)');
-  const bg = await page.evaluate(() => [getComputedStyle(document.documentElement).backgroundColor, getComputedStyle(document.querySelector('.reader-bar')).backgroundColor]);
-  expect(bg).toEqual(['rgb(0, 0, 0)', 'rgb(0, 0, 0)']);
-});
+// The theme's background on <html>, <body> and the top bar, and in theme-color:
+// Safari on iPhone tints its top and bottom bars from these.
+for (const [theme, colour] of [['dark', 'rgb(0, 0, 0)'], ['light', 'rgb(251, 250, 247)']]) {
+  test(`a saved ${theme} theme is on the page before the reader's script runs: page, body, top bar and theme-color`, async ({ page }) => {
+    await page.addInitScript((t) => localStorage.setItem('mybooks_reader_settings', JSON.stringify({ theme: t })), theme);
+    // Without reader.js the page shows only what the <head> script did.
+    await page.route('**/js/reader.js*', (route) => route.abort());
+    await page.goto('/mybooks/reader.html?book=1');
+    await expect(page.locator('html')).toHaveClass(new RegExp(`theme-${theme}`));
+    await expect(page.locator('meta[name="theme-color"]')).toHaveAttribute('content', colour);
+    const bg = await page.evaluate(() => [document.documentElement, document.body, document.querySelector('.reader-bar')]
+      .map((node) => getComputedStyle(node).backgroundColor));
+    expect(bg).toEqual([colour, colour, colour]);
+  });
+}
 
 const fraction = (page) => page.evaluate(() => window.readerView.lastLocation.fraction);
 
