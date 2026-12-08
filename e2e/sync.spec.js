@@ -34,6 +34,7 @@ async function device(browser, gh) {
   const context = await browser.newContext({ serviceWorkers: 'block' });
   await context.route(/^https:\/\/(api\.github\.com|gist\.githubusercontent\.com)\//, async (route) => {
     const req = route.request();
+    if (gh.down) { await route.abort('internetdisconnected'); return; }
     const r = gh.handle(req.method(), req.url(), await req.allHeaders(), req.postData());
     await route.fulfill({ status: r.status, headers: r.headers, body: r.body });
   });
@@ -104,6 +105,42 @@ test('two devices: setting up joins their libraries; an addition and a deletion 
 
   expect(a.page.problems).toEqual([]);
   expect(b.page.problems).toEqual([]);
+  await a.context.close();
+  await b.context.close();
+});
+
+test('a change made offline syncs by itself once GitHub can be reached, even without the back-online event, and the line never says Synced meanwhile', async ({ browser }) => {
+  const gh = fakeGitHub();
+  const a = await device(browser, gh);
+  await addBook(a.page, 'Dune', 'Frank Herbert');
+  await setUpSync(a.page, gh.token);
+  await toLibrary(a.page);
+  await expect(a.page.locator('#syncLineText')).toHaveText(/^Synced /);
+  const before = gh.calls.filter((c) => c.startsWith('PATCH')).length;
+
+  // Offline as iOS can leave it: navigator.onLine false, and no "online" event when it comes back.
+  await a.page.evaluate(() => {
+    window.fakeOnline = false;
+    Object.defineProperty(navigator, 'onLine', { configurable: true, get: () => window.fakeOnline });
+    window.syncTiming.retryMs = 1500;
+  });
+  gh.down = true;
+  await addBook(a.page, 'Hyperion', 'Dan Simmons');
+  await expect(a.page.locator('#syncLineText')).toHaveText('Offline · will sync');
+
+  await a.page.evaluate(() => { window.fakeOnline = true; window.renderSync(); });
+  gh.down = false;
+  await expect(a.page.locator('#syncLineText')).toHaveText('Not synced yet');
+  await expect.poll(() => gh.calls.filter((c) => c.startsWith('PATCH')).length, { timeout: 8000 }).toBeGreaterThan(before);
+  await expect(a.page.locator('#syncLineText')).toHaveText(/^Synced /);
+
+  const b = await device(browser, gh);
+  await setUpSync(b.page, gh.token);
+  await b.page.locator('#sheetButtons button', { hasText: 'Done' }).click();
+  await toLibrary(b.page);
+  await expect(rowTitles(b.page)).toHaveText(['Dune', 'Hyperion']);
+
+  expect(a.page.problems).toEqual([]);
   await a.context.close();
   await b.context.close();
 });

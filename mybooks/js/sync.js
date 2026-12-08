@@ -313,7 +313,8 @@ function shortTime(ms, nowMs) {
 
 /**
  * The bottom bar's sync line for the state { on, syncing, online,
- * pausedUntil, problem, lastSynced }: { text, tone ('' | 'error'), tap
+ * pausedUntil, problem, lastSynced, pending (this device holds changes the
+ * gist hasn't got) }: { text, tone ('' | 'error'), tap
  * ('sync' syncs now, 'open' opens Settings › Sync, 'setup' Set Up Sync),
  * word (the Status on the Sync screen) }.
  */
@@ -326,7 +327,7 @@ function statusLine(s, nowMs) {
     return { text: t, tone: '', tap: 'open', word: t };
   }
   if (!s.online) return { text: 'Offline · will sync', tone: '', tap: 'sync', word: 'Offline' };
-  if (!s.lastSynced) return { text: 'Not synced yet', tone: '', tap: 'sync', word: 'On' };
+  if (s.pending || !s.lastSynced) return { text: 'Not synced yet', tone: '', tap: 'sync', word: 'Not synced yet' };
   return { text: `Synced ${shortTime(Date.parse(s.lastSynced), nowMs)}`, tone: '', tap: 'sync', word: 'On' };
 }
 

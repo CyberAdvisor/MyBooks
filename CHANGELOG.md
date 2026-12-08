@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.10.15
+- The sync line says **Not synced yet** while this device has changes that haven't reached GitHub, instead of the time of the last sync. Before, it could say Synced with a change still waiting.
+- Waiting changes are sent by themselves: My Books tries again every minute and whenever you come back to it, without waiting for the device to report that it is back online (iPhone doesn't always).
+
 ## 1.10.14
 - The reader leaves half as much space above and below the text, so more of the book fits on each page. Margins in Aa still sets how much: a little less with Narrow, a little more with Wide.
 

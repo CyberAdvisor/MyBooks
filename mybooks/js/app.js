@@ -21,7 +21,7 @@ if (logic.isFramed(window)) {
 
 // App version, shown in the bottom bar and in Settings › About. Bump it,
 // every ?v= in index.html and CHANGELOG.md together on every release.
-const APP_VERSION = 'v1.10.14';
+const APP_VERSION = 'v1.10.15';
 
 // The announcement shown at the top of the Library until dismissed. Give a
 // new announcement a new id so it shows again for people who dismissed the
@@ -1405,9 +1405,10 @@ function countsRow(counts) {
 // ---------- Sync (Settings › Sync and the bottom bar's sync line) ----------
 
 // A change is synced this long after the last one; coming back to the front
-// syncs at most once a minute. (A var, so the tests can shorten the wait
-// through window.syncTiming.)
-var syncTiming = { delayMs: 5000, frontMs: 60 * 1000 }; // eslint-disable-line no-var
+// syncs at most once a minute, unless changes are waiting; waiting changes
+// are tried again this often while sync can't reach GitHub. (A var, so the
+// tests can shorten the waits through window.syncTiming.)
+var syncTiming = { delayMs: 5000, frontMs: 60 * 1000, retryMs: 60 * 1000 }; // eslint-disable-line no-var
 const syncState = {
   settings: null,   // this device's sync settings (db.getSyncSettings), or null when off
   syncing: false,
@@ -1416,6 +1417,8 @@ const syncState = {
   pausedUntil: 0,   // GitHub asked to wait until then (ms)
   problem: null,    // the SyncError that stopped sync, until Sync Now or a new token
   timer: null,
+  retryTimer: null, // tries waiting changes again (scheduleRetry)
+  pending: false,   // this device holds changes the gist hasn't got
   lastStart: 0,
 };
 
@@ -1427,6 +1430,7 @@ function syncStatus() {
     pausedUntil: syncState.pausedUntil,
     problem: syncState.problem,
     lastSynced: syncState.settings && syncState.settings.lastSynced,
+    pending: syncState.pending,
   }, Date.now());
 }
 
@@ -1492,9 +1496,33 @@ function showSetupError(text) {
   $('syncSetupError').hidden = !text;
 }
 
+/** Whether this device holds changes the gist hasn't got: its library differs from the one it last synced. */
+async function checkPending() {
+  const s = syncState.settings;
+  if (!s) { syncState.pending = false; return; }
+  const content = sync.buildContent(await db.getAllRecords(), new Date().toISOString(), await syncRun.copies());
+  syncState.pending = sync.libraryKey(content.books, content.deleted, content.positions) !== s.seenKey;
+}
+
+/**
+ * While changes wait, tries them again after syncTiming.retryMs, without
+ * waiting for the browser's back-online event (iOS doesn't always send it).
+ * Only while the page is showing; a hidden page checks again later.
+ */
+function scheduleRetry() {
+  clearTimeout(syncState.retryTimer);
+  if (!syncState.settings || !syncState.pending) return;
+  syncState.retryTimer = setTimeout(() => {
+    if (document.visibilityState === 'visible') runSync({ retry: true });
+    else scheduleRetry();
+  }, syncTiming.retryMs);
+}
+
 /** db.js says the books changed: sync a few seconds after the last change. */
 function onLibraryChanged() {
   if (!syncState.settings || syncRun.applying) return;
+  syncState.pending = true;
+  renderSync();
   if (syncState.syncing) { syncState.again = true; return; }
   clearTimeout(syncState.timer);
   syncState.timer = setTimeout(() => runSync(), syncTiming.delayMs);
@@ -1502,15 +1530,19 @@ function onLibraryChanged() {
 
 /**
  * Syncs, one window at a time (Web Locks), unless sync stopped, GitHub
- * asked to wait or the device is offline; Sync Now (manual) tries anyway.
+ * asked to wait or the device is offline; Sync Now (manual) tries anyway,
+ * and a retry of waiting changes tries even if the browser says offline.
+ * While changes wait afterwards, they are tried again (scheduleRetry).
  */
 async function runSync(options) {
   const manual = Boolean(options && options.manual);
+  const retry = Boolean(options && options.retry);
   if (!syncState.settings) return;
   if (syncState.syncing) { syncState.again = true; return; }
   if (!manual && (syncState.problem || syncState.pausedUntil > Date.now())) return;
   clearTimeout(syncState.timer);
-  if (navigator.onLine === false) { renderSync(); return; }
+  clearTimeout(syncState.retryTimer);
+  if (navigator.onLine === false && !manual && !retry) { renderSync(); scheduleRetry(); return; }
   syncState.syncing = true;
   syncState.lastStart = Date.now();
   renderSync();
@@ -1522,12 +1554,14 @@ async function runSync(options) {
     syncState.problem = null;
     syncState.pausedUntil = 0;
     syncState.unreachable = false;
+    syncState.pending = false;
   } catch (e) {
     handleSyncError(e);
   } finally {
     syncState.syncing = false;
   }
   renderSync();
+  if (!syncState.problem && !(syncState.pausedUntil > Date.now())) scheduleRetry();
   if (changed) await refreshAfterSync();
   if (syncState.again) { syncState.again = false; onLibraryChanged(); }
 }
@@ -1586,15 +1620,21 @@ async function refreshAfterSync() {
 async function startSync() {
   try {
     syncState.settings = await db.getSyncSettings();
+    await checkPending();
   } catch (e) {
     syncState.settings = null; // the settings can't be read here: sync stays off
   }
   renderSync();
   window.addEventListener('online', () => { syncState.unreachable = false; runSync(); });
   window.addEventListener('offline', renderSync);
-  document.addEventListener('visibilitychange', () => {
-    if (document.visibilityState === 'visible' && Date.now() - syncState.lastStart > syncTiming.frontMs) runSync();
-  });
+  // Back at the front: sync at most once a minute, or at once while changes wait.
+  const onFront = () => {
+    if (syncState.pending) runSync({ retry: true });
+    else if (Date.now() - syncState.lastStart > syncTiming.frontMs) runSync();
+  };
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') onFront(); });
+  window.addEventListener('pageshow', (e) => { if (e.persisted) onFront(); });
+  window.addEventListener('focus', () => { if (syncState.pending) runSync({ retry: true }); });
   await runSync();
 }
 
@@ -1720,7 +1760,8 @@ function confirmTurnOffSync() {
         onClick: async () => {
           await db.clearSyncSettings();
           clearTimeout(syncState.timer);
-          Object.assign(syncState, { settings: null, problem: null, pausedUntil: 0, unreachable: false });
+          clearTimeout(syncState.retryTimer);
+          Object.assign(syncState, { settings: null, problem: null, pausedUntil: 0, unreachable: false, pending: false });
           renderSync();
           await openSettings();
         },

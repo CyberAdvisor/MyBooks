@@ -520,6 +520,8 @@ test('sync: passphrase rules, rate-limit waits, and the sync line for each state
   assert.match(line({ lastSynced: NOW }).text, /^Synced /);
   assert.strictEqual(line({ syncing: true }).text, 'Syncing…');
   assert.strictEqual(line({ online: false }).text, 'Offline · will sync');
+  assert.deepStrictEqual([line({ lastSynced: NOW, pending: true }).text, line({ lastSynced: NOW, pending: true }).tap], ['Not synced yet', 'sync'], 'changes waiting: never Synced');
+  assert.strictEqual(line({ lastSynced: NOW, pending: true, online: false }).text, 'Offline · will sync');
   assert.match(line({ pausedUntil: now + 60000 }).text, /^Paused until /);
   assert.deepStrictEqual([line({ problem: {} }).text, line({ problem: {} }).tone, line({ problem: {} }).tap], ['Sync stopped', 'error', 'open']);
 });
