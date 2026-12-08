@@ -61,7 +61,7 @@ Recommended over opening `index.html` directly as a downloaded file - iOS Safari
 
 ### How mybooks.fyi itself is published
 
-The maintainer's own copy of this folder is the master; GitHub holds the public copy of the code. `npm run build` copies just the public files into `_site/`. `npm run deploy:draft` runs the tests and uploads that folder to Netlify as a preview at the fixed address draft--mybooks-fyi.netlify.app, and `npm run deploy:live` publishes it after the preview checks out. These scripts need the maintainer's Netlify login, so they do nothing for a fork - use the GitHub Pages steps above for your own copy.
+The maintainer's own copy of this folder is the master; GitHub holds the public copy of the code. `npm run build` copies just the public files into `_site/`. `npm run deploy:draft` runs the tests and uploads that folder to Cloudflare as a draft at a fixed workers.dev address, set in `wrangler.jsonc`. These scripts need the maintainer's Cloudflare login, so they do nothing for a fork - use the GitHub Pages steps above for your own copy.
 
 ### Or use an already-hosted copy
 

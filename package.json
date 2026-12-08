@@ -11,8 +11,7 @@
     "test:unit": "node mybooks/logic.test.js && node mybooks/app.test.js",
     "test:e2e": "playwright test",
     "build": "bash scripts/build-site.sh",
-    "deploy:draft": "npm test && npm run build && npx --yes netlify-cli@27.23.1 deploy --alias=draft --dir=_site",
-    "deploy:live": "npm test && npm run build && npx --yes netlify-cli@27.23.1 deploy --prod --dir=_site"
+    "deploy:draft": "npm test && npm run build && npx --yes wrangler@4.171.1 versions upload --preview-alias draft"
   },
   "devDependencies": {
     "@playwright/test": "1.65.2",
