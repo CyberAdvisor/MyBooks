@@ -1,5 +1,8 @@
 # Changelog
 
+## 1.10.10
+- In the reader, nothing in a book is wider than the page any more. Some books (many from Project Gutenberg) give the box around a picture's caption a fixed width; on a phone it ran off the right edge and spilled onto the next page, over the text. Pictures still shrink to fit, keeping their shape.
+
 ## 1.10.9
 - An update now arrives complete or not at all. Just after a new version is published, the host can serve old and new files side by side for a minute or two; My Books now checks every file it keeps against the new version's list and, if any isn't the new one yet, keeps running the current version and tries again later. Before, a device updating in those minutes could keep a mix of both versions.
 - The update bar offers only a newer version. Before, it could briefly offer the previous one right after an update was published.

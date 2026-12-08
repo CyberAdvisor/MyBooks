@@ -322,7 +322,10 @@ function readerCss(settings) {
     `html { font-size: ${s.fontSize}px !important; }`,
     `body { line-height: ${LINE_HEIGHTS[s.spacing]} !important; }`,
     `a:link, a:visited { color: ${c.link} !important; }`,
-    'img, svg, video { max-width: 100%; height: auto; }',
+    // Nothing wider than the page, whatever width the book gives it (Gutenberg
+    // writes style="width: 550px" around captions); pictures keep their shape.
+    'body * { max-width: 100% !important; box-sizing: border-box !important; }',
+    'img, svg, video { height: auto; }',
   ];
   if (s.font !== 'book') rules.push(`body, p, div, span, li, blockquote { font-family: ${FONT_STACKS[s.font]} !important; }`);
   if (s.theme === 'dark') rules.push('body * { color: inherit !important; background-color: transparent !important; }');

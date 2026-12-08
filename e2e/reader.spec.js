@@ -124,6 +124,20 @@ test('Read Now opens the EPUB in the reader; its scripts don\'t run; arrow keys 
   expect(problems).toEqual([]);
 });
 
+test('on a phone-width page, a box the book makes 550 pixels wide stays inside the page', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  const id = await addBookWithEpub(page, 'Next Up');
+  await page.goto(`/mybooks/reader?book=${id}`);
+  await waitForBook(page);
+  const bookFrame = page.frames().find((f) => f.url().startsWith('blob:'));
+  const widths = await bookFrame.evaluate(() => ({
+    box: document.getElementById('wide').getBoundingClientRect().width,
+    text: document.querySelector('body > p').getBoundingClientRect().width,
+  }));
+  expect(widths.text).toBeLessThan(400);
+  expect(widths.box).toBeLessThanOrEqual(widths.text + 1);
+});
+
 test('a tap on the right third turns the page forward; the left third goes back', async ({ page }) => {
   const id = await addBookWithEpub(page, 'Reading');
   await page.goto(`/mybooks/reader?book=${id}`);

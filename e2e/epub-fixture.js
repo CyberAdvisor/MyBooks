@@ -4,6 +4,7 @@
  * enough to turn pages, a table of contents, a description and a cover
  * image (for Add from EPUB), and, in chapter 1, things that
  * would run code if the reader let them: a script element, a script file,
+ * (and a caption box 550 pixels wide, as Gutenberg's books have),
  * an onerror handler and a javascript: link. Each would set
  * `bookScriptRan` on the reader page.
  *
@@ -71,7 +72,9 @@ ${body}
 function buildEpub() {
   const ch1 = chapter(1, {
     head: '<script>parent.bookScriptRan = "inline script";</script><script src="run.js"></script>',
-    body: '<img src="missing.png" alt="" onerror="parent.bookScriptRan = \'handler\'"/><a id="bad" href="javascript:parent.bookScriptRan=\'link\'">a link</a>',
+    body: '<img src="missing.png" alt="" onerror="parent.bookScriptRan = \'handler\'"/><a id="bad" href="javascript:parent.bookScriptRan=\'link\'">a link</a>'
+      // A caption box with a fixed width, as Project Gutenberg writes them.
+      + '<div id="wide" style="width: 550px; text-align: center"><p>A caption set 550 pixels wide</p></div>',
   });
   return zip([
     ['mimetype', 'application/epub+zip'],
