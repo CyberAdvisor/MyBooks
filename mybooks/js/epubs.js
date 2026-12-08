@@ -178,17 +178,25 @@ function findBookForEpub(books, hash, title, author, makeDedupeKey) {
 const byTitle = (a, b) => String(a.title || '').localeCompare(String(b.title || ''));
 
 /**
- * Sorts picked files (each { name, size, hash, … }) against the library:
+ * Sorts picked files (each { name, size, hash, title, author, … }; title and
+ * author read from the file) against the library:
  *   matched - a book links this exact file
- *   changed - a book links a file of the same name with another fingerprint
- *   noBook  - no book links it
+ *   changed - a book links a file of the same name with another fingerprint,
+ *             or the book with the file's title and author already uses a
+ *             different file, or another picked file is set to link to it
+ *   noBook  - no book links it: { file, book } where book is the one with
+ *             the file's title and author that Link All attaches it to, or
+ *             null when Link All adds the file as a new book
  *   missing - a book links a file that isn't on this device (index: bookId
  *             -> copy, as db.getEpubIndex gives) and wasn't picked
- * A file picked twice counts once. Each list is sorted by title (noBook by
- * file name): matched/changed entries are { book, file }, noBook { file },
- * missing { book }.
+ * A file picked twice counts once. Files are matched by title and author in
+ * file-name order, so of two files for one book the first links and the
+ * other is Changed. Each list is sorted by title (noBook by file name):
+ * matched/changed entries are { book, file }, missing { book }.
+ * `makeDedupeKey` (records.makeDedupeKey) compares title and author as Add
+ * from EPUB does; without it no file is matched by title and author.
  */
-function matchEpubs(books, index, files) {
+function matchEpubs(books, index, files, makeDedupeKey) {
   const linked = books.filter((b) => b.epubHash);
   const seen = new Set();
   const unique = files.filter((f) => !seen.has(f.hash) && seen.add(f.hash));
@@ -199,9 +207,19 @@ function matchEpubs(books, index, files) {
     const book = linked.find((b) => b.epubHash === file.hash);
     if (book) { result.matched.push({ book, file }); claimed.add(book.id); } else rest.push(file);
   });
+  const unlinked = [];
   rest.forEach((file) => {
     const book = linked.find((b) => !claimed.has(b.id) && b.epubName === file.name);
-    if (book) { result.changed.push({ book, file }); claimed.add(book.id); } else result.noBook.push({ file });
+    if (book) { result.changed.push({ book, file }); claimed.add(book.id); } else unlinked.push(file);
+  });
+  const byKey = new Map();
+  if (makeDedupeKey) books.forEach((b) => { if (!byKey.has(makeDedupeKey(b.title, b.author))) byKey.set(makeDedupeKey(b.title, b.author), b); });
+  unlinked.sort((a, b) => a.name.localeCompare(b.name)).forEach((file) => {
+    const book = makeDedupeKey && file.title !== undefined ? byKey.get(makeDedupeKey(file.title, file.author)) : undefined;
+    if (!book) { result.noBook.push({ file, book: null }); return; }
+    if (book.epubHash || claimed.has(book.id)) { result.changed.push({ book, file }); claimed.add(book.id); return; }
+    claimed.add(book.id);
+    result.noBook.push({ file, book });
   });
   linked.forEach((book) => {
     if (!claimed.has(book.id) && epubState(book, (index && index.get(book.id)) || null) !== 'here') result.missing.push({ book });

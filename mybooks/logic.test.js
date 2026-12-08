@@ -799,6 +799,30 @@ test('epubs: matchEpubs sorts files into Matched, Changed, No book yet and Missi
   assert.deepStrictEqual(r.missing.map((m) => m.book.id), [3], 'a copy already here isn\'t missing; a book with no link isn\'t either');
 });
 
+test('epubs: matchEpubs plans Link All by title and author: link, add, or Changed when the book uses another file', () => {
+  const books = [
+    { id: 10, title: 'Dune', author: 'Frank Herbert', epubHash: '' },
+    { id: 11, title: 'Emma', author: 'Jane Austen', epubName: 'emma-old.epub', epubSize: 1, epubHash: 'h-emma-old' },
+    { id: 12, title: 'Persuasion', author: 'Jane Austen', epubHash: '' },
+  ];
+  const index = new Map([[11, { hasFile: true, hash: 'h-emma-old' }]]);
+  const files = [
+    { name: 'walden.epub', hash: 'h-w', title: 'Walden', author: 'Henry David Thoreau' },
+    { name: 'persuasion-b.epub', hash: 'h-pb', title: 'Persuasion', author: 'Jane Austen' },
+    { name: 'dune.epub', hash: 'h-d', title: ' dune ', author: 'FRANK HERBERT' },
+    { name: 'emma.epub', hash: 'h-e', title: 'Emma', author: 'Jane Austen' },
+    { name: 'persuasion-a.epub', hash: 'h-pa', title: 'Persuasion', author: 'Jane Austen' },
+  ];
+  const r = epubs.matchEpubs(books, index, files, records.makeDedupeKey);
+  assert.deepStrictEqual(r.noBook.map((m) => [m.file.name, m.book && m.book.id]),
+    [['dune.epub', 10], ['persuasion-a.epub', 12], ['walden.epub', null]], 'linked by title and author (any case), else added');
+  assert.deepStrictEqual(r.changed.map((m) => [m.book.id, m.file.name]), [[11, 'emma.epub'], [12, 'persuasion-b.epub']],
+    'a book with another file, and a second file for one book, are Changed');
+  assert.deepStrictEqual(r.missing, [], 'Emma is here, so not missing');
+  assert.deepStrictEqual(epubs.matchEpubs(books, index, files).noBook.map((m) => m.book), [null, null, null, null, null],
+    'without makeDedupeKey nothing is matched by title');
+});
+
 test('epubs: copiesOnDevice counts files kept here (not removed ones), sorted by title, with size and %', () => {
   const books = [{ id: 1, title: 'Dune' }, { id: 2, title: 'Austen' }];
   const index = new Map([

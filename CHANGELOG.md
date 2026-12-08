@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.10.7
+- Match EPUBs › Link All handles a whole folder at once. Each file goes to the book in your library with the same title and author, and a file with no such book becomes a new book (Unread, filled in from the file). A preview lists every link and new book first, and nothing changes until you confirm it.
+- A file whose book already uses a different EPUB, or a second file for the same book, is listed under Changed with Use New, so no book's file is replaced without your tap.
+
 ## 1.10.6
 - Backup, sync and the Home Screen hint now say plainly that your library (your books and their details) and your EPUB files are kept apart: Back Up Now and sync carry your library, never your EPUB files, and turning sync off keeps both on the device.
 

@@ -1292,6 +1292,13 @@ await test('Refresh: zero matches alerts; a match with nothing new alerts "No ne
 
 // ---------- Add from EPUB, Match EPUBs, On this device ----------
 
+/** The rows of a Match EPUBs group: the field group after its label (Link All's controls may come between). */
+function groupRows(d, key) {
+  let node = d.querySelector(`#matchContent [data-group="${key}"]`).nextElementSibling;
+  while (!node.classList.contains('field-group')) node = node.nextElementSibling;
+  return node;
+}
+
 await test('Add from EPUB makes a new Unread book from the file (Source blank, cover resized), keeps the EPUB here and opens Edit', async () => {
   const window = await createApp();
   const d = window.document;
@@ -1389,24 +1396,73 @@ await test('Match EPUBs keeps linked files this device lacks, and lists Matched,
   assert.strictEqual(d.getElementById('matchSummary').textContent, '4 files checked. One wasn’t an EPUB.');
   const groups = () => Array.from(d.querySelectorAll('#matchContent .group-label')).map((g) => g.textContent);
   assert.deepStrictEqual(groups(), ['Matched · 1', 'Changed · 1', 'No book yet · 1', 'Missing · 1']);
-  const rowsOf = (key) => Array.from(d.querySelector(`#matchContent [data-group="${key}"]`).nextElementSibling.querySelectorAll('.list-row')).map((r) => r.textContent);
+  const rowsOf = (key) => Array.from(groupRows(d, key).querySelectorAll('.list-row')).map((r) => r.textContent);
   assert.deepStrictEqual(rowsOf('matched'), ['Dunedune.epub · now on this device']);
   assert.strictEqual(window.epubs.epubState(await window.db.getBook(duneId), await window.db.getEpub(duneId)), 'here', 'the Matched file is kept here');
-  assert.deepStrictEqual(rowsOf('noBook'), ['accelerando.epubCharles StrossAdd…']);
+  assert.deepStrictEqual(rowsOf('noBook'), ['accelerando.epubCharles Stross · adds a new book']);
   assert.deepStrictEqual(rowsOf('missing'), ['Neuromancerlinked file wasn’t among those picked']);
 
   // Use New: Children of Time takes the new file
-  d.querySelector('#matchContent [data-group="changed"]').nextElementSibling.querySelector('button').click();
+  groupRows(d, 'changed').querySelector('button').click();
   await wait(80);
   assert.strictEqual((await window.db.getBook(cotId)).epubHash, await hashOf(window, cotNew));
   assert.deepStrictEqual(groups(), ['Matched · 2', 'No book yet · 1', 'Missing · 1']);
 
-  // Add…: a new book from the file, opened in Edit
-  d.querySelector('#matchContent [data-group="noBook"]').nextElementSibling.querySelector('button').click();
-  await wait(80);
+  // Link All: the file with no book becomes a new Unread book, after the preview
+  d.getElementById('linkAllBtn').click();
+  assert.strictEqual(d.getElementById('sheetTitle').textContent, 'Add 1 book?');
+  d.querySelector('#sheetButtons button').click();
+  await wait(120);
   const added = (await window.db.getAllBooks()).find((b) => b.title === 'Accelerando');
-  assert.ok(added && added.epubName === 'accelerando.epub' && added.status === 'Unread');
-  assert.strictEqual(d.getElementById('editModeBlock').style.display, 'block');
+  assert.ok(added && added.epubName === 'accelerando.epub' && added.status === 'Unread' && added.source === '');
+  assert.deepStrictEqual(groups(), ['Matched · 3', 'Missing · 1'], 'the added book\'s file is now Matched');
+  assert.ok(rowsOf('matched').includes('Accelerandoaccelerando.epub · now on this device'));
+  assert.strictEqual(d.getElementById('linkAllBtn'), null, 'nothing left to link');
+  assert.strictEqual(d.getElementById('sheetTitle').textContent, 'EPUBs linked');
+});
+
+await test('Link All previews every link and new book; Cancel changes nothing; confirming links and adds, leaving a book with another file under Changed', async () => {
+  const window = await createApp();
+  const d = window.document;
+  const add = (over) => window.db.addBook(Object.assign(window.db.emptyBook(), over));
+  const duneId = await add({ title: 'Dune', author: 'Frank Herbert' });
+  const persId = await add({ title: 'Persuasion', author: 'Jane Austen', epubName: 'persuasion-old.epub', epubSize: 4, epubHash: 'p'.repeat(64) });
+  const before = (await window.db.getAllBooks()).length;
+  window.epubDetails['dune.epub'] = { title: 'Dune', author: 'Frank Herbert' };
+  window.epubDetails['walden.epub'] = { title: 'Walden', author: 'Henry David Thoreau' };
+  window.epubDetails['persuasion.epub'] = { title: 'Persuasion', author: 'Jane Austen' };
+  const duneFile = epubFile('dune.epub', 'dune');
+  await pickFiles(window, 'matchFileInput', [duneFile, epubFile('walden.epub', 'walden'), epubFile('persuasion.epub', 'pers')], 150);
+  const groups = () => Array.from(d.querySelectorAll('#matchContent .group-label')).map((g) => g.textContent);
+  const rowsOf = (key) => Array.from(groupRows(d, key).querySelectorAll('.list-row')).map((r) => r.textContent);
+  assert.deepStrictEqual(groups(), ['Changed · 1', 'No book yet · 2'], 'Persuasion is Changed, not also Missing');
+  assert.deepStrictEqual(rowsOf('noBook'), ['dune.epublinks to “Dune”', 'walden.epubHenry David Thoreau · adds a new book']);
+  assert.deepStrictEqual(rowsOf('changed'), ['Persuasionpersuasion.epub differs from the one linkedUse New']);
+
+  d.getElementById('linkAllBtn').click();
+  assert.strictEqual(d.getElementById('sheetTitle').textContent, 'Link 1 EPUB and add 1 book?');
+  const sheetText = d.getElementById('sheetBody').textContent;
+  assert.ok(sheetText.includes('Will link · 1') && sheetText.includes('dune.epub → Dune · Frank Herbert'), 'the preview lists the link');
+  assert.ok(sheetText.includes('Will add as new books · 1') && sheetText.includes('Walden · Henry David Thoreau · Unread'), 'and the new book');
+  const buttons = () => Array.from(d.querySelectorAll('#sheetButtons button'));
+  assert.deepStrictEqual(buttons().map((b) => b.textContent), ['Link 1 and Add 1', 'Cancel']);
+
+  buttons()[1].click(); // Cancel
+  await wait(60);
+  assert.strictEqual((await window.db.getBook(duneId)).epubHash, '', 'Cancel links nothing');
+  assert.strictEqual((await window.db.getAllBooks()).length, before, 'and adds nothing');
+
+  d.getElementById('linkAllBtn').click();
+  buttons()[0].click();
+  await wait(150);
+  assert.strictEqual((await window.db.getBook(duneId)).epubHash, await hashOf(window, duneFile));
+  assert.strictEqual(window.epubs.epubState(await window.db.getBook(duneId), await window.db.getEpub(duneId)), 'here');
+  assert.ok((await window.db.getAllBooks()).some((b) => b.title === 'Walden' && b.status === 'Unread'));
+  assert.strictEqual((await window.db.getBook(persId)).epubHash, 'p'.repeat(64), 'a book with another file keeps it');
+  assert.deepStrictEqual(groups(), ['Matched · 2', 'Changed · 1'], 'the linked and added files are Matched; Persuasion stays Changed');
+  assert.deepStrictEqual(rowsOf('matched'), ['Dunedune.epub · now on this device', 'Waldenwalden.epub · now on this device']);
+  assert.strictEqual(d.getElementById('sheetTitle').textContent, 'EPUBs linked');
+  assert.strictEqual(d.querySelector('.sheet-counts').textContent, '1Linked1Added');
 });
 
 await test('On this device lists each copy with its size and %; Remove asks, then frees the copy and keeps the position', async () => {

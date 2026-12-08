@@ -21,7 +21,7 @@ if (logic.isFramed(window)) {
 
 // App version, shown in the bottom bar and in Settings › About. Bump it,
 // every ?v= in index.html and CHANGELOG.md together on every release.
-const APP_VERSION = 'v1.10.6';
+const APP_VERSION = 'v1.10.7';
 
 // The announcement shown at the top of the Library until dismissed. Give a
 // new announcement a new id so it shows again for people who dismissed the
@@ -940,20 +940,18 @@ async function readEpubDetailsSafely(bytes, info) {
 }
 
 /**
- * Adds a book from an EPUB (Add Book, and Add… in Match EPUBs). A book that
+ * Adds a book from an EPUB (Add Book › Add from EPUB…). A book that
  * links this file, or has the same title and author, gets the EPUB attached
  * (asking first when it links a different file) and says so; otherwise a
  * new Unread book with Source blank is made from the file's details, with
  * the EPUB kept on this device, and opens in Edit.
- * `done` runs once a book has the EPUB (Match EPUBs updates its list).
  */
-async function addFromEpub(bytes, info, done) {
+async function addFromEpub(bytes, info) {
   const details = await readEpubDetailsSafely(bytes, info);
   const existing = epubs.findBookForEpub(await db.getAllBooks(), info.hash, details.title, details.author, db.makeDedupeKey);
   if (existing) {
     confirmLinkedFile(existing, info, async () => {
       if (!(await keepEpub(existing, bytes, info))) return;
-      if (done) done();
       showAttachedSheet(existing);
     });
     return;
@@ -968,7 +966,6 @@ async function addFromEpub(bytes, info, done) {
     showKeepFailedSheet(e, details.title, info.size);
     return;
   }
-  if (done) done();
   clearAddForm();
   await openDetail(id);
   await enterEditMode();
@@ -1025,10 +1022,9 @@ function rowsWithMore(rows, expanded, onExpand) {
 // ---------- Settings › Match EPUBs ----------
 
 const match = {
-  files: [],        // the picked files that are EPUBs: { file, name, size, hash, author }
+  files: [],        // the picked files that are EPUBs: { file, name, size, hash, title, author }
   notEpubs: 0,      // picked files that aren't EPUBs
   kept: new Map(),  // bookId -> 'kept' | 'here' | 'no-room': Matched files and this device
-  done: new Set(),  // hashes acted on here (Use New, Add…)
   expanded: {},     // group -> shows every row
 };
 
@@ -1036,13 +1032,14 @@ const match = {
  * Match EPUBs…: checks each picked file in turn (an EPUB, its fingerprint),
  * keeps on this device the ones a book links but this device lacks, then
  * lists every file and linked book as Matched, Changed, No book yet or
- * Missing (epubs.matchEpubs).
+ * Missing (epubs.matchEpubs). Link All then links or adds the No book yet
+ * files, after a preview.
  */
 async function handleMatchFiles(event) {
   const files = Array.from(event.target.files || []);
   event.target.value = '';
   if (!files.length) return;
-  Object.assign(match, { files: [], notEpubs: 0, kept: new Map(), done: new Set(), expanded: {} });
+  Object.assign(match, { files: [], notEpubs: 0, kept: new Map(), expanded: {} });
   fill($('matchContent'), []);
   showView('matchView');
   const index = await db.getEpubIndex();
@@ -1064,7 +1061,8 @@ async function handleMatchFiles(event) {
         }
       }
     } else if (!book) {
-      entry.author = (await readEpubDetailsSafely(picked.bytes, picked.info)).author;
+      const details = await readEpubDetailsSafely(picked.bytes, picked.info);
+      Object.assign(entry, { title: details.title, author: details.author });
     }
     match.files.push(entry);
   }
@@ -1074,23 +1072,146 @@ async function handleMatchFiles(event) {
 /** The Match EPUBs list, from the files checked and the library as it is now. */
 async function renderMatchView() {
   const books = await db.getAllBooks();
-  const result = epubs.matchEpubs(books, await db.getEpubIndex(), match.files);
+  const result = epubs.matchEpubs(books, await db.getEpubIndex(), match.files, db.makeDedupeKey);
   const checked = match.files.length + match.notEpubs;
   $('matchSummary').textContent = `${plural(checked, 'file')} checked.`
     + (match.notEpubs ? ` ${match.notEpubs === 1 ? 'One wasn’t an EPUB' : `${match.notEpubs} weren’t EPUBs`}.` : '');
   const keptText = { here: 'on this device', kept: 'now on this device', 'no-room': 'no room on this device' };
+  const pending = result.noBook;
   const groups = [
     ['matched', 'Matched', result.matched.map(({ book, file }) => epubListRow(book.title || 'Untitled', `${file.name} · ${keptText[match.kept.get(book.id)] || 'on this device'}`))],
-    ['changed', 'Changed', result.changed.map(({ book, file }) => epubListRow(book.title || 'Untitled', 'file differs from the one linked',
+    ['changed', 'Changed', result.changed.map(({ book, file }) => epubListRow(book.title || 'Untitled',
+      book.epubHash ? `${file.name} differs from the one linked` : `${file.name}: another file is set to link to this book`,
       el('button', { class: 'inline-btn', text: 'Use New', onclick: () => useNewFile(book, file) })))],
-    ['noBook', 'No book yet', result.noBook.map(({ file }) => epubListRow(file.name, match.done.has(file.hash) ? 'added' : file.author,
-      match.done.has(file.hash) ? null : el('button', { class: 'inline-btn', text: 'Add…', onclick: () => addMatchFile(file) })))],
+    ['noBook', 'No book yet', result.noBook.map(({ file, book }) => epubListRow(file.name, noBookDetail(file, book)))],
     ['missing', 'Missing', result.missing.map(({ book }) => epubListRow(book.title || 'Untitled', 'linked file wasn’t among those picked'))],
   ];
   fill($('matchContent'), groups.filter(([, , rows]) => rows.length).flatMap(([key, label, rows]) => [
     el('div', { class: 'group-label', 'data-group': key, text: `${label} · ${rows.length}` }),
+    key === 'noBook' && pending.length ? linkAllControls(pending) : null,
     el('div', { class: 'field-group' }, rowsWithMore(rows, match.expanded[key], () => { match.expanded[key] = true; renderMatchView(); })),
   ]));
+}
+
+/** What Link All will do with a No book yet file. */
+function noBookDetail(file, book) {
+  return book ? `links to “${book.title || 'Untitled'}”` : `${file.author ? `${file.author} · ` : ''}adds a new book`;
+}
+
+/** Counts of a Link All plan: files that link to a book, and files that become new books. */
+function linkAllCounts(pending) {
+  const link = pending.filter((p) => p.book).length;
+  return { link, add: pending.length - link };
+}
+
+/** "Link 5 and Add 4", "Link 5" or "Add 4". */
+function linkAllLabel(counts) {
+  return [counts.link ? `Link ${counts.link}` : '', counts.add ? `Add ${counts.add}` : ''].filter(Boolean).join(' and ');
+}
+
+/** The Link All button and the line under it, above the No book yet rows. */
+function linkAllControls(pending) {
+  const counts = linkAllCounts(pending);
+  const parts = [];
+  if (counts.link) parts.push(`${plural(counts.link, 'file')} ${counts.link === 1 ? 'links' : 'link'} to ${counts.link === 1 ? 'a book' : 'books'} in your library`);
+  if (counts.add) parts.push(`${counts.add} ${counts.add === 1 ? 'becomes a new book' : 'become new books'}`);
+  return el('div', { class: 'link-all' }, [
+    el('button', { class: 'big-button', id: 'linkAllBtn', text: 'Link All', onclick: () => previewLinkAll(pending) }),
+    el('div', { class: 'group-note', text: `Shows what it will do before anything changes: ${parts.join(', ')}.` }),
+  ]);
+}
+
+/** A list in a sheet: the first ROWS_SHOWN lines, then "+ N more", which shows the rest. */
+function sheetList(lines) {
+  const list = el('ul', { class: 'sheet-list' }, lines.slice(0, ROWS_SHOWN).map((t) => el('li', { text: t })));
+  if (lines.length > ROWS_SHOWN) {
+    const more = el('li', {}, [el('button', {
+      class: 'inline-btn', text: `+ ${lines.length - ROWS_SHOWN} more`,
+      onclick: () => { more.remove(); lines.slice(ROWS_SHOWN).forEach((t) => list.appendChild(el('li', { text: t }))); },
+    })]);
+    list.appendChild(more);
+  }
+  return list;
+}
+
+/** Link All: a preview of every link and new book; nothing changes until it is confirmed. */
+function previewLinkAll(pending) {
+  const counts = linkAllCounts(pending);
+  const links = pending.filter((p) => p.book).map(({ file, book }) => `${file.name} → ${book.title || 'Untitled'}${book.author ? ` · ${book.author}` : ''}`);
+  const adds = pending.filter((p) => !p.book).map(({ file }) => `${file.title || file.name}${file.author ? ` · ${file.author}` : ''} · Unread`);
+  const title = [counts.link ? `Link ${plural(counts.link, 'EPUB')}` : '', counts.add ? `${counts.link ? 'add' : 'Add'} ${plural(counts.add, 'book')}` : ''].filter(Boolean).join(' and ');
+  showSheet({
+    title: `${title}?`,
+    body: [
+      el('p', { class: 'sheet-note', text: 'Nothing has changed yet. The EPUB files are kept on this device; the links sync to your other devices, the files don’t.' }),
+      links.length ? el('div', { class: 'sheet-group-label', text: `Will link · ${links.length}` }) : null,
+      links.length ? sheetList(links) : null,
+      adds.length ? el('div', { class: 'sheet-group-label', text: `Will add as new books · ${adds.length}` }) : null,
+      adds.length ? sheetList(adds) : null,
+    ],
+    buttons: [{ label: linkAllLabel(counts), onClick: () => runLinkAll(pending) }, { label: 'Cancel', secondary: true }],
+  });
+}
+
+/**
+ * Carries out a confirmed Link All, one file at a time (so only one file is
+ * in memory): each is read again and checked to be the file that was
+ * checked, then attached to its book (still without an EPUB) or added as a
+ * new Unread book with Source blank, filled in from the file. A file that
+ * changed, or whose book took an EPUB meanwhile, stays listed. With no room
+ * left it stops and says so; the files not yet done stay listed. Done files
+ * move to Matched ("now on this device"), as their books now use them.
+ */
+async function runLinkAll(pending) {
+  const counts = { linked: 0, added: 0 };
+  let stopped = null;
+  for (let i = 0; i < pending.length && !stopped; i++) {
+    const { file, book } = pending[i];
+    $('matchSummary').textContent = `Linking ${i + 1} of ${pending.length}…`;
+    const picked = await readPickedEpub(file.file, true);
+    if (!picked || picked.info.hash !== file.hash) continue;
+    try {
+      if (book) {
+        const current = await db.getBook(book.id);
+        if (!current || current.epubHash) continue;
+        await db.attachEpub(book.id, picked.bytes, picked.info);
+        match.kept.set(book.id, 'kept');
+        counts.linked++;
+      } else {
+        const details = await readEpubDetailsSafely(picked.bytes, picked.info);
+        const coverUrl = details.cover ? await resizeImageToDataUrl(details.cover) : '';
+        const id = await db.addBookWithEpub(Object.assign(db.emptyBook(), {
+          title: details.title, author: details.author, synopsis: details.synopsis, coverUrl, source: '',
+        }), picked.bytes, picked.info);
+        match.kept.set(id, 'kept');
+        counts.added++;
+      }
+    } catch (e) {
+      stopped = { error: e, at: i };
+    }
+  }
+  await renderMatchView();
+  if (stopped && stopped.error && stopped.error.name === 'QuotaExceededError') {
+    showSheet({
+      title: 'Not enough space',
+      body: [
+        el('p', { text: `This device ran out of room after ${stopped.at} of ${pending.length} files. The others are still listed.` }),
+        el('p', { text: 'Settings › EPUB books › On this device lists the copies you can remove.' }),
+      ],
+      buttons: [{ label: 'OK' }],
+    });
+    return;
+  }
+  if (stopped) { showKeepFailedSheet(stopped.error, pending[stopped.at].file.name, pending[stopped.at].file.size); return; }
+  const count = (value, label) => el('div', {}, [el('div', { class: 'sheet-count-value', text: String(value) }), el('div', { class: 'sheet-count-label', text: label })]);
+  showSheet({
+    title: 'EPUBs linked',
+    body: [
+      el('div', { class: 'sheet-counts two' }, [count(counts.linked, 'Linked'), count(counts.added, 'Added')]),
+      counts.added ? el('p', { class: 'sheet-note', text: 'New books are Unread with Source blank; set them on each book’s page.' }) : null,
+    ],
+    buttons: [{ label: 'Done' }],
+  });
 }
 
 /** Reads a listed file again: its bytes and info, checked to be the file that was checked. */
@@ -1111,13 +1232,6 @@ async function useNewFile(book, entry) {
     match.kept.set(book.id, 'kept');
     await renderMatchView();
   }
-}
-
-/** Add… (No book yet): Add from EPUB for this file. */
-async function addMatchFile(entry) {
-  const picked = await rereadMatchFile(entry);
-  if (!picked) return;
-  await addFromEpub(picked.bytes, picked.info, () => { match.done.add(entry.hash); renderMatchView(); });
 }
 
 // ---------- Settings › On this device ----------
