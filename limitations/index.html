@@ -1,0 +1,107 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Risks and limitations — My Books</title>
+<meta name="description" content="Read this before you rely on My Books.">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'none'; style-src 'self'; img-src 'self'; object-src 'none'; base-uri 'self'; form-action 'none'">
+<meta name="referrer" content="strict-origin-when-cross-origin">
+<link rel="stylesheet" href="../site.css">
+</head>
+<body>
+
+<nav class="topbar">
+  <div class="wrap wide">
+    <a class="brand" href="/"><svg class="brand-logo" width="24" height="24" viewBox="0 0 512 512" aria-hidden="true"><rect class="logo-tile" width="512" height="512" rx="112"/><path class="logo-line" d="M96 150 Q176 118 256 160 Q336 118 416 150 V372 Q336 342 256 384 Q176 342 96 372 Z"/><path class="logo-line" d="M256 160 V384"/></svg>My Books</a>
+    <span class="topbar-links">
+      <a href="/#features">Features</a>
+      <a href="/guide/">Guide</a>
+      <a href="/limitations/" aria-current="page">Limitations</a>
+      <a class="topbar-cta" href="/mybooks/">Open the app</a>
+    </span>
+  </div>
+</nav>
+
+<main class="wrap page">
+<h1>Risks and limitations</h1>
+<p class="updated">Last updated December 8, 2026. Read this before you rely on My Books; Set Up Sync links here.</p>
+<nav class="toc" aria-label="On this page">
+  <h2>On this page</h2>
+  <ol>
+    <li><a href="#bugs">Bugs and features still to come</a></li>
+    <li><a href="#device">Your device's copy</a></li>
+    <li><a href="#github">GitHub account and token</a></li>
+    <li><a href="#passphrase">Your passphrase</a></li>
+    <li><a href="#conflicts">Editing on two devices</a></li>
+    <li><a href="#epub">EPUB books</a></li>
+    <li><a href="#open-library">Book details from Open Library</a></li>
+    <li><a href="#not-possible">What a web app can't do on its own</a></li>
+    <li><a href="#platforms">Platforms</a></li>
+    <li><a href="#no-warranty">No guarantees</a></li>
+  </ol>
+</nav>
+
+<h2 id="bugs">1. Bugs and features still to come</h2>
+<p>My Books is a hobby project, built and tested by one person on a Mac and an iPhone. It works day to day, but a bug could still lose or change books, and some features are still to come (see <a href="/#whats-coming">What's coming</a>). <strong>What to do:</strong> back up now and then with Settings › Back Up Now, and keep a few recent files.</p>
+
+<h2 id="device">2. Your device's copy</h2>
+<p>Your library and EPUB files live in your browser's storage on each device. Browsers can clear that storage when the device runs short of space, and Safari deletes the data of a site you haven't used for 7 days in a Safari tab; My Books asks the browser to keep its data, but the browser decides. An app added to the Home Screen or Dock is kept apart from that 7-day rule, but on iPhone and iPad it also keeps <strong>its own library and EPUB files</strong>, separate from Safari's.</p>
+<p>The library, EPUB files and, with sync on, the GitHub token are <strong>not encrypted</strong> on the device: anyone who can use your browser can see them. Backup files aren't encrypted either. <strong>What to do:</strong> install My Books (see <a href="/guide/#install">the Guide</a>), lock your devices, turn on sync or back up regularly, and Turn Off Sync and delete the website data before you give a device away.</p>
+
+<h2 id="github">3. GitHub account and token</h2>
+<p>Sync needs a GitHub account and a personal access token. My Books asks for a classic token with only the gist scope, but <strong>that scope reaches every gist in your account</strong>: anyone holding the token can read, change or delete all of them, though not read My Books' file without your passphrase. The token is stored unencrypted in each device's browser. Your synced library depends on GitHub: an outage pauses sync, and if GitHub deletes the gist or your account, the synced copy is gone. <strong>What to do:</strong> give the token an expiry date, delete it on GitHub if a device is lost, keep other secret gists out of this account if they matter, and keep backups.</p>
+
+<h2 id="passphrase">4. Your passphrase</h2>
+<p>The passphrase <strong>can't be recovered</strong>, by anyone. Without it, a new device can't join, and the gist can't be read. It can't be changed in place either: a new passphrase means a new gist, and the old gist's history stays encrypted with the old one until you delete the gist. <strong>What to do:</strong> use a long, unique passphrase and keep it in a password manager.</p>
+
+<h2 id="conflicts">5. Editing on two devices</h2>
+<p>Sync compares each book as a whole: when the same book changed on two devices before they synced, the most recent change wins and the other device's change to that book is lost, even in a different field. A deletion beats an edit. Changes made offline wait on the device; if it never comes back online, they never reach the others. <strong>What to do:</strong> let a device sync (the bottom bar says Synced) before you edit the same book elsewhere. See <a href="/guide/#two-devices">the Guide</a>.</p>
+
+<h2 id="epub">6. EPUB books</h2>
+<p>My Books reads only DRM-free EPUB files; books from Kindle, Kobo or public library loans can be tracked but not read here. EPUB files are kept on each device and are in <strong>neither sync nor backups</strong>: a new device, or one whose storage was cleared, gets them back only through Match EPUBs, from your own folder. Large books take space on every device that keeps them. Reading positions sync, but only for the same file. <strong>What to do:</strong> keep your EPUBs together in one folder in iCloud Drive.</p>
+
+<h2 id="open-library">7. Book details from Open Library</h2>
+<p>Search and Refresh from Online Sources use Open Library only. A book missing from it, a wrong cover or a missing synopsis comes through as it is, and when Open Library is down, search fails. <strong>What to do:</strong> use Add Without a Match and edit the details yourself.</p>
+
+<h2 id="not-possible">8. What a web app can't do on its own</h2>
+<p>My Books has no server, so it can't send notifications or reminders, back up by itself, or read your EPUB folder without you picking the files. It can't reach your Kindle, Kobo or public library accounts. There are no highlights or notes inside books yet, and no sharing a library with someone else. Each device syncs through GitHub's API, which limits how often it may be called; when GitHub asks My Books to wait, the bottom bar says Paused until a time.</p>
+
+<h2 id="platforms">9. Platforms</h2>
+<p>My Books is tested in Safari on a Mac and an iPhone, and by automated tests in Chrome. Other current browsers should work but aren't checked by hand. It is in English only, and it hasn't been tested with screen readers.</p>
+
+<h2 id="no-warranty">10. No guarantees</h2>
+<p>My Books is free and open source under the <a href="https://github.com/CyberAdvisor/MyBooks/blob/main/LICENSE">MIT licence</a>: it comes with no warranty and no promised support. Questions and bugs: <a href="https://github.com/CyberAdvisor/MyBooks/issues">GitHub issues</a>. You can also run <a href="https://github.com/CyberAdvisor/MyBooks#hosting-your-own-copy-on-github-pages">your own copy</a>.</p>
+</main>
+
+<footer class="site-footer">
+  <div class="wrap wide footer-groups">
+    <div>
+      <h2>Product</h2>
+      <a href="/#features">Features</a>
+      <a href="/#how">How it works</a>
+      <a href="/#whats-coming">What's coming</a>
+      <a href="/mybooks/">Open the app</a>
+    </div>
+    <div>
+      <h2>Help</h2>
+      <a href="/guide/">Guide</a>
+      <a href="https://github.com/CyberAdvisor/MyBooks/issues">Report an issue</a>
+    </div>
+    <div>
+      <h2>Project</h2>
+      <a href="https://github.com/CyberAdvisor/MyBooks">Source on GitHub</a>
+      <a href="https://github.com/CyberAdvisor/MyBooks#hosting-your-own-copy-on-github-pages">Your own copy</a>
+      <a href="https://ko-fi.com/Z8O623D716">Donate</a>
+    </div>
+  </div>
+  <div class="wrap wide footer-line">
+    <a href="/limitations/">Limitations</a>
+    <a href="/privacy/">Privacy</a>
+    <a href="/security/">Security</a>
+    <a href="https://github.com/CyberAdvisor/MyBooks/blob/main/LICENSE">MIT licence</a>
+  </div>
+</footer>
+
+</body>
+</html>

@@ -146,9 +146,29 @@ test('the app refuses to run inside another page', async ({ page, baseURL }) => 
   await expect(frame.locator('body')).toContainText("can't run inside another page");
 });
 
-test('the landing page loads with no errors or policy violations', async ({ page }) => {
-  const problems = await watchProblems(page);
-  await page.goto('/');
-  await expect(page.locator('h1')).toBeVisible();
-  expect(problems).toEqual([]);
-});
+// The website: the landing page and its text pages, each a folder served without a redirect.
+const WEBSITE = ['/', '/guide/', '/privacy/', '/security/', '/limitations/'];
+
+for (const address of WEBSITE) {
+  test(`the website page ${address} loads with no errors or policy violations, and its links to the site resolve`, async ({ page, request }) => {
+    const problems = await watchProblems(page);
+    const response = await page.goto(address);
+    expect(response.status()).toBe(200);
+    expect(response.request().redirectedFrom()).toBeNull();
+    await expect(page.locator('h1')).toBeVisible();
+    // Every link to this site, and each #section it names, without a redirect.
+    const links = await page.$$eval('a[href^="/"], a[href^="#"]', (as) => as.map((a) => a.getAttribute('href')));
+    for (const href of new Set(links)) {
+      const [target, hash] = href.split('#');
+      if (target) {
+        const res = await request.get(target, { maxRedirects: 0 });
+        expect(res.status(), `${address} → ${href}`).toBe(200);
+      }
+      if (hash) {
+        const html = target ? await (await request.get(target)).text() : await page.content();
+        expect(html.includes(`id="${hash}"`), `${address} → ${href}: #${hash} exists`).toBe(true);
+      }
+    }
+    expect(problems).toEqual([]);
+  });
+}

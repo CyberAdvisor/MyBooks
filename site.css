@@ -17,11 +17,6 @@ body {
 }
 .wrap { max-width: 720px; margin: 0 auto; padding: 0 20px; }
 
-nav { padding: 18px 0; }
-nav .wrap { display: flex; justify-content: space-between; align-items: center; }
-nav .brand { font-weight: 700; font-size: 15px; }
-nav a { color: var(--secondary-label); text-decoration: none; font-size: 14px; margin-left: 18px; }
-nav a:hover { color: var(--blue); }
 
 header.hero { padding: 40px 0 10px; text-align: center; }
 header.hero .kicker { font-size: 14px; font-weight: 600; color: var(--blue); margin-bottom: 6px; }
@@ -65,10 +60,6 @@ ul.plain li::before { content: "\2013"; position: absolute; left: 0; color: var(
 p { font-size: 15px; }
 a { color: var(--blue); }
 
-footer { padding: 30px 0 60px; text-align: center; }
-footer .links a { color: var(--secondary-label); text-decoration: none; font-size: 13px; margin: 0 10px; }
-footer .links a:hover { color: var(--blue); }
-footer .fine { font-size: 12px; color: var(--tertiary-label); margin-top: 16px; }
 
 @media (max-width: 560px) {
   .feature-grid { grid-template-columns: 1fr; }
@@ -77,9 +68,64 @@ footer .fine { font-size: 12px; color: var(--tertiary-label); margin-top: 16px; 
 
 .muted { color: var(--secondary-label); }
 .lead-in { color: var(--label); }
-footer .links.spaced { margin-top: 20px; }
 .kofi-link {
   display: inline-block; padding: 8px 14px; border-radius: 10px;
   border: 1px solid var(--separator); color: var(--label); text-decoration: none; font-size: 14px;
 }
 .kofi-link:hover { border-color: var(--blue); }
+
+/* ---------- Shared frame: top bar and footer (every page) ---------- */
+:root { --logo-tile: #2F5DA8; }
+.wrap.wide { max-width: 960px; }
+nav.topbar { padding: 16px 0; border-bottom: 0.5px solid var(--separator); }
+nav.topbar .wrap { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; }
+.brand { display: inline-flex; align-items: center; gap: 10px; color: var(--label); text-decoration: none; font-weight: 700; font-size: 15px; }
+.brand-logo { display: block; }
+.logo-tile { fill: var(--logo-tile); }
+.logo-line { fill: none; stroke: var(--label); stroke-width: 28; stroke-linejoin: round; }
+.topbar-links { display: flex; align-items: center; gap: 18px; flex-wrap: wrap; }
+.topbar-links a { color: var(--secondary-label); text-decoration: none; font-size: 14px; }
+.topbar-links a:hover, .topbar-links a[aria-current="page"] { color: var(--label); }
+.topbar-links a.topbar-cta { background: var(--blue); color: #fff; font-weight: 600; padding: 8px 14px; border-radius: 10px; }
+
+footer.site-footer { margin-top: 56px; border-top: 0.5px solid var(--separator); padding: 32px 0 48px; font-size: 13px; }
+.footer-groups { display: grid; grid-template-columns: repeat(3, 1fr); gap: 24px; }
+.footer-groups h2 { font-size: 13px; margin: 0 0 10px; color: var(--label); }
+.footer-groups a { display: block; color: var(--secondary-label); text-decoration: none; margin-bottom: 8px; }
+.footer-line { display: flex; flex-wrap: wrap; gap: 18px; margin-top: 24px; font-size: 12px; }
+.footer-line a { color: var(--secondary-label); text-decoration: none; }
+.footer-groups a:hover, .footer-line a:hover { color: var(--blue); }
+
+/* ---------- Text pages: Guide, Privacy, Security, Limitations ---------- */
+main.page { padding-top: 40px; }
+main.page h1 { font-size: 34px; line-height: 1.2; margin: 0 0 12px; }
+main.page h2 { font-size: 22px; margin: 40px 0 12px; scroll-margin-top: 16px; }
+main.page h3 { font-size: 17px; margin: 28px 0 8px; scroll-margin-top: 16px; }
+main.page p, main.page li { font-size: 15px; color: var(--secondary-label); }
+main.page strong { color: var(--label); }
+main.page ul, main.page ol { padding-left: 22px; }
+main.page li { margin-bottom: 8px; }
+.updated, .lede-text { color: var(--secondary-label); }
+main.page code { font-size: 13px; background: var(--card); padding: 1px 5px; border-radius: 5px; color: var(--label); }
+.toc { background: var(--card); border: 0.5px solid var(--separator); border-radius: 12px; padding: 16px 20px; margin: 20px 0 8px; }
+main.page .toc h2 { font-size: 13px; margin: 0 0 8px; color: var(--secondary-label); }
+.toc ol { margin: 0; columns: 2; column-gap: 32px; }
+.toc li { margin-bottom: 4px; font-size: 14px; break-inside: avoid; }
+main.page table { width: 100%; border-collapse: collapse; margin: 12px 0 16px; font-size: 14px; }
+main.page th { text-align: left; color: var(--label); font-weight: 600; padding: 8px 10px; border-bottom: 0.5px solid var(--separator); }
+main.page td { color: var(--secondary-label); padding: 8px 10px; border-bottom: 0.5px solid var(--separator); vertical-align: top; }
+main.page td strong { color: var(--label); }
+
+@media (max-width: 560px) {
+  .footer-groups { grid-template-columns: 1fr 1fr; }
+  /* A wide table (class stack) shows each row as a block, each cell under its column's name. */
+  main.page table.stack thead { display: none; }
+  main.page table.stack, main.page table.stack tbody, main.page table.stack tr, main.page table.stack td { display: block; }
+  main.page table.stack tr { border-bottom: 0.5px solid var(--separator); padding: 8px 0; }
+  main.page table.stack td { border: 0; padding: 4px 0; }
+  main.page table.stack td::before { content: attr(data-label); display: block; font-size: 12px; font-weight: 600; color: var(--label); }
+  .toc ol { columns: 1; }
+  main.page h1 { font-size: 28px; }
+}
+.closing { text-align: center; padding-top: 30px; }
+.closing .fine { font-size: 12px; color: var(--tertiary-label); margin-top: 16px; }

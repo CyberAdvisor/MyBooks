@@ -9,7 +9,7 @@
 <meta name="theme-color" content="#000000">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="apple-touch-icon" href="icons/icon-180.png">
-<link rel="stylesheet" href="style.css?v=1.10.4">
+<link rel="stylesheet" href="style.css?v=1.10.6">
 </head>
 <body>
 <div id="app">
@@ -183,7 +183,7 @@
         <label class="settings-row" for="restoreFileInput"><span class="settings-label action">Restore from Backup…</span></label>
         <input type="file" id="restoreFileInput" accept=".json,application/json">
       </div>
-      <div class="group-note">Your library is kept in this browser. Restore adds and updates books; it doesn't replace your library.</div>
+      <div class="group-note">Back Up Now saves your library, not your EPUB files. Restore adds and updates books; it doesn't replace your library.</div>
 
       <div class="group-label">Import</div>
       <div class="field-group">
@@ -213,11 +213,15 @@
         <button class="settings-row" id="syncOpenRow" hidden><span class="settings-label">Sync</span><span class="settings-value" id="syncSettingsValue"></span><span class="chev-right" aria-hidden="true">›</span></button>
         <button class="settings-row" id="syncNowRow" hidden><span class="settings-label action">Sync Now</span></button>
       </div>
-      <div class="group-note" id="syncSettingsNote">Keep the same library on all your devices, through a secret gist in your own GitHub account.</div>
+      <div class="group-note" id="syncSettingsNote">Keep the same library on all your devices, through a secret gist in your own GitHub account. EPUB files stay on each device.</div>
 
       <div class="group-label">About</div>
       <div class="field-group">
         <a class="settings-row" id="changelogLink" href="https://github.com/CyberAdvisor/MyBooks/blob/main/CHANGELOG.md" target="_blank" rel="noopener"><span class="settings-label">Change log</span><span class="settings-value" id="settingsVersion"></span><span class="chev-right" aria-hidden="true">›</span></a>
+        <a class="settings-row" href="../guide/" target="_blank" rel="noopener"><span class="settings-label">Guide</span><span class="chev-right" aria-hidden="true">›</span></a>
+        <a class="settings-row" href="../limitations/" target="_blank" rel="noopener"><span class="settings-label">Risks and limitations</span><span class="chev-right" aria-hidden="true">›</span></a>
+        <a class="settings-row" href="../privacy/" target="_blank" rel="noopener"><span class="settings-label">Privacy</span><span class="chev-right" aria-hidden="true">›</span></a>
+        <a class="settings-row" href="../security/" target="_blank" rel="noopener"><span class="settings-label">Security</span><span class="chev-right" aria-hidden="true">›</span></a>
         <a class="settings-row" href="https://mybooks.fyi/" target="_blank" rel="noopener"><span class="settings-label">mybooks.fyi</span><span class="chev-right" aria-hidden="true">›</span></a>
         <a class="settings-row" href="https://github.com/CyberAdvisor/MyBooks/issues" target="_blank" rel="noopener"><span class="settings-label">Report a problem</span><span class="chev-right" aria-hidden="true">›</span></a>
         <a class="settings-row" href="https://ko-fi.com/Z8O623D716" target="_blank" rel="noopener"><span class="settings-label">Support My Books</span><span class="chev-right" aria-hidden="true">›</span></a>
@@ -272,6 +276,7 @@
     </div>
     <div class="page-body">
       <div class="group-note top">Keep the same library on all your devices. It's kept in a secret gist in your own GitHub account, encrypted with your passphrase before it leaves this device. EPUB files aren't synced.</div>
+      <div class="group-note">Before you rely on sync, read <a class="note-link" href="../limitations/" target="_blank" rel="noopener">Risks and limitations</a>.</div>
       <div class="group-label">GitHub token</div>
       <div class="field-group">
         <label class="field-row editing"><span class="field-label">Token</span><input class="field-input" id="syncTokenInput" type="text" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="ghp_…" data-1p-ignore data-lpignore="true" data-form-type="other"></label>
@@ -306,7 +311,7 @@
         <button class="settings-row" id="replaceTokenRow"><span class="settings-label action">Replace Token…</span><span class="chev-right" aria-hidden="true">›</span></button>
         <button class="settings-row" id="turnOffSyncRow"><span class="settings-label destructive">Turn Off Sync…</span><span class="chev-right" aria-hidden="true">›</span></button>
       </div>
-      <div class="group-note">Turning sync off keeps your library on this device; the gist stays in your GitHub account until you delete it there.</div>
+      <div class="group-note">Turning sync off keeps your library and EPUB files on this device; the gist stays in your GitHub account until you delete it there.</div>
     </div>
   </div>
 
@@ -359,18 +364,18 @@
 
 </div>
 
-<script src="js/logic.js?v=1.10.4"></script>
-<script src="js/records.js?v=1.10.4"></script>
-<script src="js/epubs.js?v=1.10.4"></script>
-<script src="js/db.js?v=1.10.4"></script>
-<script src="js/api.js?v=1.10.4"></script>
-<script src="js/csv.js?v=1.10.4"></script>
-<script src="js/rating.js?v=1.10.4"></script>
-<script src="js/epubfile.js?v=1.10.4"></script>
-<script src="js/sync.js?v=1.10.4"></script>
-<script src="js/gist.js?v=1.10.4"></script>
-<script src="js/syncrun.js?v=1.10.4"></script>
-<script src="js/app.js?v=1.10.4"></script>
+<script src="js/logic.js?v=1.10.6"></script>
+<script src="js/records.js?v=1.10.6"></script>
+<script src="js/epubs.js?v=1.10.6"></script>
+<script src="js/db.js?v=1.10.6"></script>
+<script src="js/api.js?v=1.10.6"></script>
+<script src="js/csv.js?v=1.10.6"></script>
+<script src="js/rating.js?v=1.10.6"></script>
+<script src="js/epubfile.js?v=1.10.6"></script>
+<script src="js/sync.js?v=1.10.6"></script>
+<script src="js/gist.js?v=1.10.6"></script>
+<script src="js/syncrun.js?v=1.10.6"></script>
+<script src="js/app.js?v=1.10.6"></script>
 
 </body>
 </html>

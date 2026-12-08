@@ -1,0 +1,99 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Privacy — My Books</title>
+<meta name="description" content="What My Books stores, where, and who can read it.">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'none'; style-src 'self'; img-src 'self'; object-src 'none'; base-uri 'self'; form-action 'none'">
+<meta name="referrer" content="strict-origin-when-cross-origin">
+<link rel="stylesheet" href="../site.css">
+</head>
+<body>
+
+<nav class="topbar">
+  <div class="wrap wide">
+    <a class="brand" href="/"><svg class="brand-logo" width="24" height="24" viewBox="0 0 512 512" aria-hidden="true"><rect class="logo-tile" width="512" height="512" rx="112"/><path class="logo-line" d="M96 150 Q176 118 256 160 Q336 118 416 150 V372 Q336 342 256 384 Q176 342 96 372 Z"/><path class="logo-line" d="M256 160 V384"/></svg>My Books</a>
+    <span class="topbar-links">
+      <a href="/#features">Features</a>
+      <a href="/guide/">Guide</a>
+      <a href="/limitations/">Limitations</a>
+      <a class="topbar-cta" href="/mybooks/">Open the app</a>
+    </span>
+  </div>
+</nav>
+
+<main class="wrap page">
+<h1>Privacy</h1>
+<p class="updated">Last updated December 8, 2026.</p>
+<p class="lede-text">My Books has no server and no accounts. Your library (your books and their details) and your EPUB files are kept in your browser on each device. If you turn on sync, your library is encrypted with your passphrase before it leaves the device, so GitHub can't read it. EPUB files are never synced.</p>
+
+<h2 id="stored">What is stored, and where</h2>
+<table class="stack">
+  <thead><tr><th>Where</th><th>What</th><th>Who can read it</th></tr></thead>
+  <tbody>
+    <tr><td data-label="Where">Your browser's storage on each device (<code>book_library</code>)</td><td data-label="What">Your books with all their details, books you deleted (kept as a marker so Restore and sync know), EPUB files you added, and your place in each book.</td><td data-label="Who can read it">You, and anyone who can use this browser on this device. Not encrypted.</td></tr>
+    <tr><td data-label="Where">Your browser's storage on each device (<code>mybooks_sync</code>), with sync on</td><td data-label="What">Your GitHub token, the gist's id, the encryption key and when this device last synced. Your passphrase itself isn't kept. The key can be used on this device but can't be read out of it.</td><td data-label="Who can read it">You, and anyone who can use this browser on this device. The token is not encrypted.</td></tr>
+    <tr><td data-label="Where">Your browser's other storage</td><td data-label="What">Reader settings, which status sections you folded, a dismissed announcement, the app's files for offline use and covers you've seen.</td><td data-label="Who can read it">You, and anyone who can use this browser on this device.</td></tr>
+    <tr><td data-label="Where">A secret gist in your GitHub account, with sync on</td><td data-label="What">One file, <code>mybooks-sync.json</code>: your books, deletions and reading positions, compressed and encrypted with your passphrase. GitHub sees the gist's name (“My Books sync (encrypted)”), the file's name and size, and when it changes.</td><td data-label="Who can read it">The contents: only someone with your passphrase. Anyone with the gist's address can download the encrypted file.</td></tr>
+    <tr><td data-label="Where">A backup file, wherever you save it</td><td data-label="What">Your whole library as <code>mybooks-backup-YYYY-MM-DD.json</code>. No EPUB files or reading positions.</td><td data-label="Who can read it">Anyone who can open the file. Not encrypted.</td></tr>
+    <tr><td data-label="Where">Your EPUB folder (e.g. iCloud Drive)</td><td data-label="What">Your EPUB files. My Books reads only the files you pick and never writes there.</td><td data-label="Who can read it">As your storage provider allows.</td></tr>
+  </tbody>
+</table>
+
+<h2 id="not-collected">What My Books doesn't collect</h2>
+<ul>
+  <li>No analytics, tracking, ads or cookies.</li>
+  <li>No accounts: there is nothing to sign up for with My Books.</li>
+  <li>The app's policy lets it connect only to mybooks.fyi itself, Open Library, and GitHub's API and file addresses (for sync). Covers load as images from the address saved with the book. The website pages run no scripts at all.</li>
+</ul>
+
+<h2 id="services">Other services</h2>
+<ul>
+  <li><strong>Open Library</strong> (run by the Internet Archive): when you search or tap Refresh from Online Sources, Open Library receives the title and author you typed and your IP address. Covers from Open Library load from covers.openlibrary.org; a cover with another address loads from that site. <a href="https://archive.org/about/terms.php">Internet Archive terms and privacy</a></li>
+  <li><strong>GitHub</strong>, with sync on: receives your token with each request, the encrypted file, your IP address and when you sync. It keeps the gist's earlier versions in its history, each encrypted. <a href="https://docs.github.com/en/site-policy/privacy-policies/github-general-privacy-statement">GitHub General Privacy Statement</a></li>
+  <li><strong>Cloudflare</strong> serves mybooks.fyi. Like any web host, it receives your IP address, the page asked for and your browser's details. <a href="https://www.cloudflare.com/privacypolicy/">Cloudflare Privacy Policy</a></li>
+  <li>Links in the app to GitHub (Change log, Report a problem) and Ko-fi (Support My Books) open those sites only when you tap them.</li>
+</ul>
+
+<h2 id="deleting">Deleting your data</h2>
+<ul>
+  <li><strong>From a device:</strong> with sync on, <strong>Settings › Sync › Turn Off Sync…</strong> first. Then delete mybooks.fyi's website data: on Mac, <strong>Safari › Settings › Privacy › Manage Website Data</strong>; on iPhone and iPad, <strong>Settings › Apps › Safari › Advanced › Website Data</strong>. A Home Screen app is removed by deleting it from the Home Screen.</li>
+  <li><strong>Everywhere:</strong> do the above on every device, delete the gist “My Books sync (encrypted)” at <a href="https://gist.github.com">gist.github.com</a>, and delete the token at <a href="https://github.com/settings/tokens">github.com/settings/tokens</a>. Delete any backup files you saved.</li>
+</ul>
+
+<h2 id="contact">Contact</h2>
+<p>Questions about privacy: <a href="https://github.com/CyberAdvisor/MyBooks/issues">open an issue on GitHub</a>. To report a security problem privately, see <a href="/security/#report">Reporting a vulnerability</a>.</p>
+</main>
+
+<footer class="site-footer">
+  <div class="wrap wide footer-groups">
+    <div>
+      <h2>Product</h2>
+      <a href="/#features">Features</a>
+      <a href="/#how">How it works</a>
+      <a href="/#whats-coming">What's coming</a>
+      <a href="/mybooks/">Open the app</a>
+    </div>
+    <div>
+      <h2>Help</h2>
+      <a href="/guide/">Guide</a>
+      <a href="https://github.com/CyberAdvisor/MyBooks/issues">Report an issue</a>
+    </div>
+    <div>
+      <h2>Project</h2>
+      <a href="https://github.com/CyberAdvisor/MyBooks">Source on GitHub</a>
+      <a href="https://github.com/CyberAdvisor/MyBooks#hosting-your-own-copy-on-github-pages">Your own copy</a>
+      <a href="https://ko-fi.com/Z8O623D716">Donate</a>
+    </div>
+  </div>
+  <div class="wrap wide footer-line">
+    <a href="/limitations/">Limitations</a>
+    <a href="/privacy/">Privacy</a>
+    <a href="/security/">Security</a>
+    <a href="https://github.com/CyberAdvisor/MyBooks/blob/main/LICENSE">MIT licence</a>
+  </div>
+</footer>
+
+</body>
+</html>

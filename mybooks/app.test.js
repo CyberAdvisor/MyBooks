@@ -17,6 +17,7 @@ const { JSDOM, VirtualConsole } = require('jsdom');
 const { IDBFactory, IDBKeyRange } = require('fake-indexeddb');
 
 const APP_DIR = __dirname;
+const WEBSITE_PAGES = ['guide', 'privacy', 'security', 'limitations'];
 const HTML = fs.readFileSync(path.join(APP_DIR, 'index.html'), 'utf8');
 const JS_FILES = ['js/logic.js', 'js/records.js', 'js/epubs.js', 'js/db.js', 'js/api.js', 'js/csv.js', 'js/rating.js', 'js/epubfile.js', 'js/sync.js', 'js/gist.js', 'js/syncrun.js', 'js/app.js'];
 
@@ -248,18 +249,30 @@ await test('announcement banner shows until dismissed, and stays dismissed in th
 await test('pages carry a Content Security Policy and load nothing inline or from other sites', async () => {
   const landing = fs.readFileSync(path.join(APP_DIR, '..', 'index.html'), 'utf8');
   const readerHtml = fs.readFileSync(path.join(APP_DIR, 'reader.html'), 'utf8');
-  for (const [name, html] of [['app', HTML], ['landing', landing], ['reader', readerHtml]]) {
+  // The website's text pages: each a folder with its index.html, so hosts serve /guide/ without a redirect.
+  const sitePages = WEBSITE_PAGES.map((folder) => [folder, fs.readFileSync(path.join(APP_DIR, '..', folder, 'index.html'), 'utf8')]);
+  for (const [name, html] of [['app', HTML], ['landing', landing], ['reader', readerHtml]].concat(sitePages)) {
     const csp = (html.match(/<meta http-equiv="Content-Security-Policy" content="([^"]+)"/) || [])[1];
     assert.ok(csp, name + ': no CSP meta tag');
     assert.match(csp, /default-src 'self'/, name);
     assert.doesNotMatch(csp, /unsafe-eval/, name);
-    if (name !== 'landing') assert.match(csp, /script-src 'self';/, name + ': scripts only from the site');
+    const website = name === 'landing' || WEBSITE_PAGES.includes(name);
+    if (website) assert.match(csp, /script-src 'none';/, name + ': the website runs no scripts');
+    else assert.match(csp, /script-src 'self';/, name + ': scripts only from the site');
     if (name !== 'reader') assert.doesNotMatch(csp, /unsafe-inline/, name + ': inline styles only on the reader page');
     assert.doesNotMatch(html, /<script(?![^>]*\ssrc="js\/)[^>]*>/, name + ': inline or third-party <script>');
     assert.doesNotMatch(html, /\sstyle="/, name + ': style="" attribute');
     assert.doesNotMatch(html, /<style[\s>]/, name + ': <style> block');
-    assert.doesNotMatch(html, /\s(src|href)="https?:\/\/(?!openlibrary\.org|github\.com|ko-fi\.com|mybooks\.fyi)/, name + ': resource from another site');
+    assert.doesNotMatch(html, /\ssrc="https?:\/\/|<link\b[^>]*\shref="https?:\/\//, name + ': resource from another site');
+    for (const [folder] of sitePages) {
+      if (website) assert.ok(html.includes(`href="/${folder}/"`), `${name}: links to /${folder}/ in the shared frame`);
+    }
   }
+  // Settings › About links to each page; Set Up Sync to Risks and limitations.
+  const about = HTML.slice(HTML.indexOf('id="changelogLink"'), HTML.indexOf('</div>', HTML.indexOf('id="changelogLink"')));
+  WEBSITE_PAGES.forEach((folder) => assert.ok(about.includes(`href="../${folder}/" target="_blank" rel="noopener"`), `Settings › About links to ../${folder}/`));
+  const setup = HTML.slice(HTML.indexOf('id="syncSetupView"'), HTML.indexOf('id="syncView"'));
+  assert.ok(setup.includes('href="../limitations/"'), 'Set Up Sync links to Risks and limitations');
   const appCsp = HTML.match(/<meta http-equiv="Content-Security-Policy" content="([^"]+)"/)[1];
   assert.match(appCsp, /connect-src 'self' https:\/\/openlibrary\.org https:\/\/api\.github\.com https:\/\/gist\.githubusercontent\.com;/, 'connect-src: the site, Open Library and GitHub (sync) only');
   assert.doesNotMatch(HTML, /maximum-scale/, 'pinch-zoom stays on');

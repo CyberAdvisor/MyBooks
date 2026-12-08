@@ -1,0 +1,109 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Security — My Books</title>
+<meta name="description" content="How My Books protects your library, and what it can’t protect against.">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'none'; style-src 'self'; img-src 'self'; object-src 'none'; base-uri 'self'; form-action 'none'">
+<meta name="referrer" content="strict-origin-when-cross-origin">
+<link rel="stylesheet" href="../site.css">
+</head>
+<body>
+
+<nav class="topbar">
+  <div class="wrap wide">
+    <a class="brand" href="/"><svg class="brand-logo" width="24" height="24" viewBox="0 0 512 512" aria-hidden="true"><rect class="logo-tile" width="512" height="512" rx="112"/><path class="logo-line" d="M96 150 Q176 118 256 160 Q336 118 416 150 V372 Q336 342 256 384 Q176 342 96 372 Z"/><path class="logo-line" d="M256 160 V384"/></svg>My Books</a>
+    <span class="topbar-links">
+      <a href="/#features">Features</a>
+      <a href="/guide/">Guide</a>
+      <a href="/limitations/">Limitations</a>
+      <a class="topbar-cta" href="/mybooks/">Open the app</a>
+    </span>
+  </div>
+</nav>
+
+<main class="wrap page">
+<h1>Security</h1>
+<p class="updated">Last updated December 8, 2026. My Books is open source: you can check everything below in <a href="https://github.com/CyberAdvisor/MyBooks">its code on GitHub</a>.</p>
+
+<h2 id="encryption">Encryption</h2>
+<ul>
+  <li>With sync on, your books, deletions and reading positions are compressed, then encrypted in your browser before they leave the device. EPUB files never leave it.</li>
+  <li>The cipher is AES-256-GCM, with a fresh random IV for every write.</li>
+  <li>The key comes from your passphrase through PBKDF2-SHA-256 with 600,000 rounds and a random salt kept with the gist. The passphrase must be at least 8 characters.</li>
+  <li>Your passphrase isn't stored. The key is kept in your browser's storage in a form the browser can use but won't hand out.</li>
+  <li>After decrypting, every book and reading position is checked field by field. A file that fails is never applied and never written over; a file from a newer My Books is left alone until you update.</li>
+  <li>GitHub sees only the gist's name, the file's name and size, and when it changes. Earlier versions in the gist's history are encrypted the same way.</li>
+  <li>The passphrase can't be changed in place. To use a new one, start sync again with a new gist (see <a href="/guide/#lost">the Guide</a>).</li>
+</ul>
+
+<h2 id="token">Your GitHub token</h2>
+<ul>
+  <li>Use a classic token with only the gist scope and an expiry date. My Books refuses a classic token without the gist scope.</li>
+  <li>The token is kept in your browser's storage on each device, <strong>not encrypted</strong>, and is sent only to GitHub's API.</li>
+  <li>A gist-scope token can read, change and delete every gist in your account, not only My Books'.</li>
+  <li>When it expires, sync stops and asks for a new one. To revoke it, delete it at <a href="https://github.com/settings/tokens">github.com/settings/tokens</a>, then <strong>Replace Token…</strong> on your other devices.</li>
+</ul>
+
+<h2 id="epub">EPUB books</h2>
+<ul>
+  <li>Scripts inside books never run. The reader's policy blocks them, script files in a book are never loaded, and script elements, event handlers, <code>javascript:</code> links and refresh redirects are removed from each page before it is shown.</li>
+  <li>A picked file is checked to be an EPUB before it is kept, and identified by its SHA-256 fingerprint.</li>
+</ul>
+
+<h2 id="site">The app and this website</h2>
+<ul>
+  <li>mybooks.fyi is static files on Cloudflare, with no server code and no database.</li>
+  <li>Every page carries a Content Security Policy. The app's scripts and styles come only from mybooks.fyi, and it connects only to mybooks.fyi, Open Library and GitHub. The website pages run no scripts. Only the reader allows inline styles, which books bring with them.</li>
+  <li>No scripts or other resources from other sites are loaded on any page.</li>
+  <li>My Books refuses to run inside another site's page.</li>
+  <li>Everything you type is shown as plain text, never as HTML.</li>
+  <li>Backup files and CSV files are checked before anything changes; a cover must be an https address or an image.</li>
+</ul>
+
+<h2 id="limits">What it can't protect against</h2>
+<ul>
+  <li>Someone using your unlocked device or browser: your library, EPUB files and, with sync on, the token are readable there.</li>
+  <li>Malware or a browser extension that can read web pages.</li>
+  <li>Someone with both your token and your passphrase.</li>
+  <li>A weak passphrase: anyone with the gist's address can download the encrypted file and try passphrases offline. The 600,000 rounds slow that down; a long passphrase protects you far more.</li>
+  <li>A harmful change to the code served by mybooks.fyi. You can run <a href="https://github.com/CyberAdvisor/MyBooks#hosting-your-own-copy-on-github-pages">your own copy</a> instead.</li>
+  <li>GitHub deleting the gist or your account, and a forgotten passphrase: keep backups.</li>
+</ul>
+
+<h2 id="report">Reporting a vulnerability</h2>
+<p>Please report security problems privately through <a href="https://github.com/CyberAdvisor/MyBooks/security/advisories/new">GitHub's private vulnerability reporting</a>, not in a public issue.</p>
+</main>
+
+<footer class="site-footer">
+  <div class="wrap wide footer-groups">
+    <div>
+      <h2>Product</h2>
+      <a href="/#features">Features</a>
+      <a href="/#how">How it works</a>
+      <a href="/#whats-coming">What's coming</a>
+      <a href="/mybooks/">Open the app</a>
+    </div>
+    <div>
+      <h2>Help</h2>
+      <a href="/guide/">Guide</a>
+      <a href="https://github.com/CyberAdvisor/MyBooks/issues">Report an issue</a>
+    </div>
+    <div>
+      <h2>Project</h2>
+      <a href="https://github.com/CyberAdvisor/MyBooks">Source on GitHub</a>
+      <a href="https://github.com/CyberAdvisor/MyBooks#hosting-your-own-copy-on-github-pages">Your own copy</a>
+      <a href="https://ko-fi.com/Z8O623D716">Donate</a>
+    </div>
+  </div>
+  <div class="wrap wide footer-line">
+    <a href="/limitations/">Limitations</a>
+    <a href="/privacy/">Privacy</a>
+    <a href="/security/">Security</a>
+    <a href="https://github.com/CyberAdvisor/MyBooks/blob/main/LICENSE">MIT licence</a>
+  </div>
+</footer>
+
+</body>
+</html>

@@ -20,6 +20,11 @@ Plain HTML, CSS, and JavaScript, split into a handful of small files - no build 
 
 ```
 index.html          Landing page (this is what mybooks.fyi shows first)
+guide/               The Guide (each page is a folder holding its index.html)
+privacy/             Privacy
+security/            Security
+limitations/         Risks and limitations
+site.css             Styles for every website page
 images/              Screenshots used on the landing page
 CHANGELOG.md         What changed in each version
 mybooks/             The actual app - this is the part you'd self-host on its own

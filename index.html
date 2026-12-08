@@ -11,12 +11,14 @@
 </head>
 <body>
 
-<nav>
-  <div class="wrap">
-    <span class="brand">MyBooks</span>
-    <span>
-      <a href="https://github.com/CyberAdvisor/MyBooks/blob/main/README.md">README</a>
-      <a href="https://github.com/CyberAdvisor/MyBooks">Source on GitHub</a>
+<nav class="topbar">
+  <div class="wrap wide">
+    <a class="brand" href="/"><svg class="brand-logo" width="24" height="24" viewBox="0 0 512 512" aria-hidden="true"><rect class="logo-tile" width="512" height="512" rx="112"/><path class="logo-line" d="M96 150 Q176 118 256 160 Q336 118 416 150 V372 Q336 342 256 384 Q176 342 96 372 Z"/><path class="logo-line" d="M256 160 V384"/></svg>My Books</a>
+    <span class="topbar-links">
+      <a href="/#features">Features</a>
+      <a href="/guide/">Guide</a>
+      <a href="/limitations/">Limitations</a>
+      <a class="topbar-cta" href="/mybooks/">Open the app</a>
     </span>
   </div>
 </nav>
@@ -73,7 +75,7 @@
   </div>
 </section>
 
-<section>
+<section id="features">
   <div class="wrap">
     <h2>Nothing to install. Nothing to host.</h2>
     <p class="muted">
@@ -99,7 +101,7 @@
   </div>
 </section>
 
-<section>
+<section id="how">
   <div class="wrap">
     <h2>How it works</h2>
     <ol class="steps">
@@ -133,18 +135,40 @@
       <li><strong class="lead-in">Backups are manual, not automatic.</strong> Use the Backup tab occasionally, especially before an iOS update.</li>
       <li><strong class="lead-in">Depends on Open Library's data.</strong> Gaps or errors in their database carry through here.</li>
     </ul>
-    <p class="muted">See the <a href="https://github.com/CyberAdvisor/MyBooks/blob/main/README.md">README</a> for the complete list, plus how self-hosting and backups work.</p>
+    <p class="muted">See <a href="/limitations/">Risks and limitations</a> for the complete list.</p>
   </div>
 </section>
 
-<footer>
-  <a class="cta" href="/mybooks/">Open MyBooks &rarr;</a>
-  <div class="links spaced">
-    <a href="https://github.com/CyberAdvisor/MyBooks/blob/main/README.md">README</a>
-    <a href="https://github.com/CyberAdvisor/MyBooks">Source on GitHub</a>
-    <a href="https://github.com/CyberAdvisor/MyBooks/issues">Report an issue</a>
+<div class="wrap closing"><a class="cta" href="/mybooks/">Open MyBooks &rarr;</a>
+<div class="fine">Built as a free hobby project. The code is open source &mdash; see the README if you'd rather run your own private copy.</div></div>
+
+<footer class="site-footer">
+  <div class="wrap wide footer-groups">
+    <div>
+      <h2>Product</h2>
+      <a href="/#features">Features</a>
+      <a href="/#how">How it works</a>
+      <a href="/#whats-coming">What's coming</a>
+      <a href="/mybooks/">Open the app</a>
+    </div>
+    <div>
+      <h2>Help</h2>
+      <a href="/guide/">Guide</a>
+      <a href="https://github.com/CyberAdvisor/MyBooks/issues">Report an issue</a>
+    </div>
+    <div>
+      <h2>Project</h2>
+      <a href="https://github.com/CyberAdvisor/MyBooks">Source on GitHub</a>
+      <a href="https://github.com/CyberAdvisor/MyBooks#hosting-your-own-copy-on-github-pages">Your own copy</a>
+      <a href="https://ko-fi.com/Z8O623D716">Donate</a>
+    </div>
   </div>
-  <div class="fine">Built as a free hobby project. The code is open source &mdash; see the README if you'd rather run your own private copy.</div>
+  <div class="wrap wide footer-line">
+    <a href="/limitations/">Limitations</a>
+    <a href="/privacy/">Privacy</a>
+    <a href="/security/">Security</a>
+    <a href="https://github.com/CyberAdvisor/MyBooks/blob/main/LICENSE">MIT licence</a>
+  </div>
 </footer>
 
 </body>

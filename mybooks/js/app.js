@@ -21,7 +21,7 @@ if (logic.isFramed(window)) {
 
 // App version, shown in the bottom bar and in Settings › About. Bump it,
 // every ?v= in index.html and CHANGELOG.md together on every release.
-const APP_VERSION = 'v1.10.4';
+const APP_VERSION = 'v1.10.6';
 
 // The announcement shown at the top of the Library until dismissed. Give a
 // new announcement a new id so it shows again for people who dismissed the
@@ -41,7 +41,7 @@ const OLD_LIST_KEYS = ['book_library_categories', 'book_library_sources'];
 
 // Under "No books yet" when My Books runs from the Home Screen, which keeps
 // a library of its own (logic.isHomeScreenApp).
-const HOME_SCREEN_HINT = 'Have a library in Safari? The Home Screen app keeps its own. In Safari, open Settings › Back Up Now; then here, Settings › Restore from Backup…';
+const HOME_SCREEN_HINT = 'Have a library in Safari? The Home Screen app keeps its own. In Safari, open Settings › Back Up Now; then here, Settings › Restore from Backup…, and Match EPUBs… for your EPUB files.';
 
 const RATING_OPTIONS = [1, 2, 3, 4, 5];
 const STATUS_OPTIONS = logic.STATUS_ORDER;
@@ -1340,7 +1340,7 @@ function renderSyncSettingsGroup() {
   $('syncSettingsValue').textContent = syncStatus().word;
   $('syncSettingsNote').textContent = on
     ? `Last synced ${lastSyncedText()}.`
-    : 'Keep the same library on all your devices, through a secret gist in your own GitHub account.';
+    : 'Keep the same library on all your devices, through a secret gist in your own GitHub account. EPUB files stay on each device.';
 }
 
 /** Settings › Sync, on: status, last synced, why it stopped, Sync Now and the changes. */
@@ -1598,7 +1598,7 @@ async function replaceToken(token) {
 function confirmTurnOffSync() {
   showSheet({
     title: 'Turn off sync on this device?',
-    body: [el('p', { text: 'Your library stays on this device, and the gist stays in your GitHub account until you delete it there. This device forgets the token and passphrase.' })],
+    body: [el('p', { text: 'Your library and EPUB files stay on this device, and the gist stays in your GitHub account until you delete it there. This device forgets the token and passphrase.' })],
     buttons: [
       {
         label: 'Turn Off Sync',

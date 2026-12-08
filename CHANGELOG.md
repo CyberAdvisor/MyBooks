@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.10.6
+- Backup, sync and the Home Screen hint now say plainly that your library (your books and their details) and your EPUB files are kept apart: Back Up Now and sync carry your library, never your EPUB files, and turning sync off keeps both on the device.
+
+## 1.10.5
+- Settings › About links to four new pages on mybooks.fyi: the Guide (setting up, adding books, reading EPUBs, sync, a forgotten passphrase or a lost device, and what each message means), Risks and limitations, Privacy and Security.
+- Set Up Sync asks you to read Risks and limitations before you rely on sync, with a link to it.
+
 ## 1.10.4
 - Books open in the reader at an address without .html, which mybooks.fyi's new host serves as it is. Before, the host's redirect could stop the reader from opening, and from opening without a connection.
 
