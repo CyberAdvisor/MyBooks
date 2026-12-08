@@ -61,6 +61,30 @@ test('filterBooks: matches title, author, series, category, source, synopsis, or
   assert.strictEqual(logic.filterBooks(books, 'nonexistent').length, 0);
 });
 
+test('filterBooks: field:value searches one field; none finds it empty; epub: and status: work; unknown fields stay text', () => {
+  const books = [
+    { title: 'Dune', author: 'Frank Herbert', status: 'Reading', source: 'Kindle', synopsis: 'Bought on Kobo.', epubHash: 'h1' },
+    { title: 'Emma', author: 'Jane Austen', status: 'Unread', source: '', synopsis: 'Kindle edition.' },
+    { title: 'Big Planet', author: 'Jack Vance', status: 'Unread', source: 'Public Library', notes: 'Vance: re: colon' },
+  ];
+  const titles = (q, where) => logic.filterBooks(books, q, where).map((b) => b.title);
+  assert.deepStrictEqual(titles('kindle'), ['Dune', 'Emma'], 'a plain word searches every field');
+  assert.deepStrictEqual(titles('source:kindle'), ['Dune'], 'source: searches only the source');
+  assert.deepStrictEqual(titles('SOURCE:KINDLE'), ['Dune']);
+  assert.deepStrictEqual(titles('source:none'), ['Emma']);
+  assert.deepStrictEqual(titles('source:"public library"'), ['Big Planet']);
+  assert.deepStrictEqual(titles('status:unread author:vance'), ['Big Planet'], 'filters combine');
+  assert.deepStrictEqual(titles('vance status:unread'), ['Big Planet'], 'text and filters combine');
+  assert.deepStrictEqual(titles('jane austen'), ['Emma'], 'the rest is still one phrase');
+  assert.deepStrictEqual(titles('re: colon'), ['Big Planet'], 'an unknown field stays text');
+  assert.deepStrictEqual(titles('epub:none'), ['Emma', 'Big Planet']);
+  assert.deepStrictEqual(titles('epub:linked'), ['Dune']);
+  const where = (b) => (b.title === 'Dune' ? 'here' : 'none');
+  assert.deepStrictEqual(titles('epub:here', where), ['Dune']);
+  assert.deepStrictEqual(titles('epub:away', where), []);
+  assert.deepStrictEqual(logic.parseFindQuery('vance source:"public library" foo:bar'), { text: 'vance foo:bar', filters: [{ field: 'source', value: 'public library' }] });
+});
+
 test('groupBooksByStatus: includes every status even with zero books, sorted by rating descending then title', () => {
   const books = [
     { title: 'Zebra', status: 'Reading', rating: 3 },

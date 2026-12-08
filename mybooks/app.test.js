@@ -1098,6 +1098,17 @@ await test('Find filters every view, series included, and says when nothing matc
   find('zzz');
   await wait();
   assert.ok(d.getElementById('listContent').textContent.includes('No books match “zzz”'));
+
+  // Field filters through the Find box: epub: uses this device's copies.
+  d.querySelector('#librarySegmented .segment[data-mode="status"]').click();
+  await window.db.addBook(Object.assign(window.db.emptyBook(), { title: 'Linked Book', author: 'A', source: 'Kindle', epubName: 'x.epub', epubSize: 1, epubHash: 'e'.repeat(64) }));
+  const titles = () => Array.from(d.querySelectorAll('#listContent .row-title')).map((x) => x.textContent).sort();
+  find('epub:none');
+  await wait();
+  assert.deepStrictEqual(titles(), ['Dune', 'Emma']);
+  find('epub:away source:kindle');
+  await wait();
+  assert.deepStrictEqual(titles(), ['Linked Book']);
 });
 
 await test('Categories: built from the books, Uncategorized when some book has none, and drilling into it works', async () => {

@@ -30,15 +30,48 @@ function normalizeStatus(value) {
 }
 
 const FIND_FIELDS = ['title', 'author', 'series', 'category', 'source', 'synopsis', 'notes'];
+const FIND_FILTERS = FIND_FIELDS.concat(['status', 'epub']);
+const EPUB_FILTER_VALUES = { here: ['here'], away: ['away'], linked: ['here', 'away'], none: ['none'] };
 
 /**
- * Find: keeps the books where any of FIND_FIELDS contains the query
- * (case-insensitive). A blank query keeps every book.
+ * Splits a Find query into field filters and the rest: `field:value` or
+ * `field:"two words"` for each name in FIND_FILTERS (case-insensitive).
+ * Returns { text, filters: [{ field, value }] }, values lower-cased; a word
+ * like `foo:bar` with an unknown field stays in the text.
  */
-function filterBooks(books, query) {
-  const q = (query || '').trim().toLowerCase();
-  if (!q) return books;
-  return books.filter((b) => FIND_FIELDS.some((f) => String(b[f] == null ? '' : b[f]).toLowerCase().includes(q)));
+function parseFindQuery(query) {
+  const filters = [];
+  const text = String(query || '').replace(/(^|\s)([a-z]+):(?:"([^"]*)"|(\S+))/gi, (whole, lead, name, quoted, plain) => {
+    const field = name.toLowerCase();
+    if (!FIND_FILTERS.includes(field)) return whole;
+    filters.push({ field, value: (quoted !== undefined ? quoted : plain).trim().toLowerCase() });
+    return lead;
+  });
+  return { text: text.replace(/\s+/g, ' ').trim().toLowerCase(), filters };
+}
+
+/** Whether a book passes one field filter; `none` asks for an empty field. */
+function passesFilter(book, { field, value }, epubWhere) {
+  if (field === 'epub') {
+    const where = epubWhere ? epubWhere(book) : (book.epubHash ? 'away' : 'none');
+    return (EPUB_FILTER_VALUES[value] || []).includes(where);
+  }
+  const have = String(book[field] == null ? '' : book[field]).trim().toLowerCase();
+  if (value === 'none') return have === '';
+  return have.includes(value);
+}
+
+/**
+ * Find: keeps the books that pass every field filter (parseFindQuery) and
+ * where any of FIND_FIELDS contains the rest of the query (case-insensitive).
+ * `epubWhere(book)` gives 'here', 'away' or 'none' for epub: filters. A
+ * blank query keeps every book.
+ */
+function filterBooks(books, query, epubWhere) {
+  const { text, filters } = parseFindQuery(query);
+  if (!text && !filters.length) return books;
+  return books.filter((b) => filters.every((f) => passesFilter(b, f, epubWhere))
+    && (!text || FIND_FIELDS.some((f) => String(b[f] == null ? '' : b[f]).toLowerCase().includes(text))));
 }
 
 /**
@@ -279,7 +312,7 @@ function isNewerVersion(candidate, current) {
 }
 
 const logicExports = {
-  STATUS_ORDER, normalizeStatus, filterBooks, groupBooksByStatus,
+  STATUS_ORDER, normalizeStatus, parseFindQuery, filterBooks, groupBooksByStatus,
   buildValueList, buildAuthorsIndex, buildCategoriesIndex, buildSeriesIndex, canonicalValue,
   booksByAuthor, booksByCategory, booksBySeries,
   isFramed, shouldShowAnnouncement, isHomeScreenApp, isNewerVersion,

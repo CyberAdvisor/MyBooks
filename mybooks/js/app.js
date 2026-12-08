@@ -21,7 +21,7 @@ if (logic.isFramed(window)) {
 
 // App version, shown in the bottom bar and in Settings › About. Bump it,
 // every ?v= in index.html and CHANGELOG.md together on every release.
-const APP_VERSION = 'v1.10.19';
+const APP_VERSION = 'v1.10.20';
 
 // The announcement shown at the top of the Library until dismissed. Give a
 // new announcement a new id so it shows again for people who dismissed the
@@ -205,7 +205,7 @@ async function renderListView() {
     ])]);
     return;
   }
-  const books = logic.filterBooks(allBooks, state.searchQuery);
+  const books = logic.filterBooks(allBooks, state.searchQuery, (book) => epubs.epubState(book, state.epubIndex.get(book.id)));
   if (books.length === 0) {
     fill(container, [el('div', { class: 'empty-state', text: `No books match “${state.searchQuery.trim()}”.` })]);
     return;

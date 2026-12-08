@@ -1,5 +1,8 @@
 # Changelog
 
+## 1.10.20
+- Find can search one field: type the field, a colon and the value, such as `source:kindle`, `author:"jack vance"` or `status:reading`. `none` finds books where the field is empty (`source:none`), and `epub:` finds books by their EPUB (`here`, `away`, `linked` or `none`). Filters and other words combine, so `source:ppld epub:none` lists the PPLD books with no EPUB. A word without a field still searches every field.
+
 ## 1.10.19
 - Library rows show an **EPUB** tag on the source line when the book is linked to an EPUB file: filled blue when the file is on this device, outlined grey when it is linked but not here yet. Books with no EPUB have no tag.
 
