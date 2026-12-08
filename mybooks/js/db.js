@@ -475,7 +475,7 @@ async function renameValue(field, from, to) {
       let changed = 0;
       (e.target.result || []).forEach((book) => {
         if (records.isTombstone(book) || String(book[field] || '').trim() !== from) return;
-        store.put(Object.assign({}, book, { [field]: to, modifiedAt: stamp }));
+        store.put(records.applyChanges(book, { [field]: to }, stamp, records.localDateString()));
         changed++;
       });
       done(changed);

@@ -119,7 +119,7 @@
 <ul>
   <li><strong>Settings › Back Up Now</strong> downloads your library (not your EPUB files) as <code>mybooks-backup-YYYY-MM-DD.json</code>. <strong>The backup file is not encrypted.</strong></li>
   <li><strong>Restore from Backup…</strong> checks the whole file first. A file that fails is refused, naming the book and field, and nothing changes.</li>
-  <li>Restore adds and updates books; it doesn't replace your library. The newer change to a book wins, and a book deleted on this device stays deleted. The summary counts books added, updated, removed and unchanged.</li>
+  <li>Restore adds and updates books; it doesn't replace your library. For each field of a book, the newer change wins, and a book deleted on this device stays deleted. The summary counts books added, updated, removed and unchanged.</li>
   <li>Backups don't hold EPUB files or reading positions.</li>
 </ul>
 
@@ -165,7 +165,7 @@
 
 <h2 id="two-devices">Changing the same book on two devices</h2>
 <ul>
-  <li>Each book is compared as a whole: the book changed most recently wins, with every field as that device has it. For example, a rating changed on your iPhone at 10:00 and a note added on your Mac at 10:05 leave the book as it is on your Mac, without the new rating.</li>
+  <li>Each book is compared field by field: for each field, the most recent change wins. For example, a rating changed on your iPhone at 10:00 and a note added on your Mac at 10:05 both stay. If both devices changed the same field, the later change wins.</li>
   <li>A deletion beats an edit.</li>
   <li>Your place in a book: the newer place wins, for the same EPUB file. Opening a book doesn't count as reading; only turning a page does.</li>
 </ul>

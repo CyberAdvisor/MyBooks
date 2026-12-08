@@ -1141,7 +1141,7 @@ await test('Back Up Now downloads a version-2 backup with books and deletions', 
   await window.db.deleteBook(gone);
   await window.handleBackupNow();
   const backup = JSON.parse(await window.downloads[0].text());
-  assert.deepStrictEqual([backup.format, backup.version], ['mybooks-backup', 2]);
+  assert.deepStrictEqual([backup.format, backup.version], ['mybooks-backup', 3]);
   assert.deepStrictEqual(backup.books.map((b) => b.title), ['Kept']);
   assert.strictEqual(backup.deleted.length, 1);
 });
@@ -1789,7 +1789,7 @@ await test('a synced file that fails the checks is never applied or written over
   assert.strictEqual(g.content, badText, 'the file wasn\'t written over');
   assert.strictEqual((await a.db.getAllBooks())[0].status, 'Unread', 'nothing on the device changed');
   assert.strictEqual(syncLine(a), 'Sync stopped');
-  await put({ version: 3, savedAt: '2026-12-08T00:00:00.000Z', books: [], deleted: [] });
+  await put({ version: 4, savedAt: '2026-12-08T00:00:00.000Z', books: [], deleted: [] });
   await syncNow(a);
   assert.strictEqual(a.document.getElementById('sheetTitle').textContent, 'Update My Books to keep syncing');
 });

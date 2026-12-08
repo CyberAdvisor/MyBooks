@@ -10,11 +10,13 @@
  *     kdf: { name: 'PBKDF2', hash: 'SHA-256', iterations: 600000, salt },
  *     iv, data }
  * salt, iv and data are base64. data is AES-256-GCM over the gzipped JSON of
- * the library: { version: 2, savedAt, books, deleted, positions }: the same
- * books and deletions a backup holds (records.js checks them field by field),
+ * the library: { version: 3, savedAt, books, deleted, positions }: the same
+ * books (with their field times) and deletions a backup holds (records.js
+ * checks them field by field),
  * and each book's reading position in the app's reader:
  *   { uid (the book's), hash (its EPUB's fingerprint), cfi, fraction, chapter, at }
- * A version 1 file (no positions) is read as having none. The key
+ * A version 1 file (no positions) is read as having none, and a version 1
+ * or 2 file's books as having every field changed at their change time. The key
  * comes from the passphrase (PBKDF2-SHA-256) with the gist's salt; it is kept
  * on the device and can't be read back out (non-extractable).
  */
@@ -26,7 +28,7 @@ const FILE_NAME = 'mybooks-sync.json';
 const GIST_DESCRIPTION = 'My Books sync (encrypted)';
 const ENVELOPE_FORMAT = 'mybooks-sync';
 const ENVELOPE_VERSION = 1;
-const CONTENT_VERSION = 2;
+const CONTENT_VERSION = 3; // 2 added reading positions, 3 each book's field times
 const MAX_CFI = 4000; // characters; a CFI is a short path into the book
 const MAX_CHAPTER = 500;
 const KDF_ITERATIONS = 600000;
@@ -158,7 +160,7 @@ function buildContent(allRecords, nowIso, copies) {
  * doesn't matter).
  */
 function libraryKey(books, deleted, positions) {
-  const b = books.map((x) => JSON.stringify([x.uid, syncRecords.contentOf(x), x.modifiedAt])).sort();
+  const b = books.map((x) => JSON.stringify([x.uid, syncRecords.contentOf(x), x.modifiedAt, syncRecords.fieldTimesOf(x)])).sort();
   const d = deleted.map((x) => JSON.stringify([x.uid, x.deletedAt, x.modifiedAt])).sort();
   const p = (positions || []).map((x) => JSON.stringify([x.uid, x.hash, x.cfi, x.fraction, x.chapter, x.at])).sort();
   return JSON.stringify([b, d, p]);
@@ -237,11 +239,11 @@ function parseContent(content) {
   if (!content || typeof content !== 'object' || Array.isArray(content)) throw bad("The synced library can't be read.");
   if (typeof content.version !== 'number') throw bad("The synced library's version is missing.");
   if (content.version > CONTENT_VERSION) throw new SyncError('newer', NEWER);
-  if (content.version !== 1 && content.version !== CONTENT_VERSION) throw bad("The synced library's version isn't one My Books knows.");
+  if (![1, 2, CONTENT_VERSION].includes(content.version)) throw bad("The synced library's version isn't one My Books knows.");
   if (!Array.isArray(content.books) || !Array.isArray(content.deleted)) throw bad("The synced library's book list is missing.");
   let parsed;
   try {
-    parsed = syncRecords.checkEntries(content.books, content.deleted, 2);
+    parsed = syncRecords.checkEntries(content.books, content.deleted, content.version >= 3 ? 3 : 2);
   } catch (e) {
     if (e instanceof syncRecords.BackupError) throw bad(e.message);
     throw e;

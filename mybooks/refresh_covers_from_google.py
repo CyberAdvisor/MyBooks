@@ -5,16 +5,17 @@ refresh_covers_from_google.py
 Standalone tool (no My Books app code involved) to fill in missing book
 covers using the official Google Books API, for books in a backup file
 from Settings › Back Up Now. Reads and writes both backup shapes: the
-current one ({"format": "mybooks-backup", "version": 2, "books": [...]})
+current one ({"format": "mybooks-backup", "version": 3, "books": [...]}),
+version 2,
 and the older bare list of books.
 
 Why it works this way:
   - The app's data lives only in the browser (IndexedDB) - there's no API
     to write into it directly. The bridge is the app's own Backup/Restore
     JSON format: back up, run this script on that file, then Restore the
-    updated file into the app. Restore merges book by book and the newer
+    updated file into the app. Restore merges field by field and the newer
     change wins, so every book this script changes gets a new change time
-    (modifiedAt) in a current-format file.
+    (modifiedAt, and the cover's time in fieldTimes in a version-3 file).
   - Only fills in `coverUrl` for books that don't already have one, same
     "never overwrite what's already there" rule the app itself uses for
     Refresh from Online Sources (use --force to override this).
@@ -169,6 +170,8 @@ def main():
                 print(f"    Found cover: {cover_url}")
             if "modifiedAt" in book:
                 book["modifiedAt"] = changed_at
+            if isinstance(book.get("fieldTimes"), dict):
+                book["fieldTimes"]["coverUrl"] = changed_at
             found += 1
 
         time.sleep(args.delay)

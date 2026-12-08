@@ -155,6 +155,49 @@ async function giveEpub(page, id) {
   await expect(page.locator('#epubRow .field-value')).toHaveText('On this device');
 }
 
+test('edits to different fields of one book on two devices both survive: a status changed offline and an EPUB linked later elsewhere', async ({ browser }) => {
+  const gh = fakeGitHub();
+  const a = await device(browser, gh);
+  await addBook(a.page, 'Dune', 'Frank Herbert');
+  // Stored as an older My Books stored it: no field times.
+  await a.page.evaluate(async () => {
+    const records = (await window.db.getAllRecords()).map((r) => { const c = Object.assign({}, r); delete c.fieldTimes; return c; });
+    await window.db.putRecords(records);
+  });
+  await setUpSync(a.page, gh.token);
+  const b = await device(browser, gh);
+  await setUpSync(b.page, gh.token);
+  await b.page.locator('#sheetButtons button', { hasText: 'Done' }).click();
+  await toLibrary(b.page);
+  await expect(rowTitles(b.page)).toHaveText(['Dune']);
+
+  // A, offline: Dune → Next Up.
+  await toLibrary(a.page);
+  await a.context.setOffline(true);
+  await a.page.locator('.row', { hasText: 'Dune' }).getByRole('button', { name: 'Next Up' }).click();
+  await expect(a.page.locator('#syncLineText')).toHaveText('Offline · will sync');
+  await a.page.waitForTimeout(50);
+
+  // B, later: links Dune's EPUB, and syncs.
+  const idB = await b.page.evaluate(async () => (await window.db.getAllBooks())[0].id);
+  const before = writes(gh);
+  await giveEpub(b.page, idB);
+  await expect.poll(() => writes(gh)).toBeGreaterThan(before);
+
+  // A comes back: both changes, on both devices.
+  await a.context.setOffline(false);
+  const dune = (page) => page.evaluate(async () => { const d = (await window.db.getAllBooks())[0]; return [d.status, Boolean(d.epubHash)]; });
+  await expect.poll(() => dune(a.page)).toEqual(['Next Up', true]);
+  await toLibrary(b.page);
+  await b.page.locator('#syncLine').click();
+  await expect.poll(() => dune(b.page)).toEqual(['Next Up', true]);
+
+  expect(a.page.problems).toEqual([]);
+  expect(b.page.problems).toEqual([]);
+  await a.context.close();
+  await b.context.close();
+});
+
 /** Opens the reader on a book and waits until it shows a place. */
 async function openReader(page, id) {
   await page.goto(`/mybooks/reader?book=${id}`);

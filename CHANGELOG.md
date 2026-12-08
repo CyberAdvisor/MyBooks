@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.10.16
+- Sync and Restore now merge each book field by field: when two devices change different fields of the same book (say, the status on one and the EPUB link on the other), both changes stay. Before, the device that changed the book last won the whole book, and the other change was lost. When both change the same field, the later change still wins.
+- Backups and the sync file now carry when each field changed (version 3). Older backups still restore, and an older synced library is read and upgraded. A device still on an older My Books asks to be updated before it syncs again.
+
 ## 1.10.15
 - The sync line says **Not synced yet** while this device has changes that haven't reached GitHub, instead of the time of the last sync. Before, it could say Synced with a change still waiting.
 - Waiting changes are sent by themselves: My Books tries again every minute and whenever you come back to it, without waiting for the device to report that it is back online (iPhone doesn't always).

@@ -260,7 +260,7 @@ test('records: buildBackup holds live books (no device id) and deletions, marked
     { id: 8, uid: 'gone', deleted: true, deletedAt: NOW, modifiedAt: NOW },
   ], NOW);
   assert.strictEqual(backup.format, 'mybooks-backup');
-  assert.strictEqual(backup.version, 2);
+  assert.strictEqual(backup.version, 3);
   assert.strictEqual(backup.books.length, 1);
   assert.strictEqual(backup.books[0].id, undefined);
   assert.strictEqual(backup.books[0].uid, 'u1');
@@ -286,7 +286,7 @@ test('records: parseBackup refuses a bad field, naming the book and the field', 
   refused(v2File([v2Book({ uid: '' })]), /id is missing/);
   refused(v2File([v2Book(), v2Book()]), /used twice/);
   refused(v2File([v2Book({ modifiedAt: 'soon' })]), /change time/);
-  refused(JSON.stringify({ format: 'mybooks-backup', version: 3, books: [] }), /newer version/);
+  refused(JSON.stringify({ format: 'mybooks-backup', version: 4, books: [] }), /newer version/);
   refused('not json', /isn't a My Books backup/);
   refused(JSON.stringify({ hello: 1 }), /isn't a My Books backup/);
   refused(JSON.stringify([{ title: 'X', status: 'Done' }]), /Status “Done”/);
@@ -380,6 +380,65 @@ test('records: mergeBackup: the same content keeps the later change time; a book
   assert.deepStrictEqual(puts.find((r) => r.uid === 'gone'), { id: 2, uid: 'gone', deleted: true, deletedAt: '2026-12-02T00:00:00.000Z', modifiedAt: '2026-12-02T00:00:00.000Z' });
 });
 
+// Field-by-field merge (v1.10.16): each field keeps its own change time.
+const F1 = '2026-12-01T00:00:00.000Z';
+const F2 = '2026-12-02T00:00:00.000Z';
+const F3 = '2026-12-03T00:00:00.000Z';
+const allAt = (t) => Object.fromEntries(records.FIELD_GROUPS.map((g) => [g, t]));
+const v3File = (books, deleted) => JSON.stringify({ format: 'mybooks-backup', version: 3, exportedAt: NOW, books, deleted: deleted || [] });
+
+test('records: field times: a new book stamps every field; an edit stamps only what changed (Finished too on Mark Read)', () => {
+  const added = records.stampNewBook(v2Book({ status: 'Reading' }), F1, 'u');
+  assert.deepStrictEqual(added.fieldTimes, allAt(F1));
+  const read = records.applyChanges(added, { status: 'Read', notes: '' }, F2, '2026-12-02');
+  assert.deepStrictEqual([read.fieldTimes.status, read.fieldTimes.finished, read.fieldTimes.notes, read.fieldTimes.title], [F2, F2, F1, F1]);
+  assert.strictEqual(read.modifiedAt, F2, 'the latest field time');
+  const linked = records.applyChanges(read, { epubName: 'a.epub', epubSize: 9, epubHash: 'f'.repeat(64) }, F3, '2026-12-03');
+  assert.deepStrictEqual([linked.fieldTimes.epub, linked.fieldTimes.status], [F3, F2]);
+  const same = records.applyChanges(linked, { notes: '' }, '2026-12-09T00:00:00.000Z', '2026-12-09');
+  assert.strictEqual(same.modifiedAt, F3, 'nothing changed: no new time');
+  const old = { id: 1, uid: 'o', title: 'Old', status: 'Unread', modifiedAt: F1 };
+  assert.deepStrictEqual(records.fieldTimesOf(old), allAt(F1), 'stored before field times: every field at its change time');
+});
+
+test('records: mergeBackup takes each field from the side that changed it last, so edits to different fields both survive', () => {
+  const base = records.stampNewBook(v2Book({ uid: 'd', status: 'Unread' }), F1, 'd');
+  const phone = Object.assign({ id: 1 }, records.applyChanges(base, { status: 'Next Up' }, F2, '2026-12-02'));
+  const mac = records.applyChanges(base, { epubName: 'dune.epub', epubSize: 9, epubHash: 'f'.repeat(64) }, F3, '2026-12-03');
+  const onPhone = records.mergeBackup([phone], records.parseBackup(v3File([mac])), NOW, makeUid);
+  assert.deepStrictEqual(onPhone.counts, { added: 0, updated: 1, removed: 0, unchanged: 0 });
+  const p = onPhone.puts[0];
+  assert.deepStrictEqual([p.status, p.epubName, p.fieldTimes.status, p.fieldTimes.epub, p.modifiedAt], ['Next Up', 'dune.epub', F2, F3, F3]);
+  const onMac = records.mergeBackup([Object.assign({ id: 5 }, mac)], records.parseBackup(v3File([phone])), NOW, makeUid);
+  const m = onMac.puts[0];
+  assert.deepStrictEqual([records.contentOf(m), m.fieldTimes, m.modifiedAt], [records.contentOf(p), p.fieldTimes, p.modifiedAt], 'both devices end the same');
+  // The same field: the later change wins.
+  const later = records.applyChanges(base, { status: 'Read' }, F3, '2026-12-03');
+  assert.strictEqual(records.mergeBackup([phone], records.parseBackup(v3File([later])), NOW, makeUid).puts[0].status, 'Read');
+  assert.strictEqual(records.mergeBackup([Object.assign({ id: 2 }, later)], records.parseBackup(v3File([phone])), NOW, makeUid).puts.length, 0);
+});
+
+test('records: mergeBackup: a file without field times counts each field at its change time; a v1.6 book never wins a field', () => {
+  const local = Object.assign({ id: 1 }, records.applyChanges(records.stampNewBook(v2Book({ uid: 'd', notes: '' }), F1, 'd'), { notes: 'mine' }, F3, '2026-12-03'));
+  const fromV2 = records.mergeBackup([local], records.parseBackup(v2File([v2Book({ uid: 'd', status: 'Wanted', notes: 'theirs', modifiedAt: F2 })])), NOW, makeUid);
+  assert.deepStrictEqual([fromV2.puts[0].status, fromV2.puts[0].notes], ['Wanted', 'mine'], 'a version-2 book: every field at F2');
+  const fromV1 = records.mergeBackup([local], records.parseBackup(JSON.stringify([{ title: 'Dune', author: 'Frank Herbert', status: 'Wanted', notes: 'old' }])), NOW, makeUid);
+  assert.strictEqual(fromV1.puts.length, 0);
+});
+
+test('records: a version-3 backup carries field times and is checked; a bad one names the book', () => {
+  const book = records.stampNewBook(v2Book({ uid: 'z' }), F1, 'z');
+  const backup = records.buildBackup([Object.assign({ id: 1 }, book), { id: 2, uid: 'old', title: 'Old', status: 'Unread', modifiedAt: F2 }], NOW);
+  assert.deepStrictEqual(backup.books[0].fieldTimes, allAt(F1));
+  assert.deepStrictEqual(backup.books[1].fieldTimes, allAt(F2));
+  const parsed = records.parseBackup(JSON.stringify(backup));
+  assert.strictEqual(parsed.books[0].fieldTimes.status, Date.parse(F1));
+  const refused = (text, pattern) => assert.throws(() => records.parseBackup(text), (e) => e instanceof records.BackupError && pattern.test(e.message));
+  refused(v3File([Object.assign(v2Book(), { fieldTimes: Object.assign(allAt(F1), { status: 'soon' }) })]), /^Book 1, “Dune”: its change time for status “soon” isn't a date and time\.$/);
+  refused(v3File([Object.assign(v2Book(), { fieldTimes: Object.assign(allAt(F1), { colour: F1 }) })]), /Book 1, “Dune”: .*colour/);
+  refused(v3File([Object.assign(v2Book(), { fieldTimes: 'x' })]), /Book 1, “Dune”: its change times are missing/);
+});
+
 // ---------- sync.js ----------
 
 const syncLibrary = [
@@ -414,7 +473,7 @@ testAsync('sync: a wrong passphrase or a changed file doesn\'t open; a newer fil
   assert.strictEqual(await kind(sync.openFile(JSON.stringify(Object.assign({}, env, { data: sync.toBase64(data) })), key)), 'locked');
   assert.strictEqual(await kind(sync.openFile(JSON.stringify(Object.assign({}, env, { v: 2 })), key)), 'newer');
   assert.strictEqual(await kind(sync.openFile('{"hello":1}', key)), 'bad');
-  assert.throws(() => sync.parseContent({ version: 3, books: [], deleted: [], positions: [] }), (e) => e.kind === 'newer');
+  assert.throws(() => sync.parseContent({ version: 4, books: [], deleted: [], positions: [] }), (e) => e.kind === 'newer');
   assert.throws(() => sync.parseContent({ version: 1, books: [v2Book({ uid: 'q', title: 'Dune', rating: 7 })], deleted: [] }),
     (e) => e.kind === 'bad' && /Book 1, “Dune”: Rating “7”/.test(e.message));
 });
@@ -448,7 +507,7 @@ testAsync('sync: reading positions travel in the file (version 2); a version 1 f
     { bookId: 4, hash: HASH_A, hasFile: true, cfi: 'epubcfi(/6/2)', fraction: 0.2, chapter: '', positionAt: T1 }, // another file than the book's
   ];
   const content = sync.buildContent(positionLibrary, NOW, copies);
-  assert.strictEqual(content.version, 2);
+  assert.strictEqual(content.version, 3);
   assert.deepStrictEqual(content.positions, [{ uid: 'u1', hash: HASH_A, cfi: 'epubcfi(/6/4!/4/2)', fraction: 0.42, chapter: 'Ch 3', at: T1 }]);
   const salt = sync.newSalt();
   const key = await sync.deriveKey('correct horse battery', salt);

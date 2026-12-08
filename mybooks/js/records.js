@@ -8,8 +8,12 @@
  *
  * A live book: { id, uid, title, author, status, synopsis, source, category,
  *   series, seriesNumber, rating, notes, coverUrl, finished, epubName,
- *   epubSize, epubHash, modifiedAt } (the epub fields link the book's EPUB
- *   file; see epubs.js)
+ *   epubSize, epubHash, fieldTimes, modifiedAt } (the epub fields link the
+ *   book's EPUB file; see epubs.js). fieldTimes holds when each field last
+ *   changed ({ title: time, …, epub: time }: the three EPUB link fields
+ *   share one), so a merge takes each field from the side that changed it
+ *   last; modifiedAt is the latest of them. A book stored before field
+ *   times has none: every field counts as changed at its modifiedAt.
  * A tombstone: { id, uid, deleted: true, deletedAt, modifiedAt }
  * Times are ISO strings (UTC); `finished` is a local date, YYYY-MM-DD, or ''.
  */
@@ -17,7 +21,7 @@
 const logicRef = (typeof module !== 'undefined' && module.exports) ? require('./logic.js') : window.logic;
 
 const BACKUP_FORMAT = 'mybooks-backup';
-const BACKUP_VERSION = 2;
+const BACKUP_VERSION = 3; // 3 adds each book's fieldTimes
 
 /** The fields a book's content is made of: what Restore compares and copies. */
 const CONTENT_FIELDS = [
@@ -25,6 +29,12 @@ const CONTENT_FIELDS = [
   'series', 'seriesNumber', 'rating', 'notes', 'coverUrl', 'finished',
   'epubName', 'epubSize', 'epubHash',
 ];
+/** The groups that carry one change time: each content field, except the EPUB link's three, which change together. */
+const FIELD_GROUPS = [
+  'title', 'author', 'status', 'synopsis', 'source', 'category',
+  'series', 'seriesNumber', 'rating', 'notes', 'coverUrl', 'finished', 'epub',
+];
+const fieldsOfGroup = (g) => (g === 'epub' ? ['epubName', 'epubSize', 'epubHash'] : [g]);
 const TEXT_FIELDS = ['title', 'author', 'synopsis', 'source', 'category', 'series', 'notes', 'coverUrl', 'finished', 'epubName', 'epubHash'];
 
 /** A random id for merging the same book across devices and backups. */
@@ -52,20 +62,57 @@ function isTombstone(record) {
   return Boolean(record && record.deleted);
 }
 
-/** A new book as stored: given a uid (unless it has one) and a change time. */
+/** Every field group at one time. */
+function allFieldsAt(time) {
+  const out = {};
+  FIELD_GROUPS.forEach((g) => { out[g] = time; });
+  return out;
+}
+
+/** A book's change time for each field group (ISO): its fieldTimes, any group missing at its modifiedAt. */
+function fieldTimesOf(book) {
+  const t = (book && book.fieldTimes) || {};
+  const out = {};
+  FIELD_GROUPS.forEach((g) => { out[g] = typeof t[g] === 'string' ? t[g] : book.modifiedAt; });
+  return out;
+}
+
+/** The latest of a book's field times (ISO), or `fallback` when there is none. */
+function latestOf(times, fallback) {
+  const ms = (t) => Date.parse(t) || 0;
+  let best = null;
+  Object.values(times).forEach((t) => { if (ms(t) > 0 && (!best || ms(t) > ms(best))) best = t; });
+  return best || fallback;
+}
+
+/** Whether a field group holds the same value(s) in two books. */
+function sameGroup(a, b, g) {
+  return fieldsOfGroup(g).every((f) => {
+    const x = a[f] === undefined ? defaultFor(f) : a[f];
+    const y = b[f] === undefined ? defaultFor(f) : b[f];
+    return x === y;
+  });
+}
+
+/** A new book as stored: given a uid (unless it has one), and every field stamped with the time. */
 function stampNewBook(book, nowIso, uid) {
-  return Object.assign({}, book, { uid: book.uid || uid, modifiedAt: nowIso });
+  return Object.assign({}, book, { uid: book.uid || uid, fieldTimes: allFieldsAt(nowIso), modifiedAt: nowIso });
 }
 
 /**
- * A book after an edit: the changes merged in, a new change time, and the
+ * A book after an edit: the changes merged in, each changed field stamped
+ * with the time (modifiedAt is then the latest field time), and the
  * Finished date set to `today` when Status becomes Read, unless the changes
  * set Finished themselves. Finished stays if Status later leaves Read.
  */
 function applyChanges(existing, changes, nowIso, today) {
-  const merged = Object.assign({}, existing, changes, { id: existing.id, uid: existing.uid, modifiedAt: nowIso });
+  const merged = Object.assign({}, existing, changes, { id: existing.id, uid: existing.uid });
   const becomesRead = changes.status === 'Read' && existing.status !== 'Read';
   if (becomesRead && !Object.prototype.hasOwnProperty.call(changes, 'finished')) merged.finished = today;
+  const times = fieldTimesOf(existing);
+  FIELD_GROUPS.forEach((g) => { if (!sameGroup(existing, merged, g)) times[g] = nowIso; });
+  merged.fieldTimes = times;
+  merged.modifiedAt = latestOf(times, existing.modifiedAt || nowIso);
   return merged;
 }
 
@@ -126,7 +173,7 @@ function buildBackup(allRecords, nowIso) {
     if (isTombstone(r)) {
       deleted.push({ uid: r.uid, deletedAt: r.deletedAt, modifiedAt: r.modifiedAt });
     } else {
-      books.push(Object.assign({ uid: r.uid }, contentOf(r), { modifiedAt: r.modifiedAt }));
+      books.push(Object.assign({ uid: r.uid }, contentOf(r), { fieldTimes: fieldTimesOf(r), modifiedAt: r.modifiedAt }));
     }
   });
   return { format: BACKUP_FORMAT, version: BACKUP_VERSION, exportedAt: nowIso, books, deleted };
@@ -207,6 +254,20 @@ function checkBackupBook(raw, index, version) {
     book.uid = raw.uid;
     book.modifiedAt = Date.parse(raw.modifiedAt);
   }
+  // Field times (version 3): each a known field group with a time; a group
+  // missing, and every group in older files, counts at the book's change time.
+  const times = {};
+  FIELD_GROUPS.forEach((g) => { times[g] = book.modifiedAt; });
+  if (version >= 3) {
+    const ft = raw.fieldTimes;
+    if (!ft || typeof ft !== 'object' || Array.isArray(ft)) refuse('its change times are missing.');
+    Object.keys(ft).forEach((g) => {
+      if (!FIELD_GROUPS.includes(g)) refuse(`its change times name “${shown(g)}”, which isn't a field.`);
+      if (!isValidTime(ft[g])) refuse(`its change time for ${g} “${shown(ft[g])}” isn't a date and time.`);
+      times[g] = Date.parse(ft[g]);
+    });
+  }
+  book.fieldTimes = times;
   return book;
 }
 
@@ -235,7 +296,7 @@ function parseBackup(text) {
     if (typeof version !== 'number' || version > BACKUP_VERSION) {
       throw new BackupError('This backup was made by a newer version of My Books. Update My Books, then try again.');
     }
-    if (version !== BACKUP_VERSION) throw new BackupError("This file isn't a My Books backup.");
+    if (version !== 2 && version !== BACKUP_VERSION) throw new BackupError("This file isn't a My Books backup.");
     rawBooks = data.books; rawDeleted = data.deleted || [];
     if (!Array.isArray(rawBooks) || !Array.isArray(rawDeleted)) throw new BackupError("This file isn't a My Books backup (its book list is missing).");
   } else {
@@ -270,16 +331,17 @@ function checkEntries(rawBooks, rawDeleted, version) {
   return { version, books, deleted };
 }
 
-/** A book's content as one string: decides a tie between two changes made at the same time. */
-function contentKey(book) {
-  return JSON.stringify(contentOf(book));
+/** A field group's value(s) as one string: decides a tie between two changes made at the same time. */
+function groupKey(book, g) {
+  return JSON.stringify(fieldsOfGroup(g).map((f) => (book[f] === undefined ? defaultFor(f) : book[f])));
 }
 
 /**
  * Merges a checked backup (or the sync file) into the device's records,
- * book by book: matched by uid, else (a live book) by title+author; the
- * newer change wins (at the same time, the larger content key, so every
- * device picks the same); a deletion beats an edit; a time in the future
+ * book by book: matched by uid, else (a live book) by title+author; then
+ * field by field, the later change wins (at the same time, the larger
+ * value, so every device picks the same), so edits to different fields on
+ * two devices both survive; a deletion beats an edit; a time in the future
  * counts as now. A book found by title+author under another uid keeps the
  * smaller of the two uids, and the same content keeps the later change
  * time, so devices that sync end up with identical records.
@@ -314,26 +376,51 @@ function mergeBackup(localRecords, parsed, nowIso, makeUid) {
     if (match && isTombstone(match)) { counts.unchanged++; return; }
     if (!match) match = byKey.get(makeDedupeKey(inc.title, inc.author)) || null;
     const joined = Boolean(match && inc.uid && match.uid && match.uid !== inc.uid);
-    const incTime = Math.min(inc.modifiedAt, nowMs);
-    const incIso = incTime > 0 ? new Date(incTime).toISOString() : nowIso;
+    // A time in the future counts as now; a version-1 book (time 0) counts as now when added, and never wins a field.
+    const capped = (ms) => Math.min(ms, nowMs);
+    const isoOf = (ms) => (ms > 0 ? new Date(ms).toISOString() : nowIso);
+    const incTimes = {};
+    FIELD_GROUPS.forEach((g) => { incTimes[g] = capped(inc.fieldTimes ? inc.fieldTimes[g] : inc.modifiedAt); });
     if (!match) {
-      store(null, Object.assign(contentOf(inc), { uid: inc.uid || makeUid(), modifiedAt: incIso }));
+      const fieldTimes = {};
+      FIELD_GROUPS.forEach((g) => { fieldTimes[g] = isoOf(incTimes[g]); });
+      store(null, Object.assign(contentOf(inc), { uid: inc.uid || makeUid(), fieldTimes, modifiedAt: latestOf(fieldTimes, nowIso) }));
       counts.added++;
       return;
     }
-    const localTime = Date.parse(match.modifiedAt) || 0;
     const uid = joined ? (inc.uid < match.uid ? inc.uid : match.uid) : (inc.uid || match.uid);
-    const same = sameContent(match, inc);
-    const newer = incTime > localTime || (incTime === localTime && !same && contentKey(inc) > contentKey(match));
-    if (same || !newer) {
-      const later = same && inc.uid && incTime > localTime; // same book, same content: keep the later time
-      if (uid !== match.uid || later) store(match, Object.assign({}, match, { uid }, later ? { modifiedAt: incIso } : {}));
-      counts.unchanged++;
+    const localTimes = fieldTimesOf(match);
+    const result = Object.assign({}, match, { uid });
+    const times = {};
+    let taken = false;
+    let timesMoved = false;
+    FIELD_GROUPS.forEach((g) => {
+      const incTime = incTimes[g];
+      const localTime = Date.parse(localTimes[g]) || 0;
+      const same = sameGroup(match, inc, g);
+      // The later change wins; at the same time, the larger value, so every device picks the same.
+      const newer = incTime > localTime || (incTime === localTime && !same && groupKey(inc, g) > groupKey(match, g));
+      if (!same && newer) {
+        fieldsOfGroup(g).forEach((f) => { result[f] = inc[f] === undefined ? defaultFor(f) : inc[f]; });
+        times[g] = isoOf(incTime);
+        taken = true;
+      } else if (same && inc.uid && incTime > localTime) {
+        times[g] = isoOf(incTime); // same value: keep the later time, so devices end up identical
+        timesMoved = true;
+      } else {
+        times[g] = localTimes[g];
+      }
+    });
+    result.fieldTimes = times;
+    result.modifiedAt = latestOf(times, match.modifiedAt);
+    const hadTimes = Boolean(match.fieldTimes);
+    if (taken) {
+      store(match, result);
+      counts.updated++;
       return;
     }
-    const updated = Object.assign({}, match, contentOf(inc), { uid, modifiedAt: incIso });
-    store(match, updated);
-    counts.updated++;
+    if (uid !== match.uid || timesMoved || (!hadTimes && result.modifiedAt !== match.modifiedAt)) store(match, result);
+    counts.unchanged++;
   });
 
   parsed.deleted.forEach((d) => {
@@ -354,7 +441,7 @@ function mergeBackup(localRecords, parsed, nowIso, makeUid) {
 }
 
 const recordsExports = {
-  BACKUP_FORMAT, BACKUP_VERSION, CONTENT_FIELDS, BackupError,
+  BACKUP_FORMAT, BACKUP_VERSION, CONTENT_FIELDS, FIELD_GROUPS, BackupError, fieldTimesOf,
   newUid, localDateString, isValidDate, makeDedupeKey, isTombstone, stampNewBook, applyChanges,
   makeTombstone, migrateV1Record, contentOf, sameContent, backupFileName, buildBackup,
   parseBackup, checkEntries, mergeBackup,
