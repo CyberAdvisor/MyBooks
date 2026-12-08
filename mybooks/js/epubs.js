@@ -33,19 +33,24 @@ function epubState(book, copy) {
 }
 
 /**
- * The buttons for a book, by its Status and whether its EPUB is here:
- * { label, nextStatus (or null: Status stays), opens (opens the reader) }.
- * `place` is 'row' (one button) or 'page' (Reading with its EPUB here gets
- * Read Now and Mark Read side by side). Unread, Read and Wanted get Next Up.
+ * The buttons for a book, by its Status and where its EPUB is (epubState:
+ * 'here', 'away' or 'none'): { label, nextStatus (or null: Status stays),
+ * opens (opens the reader), finds (asks for the linked file first, as
+ * Find… does, because this device doesn't hold it) }. `place` is 'row'
+ * (one button) or 'page' (Reading with an EPUB gets Read Now and Mark Read
+ * side by side). A book with no EPUB is read elsewhere: Reading gets Mark
+ * Read only. Unread, Read and Wanted get Next Up.
  */
-function bookActions(status, epubHere, place) {
-  const markRead = { label: 'Mark Read', nextStatus: 'Read', opens: false };
+function bookActions(status, where, place) {
+  const markRead = { label: 'Mark Read', nextStatus: 'Read', opens: false, finds: false };
+  const hasEpub = where === 'here' || where === 'away';
+  const finds = where === 'away';
   if (status === 'Reading') {
-    if (!epubHere) return [markRead];
-    const readNow = { label: 'Read Now', nextStatus: null, opens: true };
+    if (!hasEpub) return [markRead];
+    const readNow = { label: 'Read Now', nextStatus: null, opens: true, finds };
     return place === 'page' ? [readNow, markRead] : [readNow];
   }
-  if (status === 'Next Up') return [{ label: 'Read Now', nextStatus: 'Reading', opens: epubHere }];
+  if (status === 'Next Up') return [{ label: 'Read Now', nextStatus: 'Reading', opens: hasEpub, finds }];
   if (['Unread', 'Read', 'Wanted'].includes(status)) return [{ label: 'Next Up', nextStatus: 'Next Up', opens: false }];
   return [];
 }

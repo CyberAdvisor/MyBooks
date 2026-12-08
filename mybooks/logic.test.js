@@ -778,16 +778,20 @@ test('epubs: epubState is here only when this device holds the linked file', () 
   assert.strictEqual(epubs.epubState({ epubHash: '' }, { bytes: new ArrayBuffer(4), hash: HASH }), 'none');
 });
 
-test('epubs: bookActions: Read Now opens the reader only with the EPUB here; Reading gets both on its page', () => {
-  const labels = (list) => list.map((a) => `${a.label}>${a.nextStatus || '-'}${a.opens ? ' opens' : ''}`);
-  assert.deepStrictEqual(labels(epubs.bookActions('Reading', true, 'page')), ['Read Now>- opens', 'Mark Read>Read']);
-  assert.deepStrictEqual(labels(epubs.bookActions('Reading', true, 'row')), ['Read Now>- opens']);
-  assert.deepStrictEqual(labels(epubs.bookActions('Reading', false, 'page')), ['Mark Read>Read']);
-  assert.deepStrictEqual(labels(epubs.bookActions('Next Up', true, 'row')), ['Read Now>Reading opens']);
-  assert.deepStrictEqual(labels(epubs.bookActions('Next Up', false, 'row')), ['Read Now>Reading']);
-  assert.deepStrictEqual(labels(epubs.bookActions('Unread', true, 'page')), ['Next Up>Next Up']);
-  ['Read', 'Wanted'].forEach((s) => ['row', 'page'].forEach((p) => assert.deepStrictEqual(labels(epubs.bookActions(s, true, p)), ['Next Up>Next Up'], `${s} ${p}`)));
-  assert.deepStrictEqual(epubs.bookActions('To Read', true, 'page'), [], 'an old status name gets no button');
+test('epubs: bookActions: Read Now for any linked EPUB (finding it first when not here); Reading gets both on its page', () => {
+  const labels = (list) => list.map((a) => `${a.label}>${a.nextStatus || '-'}${a.opens ? ' opens' : ''}${a.finds ? ' finds' : ''}`);
+  assert.deepStrictEqual(labels(epubs.bookActions('Reading', 'here', 'page')), ['Read Now>- opens', 'Mark Read>Read']);
+  assert.deepStrictEqual(labels(epubs.bookActions('Reading', 'here', 'row')), ['Read Now>- opens']);
+  assert.deepStrictEqual(labels(epubs.bookActions('Reading', 'away', 'page')), ['Read Now>- opens finds', 'Mark Read>Read']);
+  assert.deepStrictEqual(labels(epubs.bookActions('Reading', 'away', 'row')), ['Read Now>- opens finds']);
+  assert.deepStrictEqual(labels(epubs.bookActions('Reading', 'none', 'page')), ['Mark Read>Read']);
+  assert.deepStrictEqual(labels(epubs.bookActions('Reading', 'none', 'row')), ['Mark Read>Read']);
+  assert.deepStrictEqual(labels(epubs.bookActions('Next Up', 'here', 'row')), ['Read Now>Reading opens']);
+  assert.deepStrictEqual(labels(epubs.bookActions('Next Up', 'away', 'row')), ['Read Now>Reading opens finds']);
+  assert.deepStrictEqual(labels(epubs.bookActions('Next Up', 'none', 'row')), ['Read Now>Reading']);
+  assert.deepStrictEqual(labels(epubs.bookActions('Unread', 'away', 'page')), ['Next Up>Next Up']);
+  ['Read', 'Wanted'].forEach((s) => ['row', 'page'].forEach((p) => assert.deepStrictEqual(labels(epubs.bookActions(s, 'here', p)), ['Next Up>Next Up'], `${s} ${p}`)));
+  assert.deepStrictEqual(epubs.bookActions('To Read', 'here', 'page'), [], 'an old status name gets no button');
 });
 
 test('epubs: progress and foot lines, sizes', () => {

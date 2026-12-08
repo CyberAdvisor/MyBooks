@@ -815,7 +815,7 @@ await test('linked but not on this device: Find… with the linked file brings i
   }));
   await window.openDetail(id);
   assert.strictEqual(d.getElementById('epubRow').querySelector('.field-value').textContent, 'Not on this deviceFind…');
-  assert.deepStrictEqual(bookButtons(d), ['Mark Read'], 'not here: no Read Now');
+  assert.deepStrictEqual(bookButtons(d), ['Read Now', 'Mark Read'], 'linked but not here: Read Now too');
 
   await pickEpub(window, epubFile('pride-2.epub', 'other'));
   assert.strictEqual(d.getElementById('sheetTitle').textContent, 'This isn’t the linked file');
@@ -838,6 +838,56 @@ await test('linked but not on this device: Find… with the linked file brings i
   await window.db.attachEpub(id, await epubFile('pride-2.epub', 'other').arrayBuffer(), { name: 'pride-2.epub', size: 5, hash: 'd'.repeat(64) });
   const copy = await window.db.getEpub(id);
   assert.deepStrictEqual([copy.name, copy.cfi, copy.fraction], ['pride-2.epub', 'epubcfi(/6/4)', 0.42]);
+});
+
+await test('Read Now on a linked EPUB not here opens the picker first, then the reader once the file is kept; a row on Next Up moves to Reading', async () => {
+  const window = await createApp();
+  const d = window.document;
+  const linked = epubFile('pride.epub', 'linked');
+  const hash = await window.epubs.fingerprint(await linked.arrayBuffer());
+  const add = (status) => window.db.addBook(Object.assign(window.db.emptyBook(), {
+    title: `Pride ${status}`, author: 'Jane Austen', status, epubName: 'pride.epub', epubSize: linked.size, epubHash: hash,
+  }));
+  const input = d.getElementById('epubFileInput');
+  let picks = 0;
+  input.click = () => { picks++; };
+  const feed = async (file) => {
+    Object.defineProperty(input, 'files', { value: [file], configurable: true });
+    input.dispatchEvent(new window.Event('change', { bubbles: true }));
+    await wait(60);
+  };
+
+  // Book page, Reading: the picker opens and nothing else until a file comes.
+  const reading = await add('Reading');
+  await window.openDetail(reading);
+  clickBookButton(d, 'Read Now');
+  await wait();
+  assert.strictEqual(picks, 1, 'Read Now opens the picker');
+  assert.strictEqual(window.openedReader, undefined, 'the reader waits for the file');
+  await feed(linked);
+  assert.strictEqual(window.openedReader, reading, 'the linked file is kept and the reader opens');
+  assert.strictEqual(d.getElementById('epubRow').querySelector('.field-value').textContent, 'On this device');
+
+  // Find… keeps the file without opening the reader.
+  window.openedReader = undefined;
+  const other = await add('Reading');
+  await window.openDetail(other);
+  d.getElementById('epubPickBtn').click();
+  await feed(linked);
+  assert.strictEqual(window.openedReader, undefined, 'Find… alone doesn\'t open the reader');
+
+  // Library row, Next Up: Read Now moves it to Reading and opens the picker.
+  const nextUp = await add('Next Up');
+  await window.renderListView();
+  const row = d.querySelector(`.row[data-book-id="${nextUp}"] .row-action-btn`);
+  assert.strictEqual(row.textContent, 'Read Now');
+  row.click();
+  await wait(60);
+  assert.strictEqual(picks, 3);
+  assert.strictEqual((await window.db.getBook(nextUp)).status, 'Reading', 'moved to Reading even before a file is picked');
+  assert.strictEqual(window.openedReader, undefined);
+  await feed(linked);
+  assert.strictEqual(window.openedReader, nextUp);
 });
 
 await test('Find… with another file: Use It Anyway links that file instead', async () => {

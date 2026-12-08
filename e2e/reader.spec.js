@@ -124,6 +124,20 @@ test('Read Now opens the EPUB in the reader; its scripts don\'t run; arrow keys 
   expect(problems).toEqual([]);
 });
 
+test('Read Now on a book whose linked EPUB isn\'t here opens the file picker, then the reader with the picked file', async ({ page }) => {
+  const problems = watchProblems(page);
+  const id = await addBookWithEpub(page, 'Reading');
+  await page.evaluate(async (bookId) => { await window.db.removeEpubCopy(bookId); await window.renderDetailView(); }, id);
+  await expect(page.locator('#epubRow .field-value')).toHaveText('Not on this deviceFind…');
+  const chooser = page.waitForEvent('filechooser');
+  await page.locator('#detailBookActions button[data-action="Read Now"]').click();
+  await (await chooser).setFiles({ name: 'a-test-book.epub', mimeType: 'application/epub+zip', buffer: EPUB });
+  await expect(page).toHaveURL(new RegExp(`/mybooks/reader\\?book=${id}$`));
+  await waitForBook(page);
+  await expect(page.locator('#readerTitle')).toHaveText('A Test Book');
+  expect(problems).toEqual([]);
+});
+
 test('on a phone-width page, a box the book makes 550 pixels wide stays inside the page', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   const id = await addBookWithEpub(page, 'Next Up');

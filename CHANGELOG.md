@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.10.18
+- A book whose EPUB is linked but not on this device now has **Read Now**, on its row and its page, as it does when the file is here. Read Now opens the file picker; pick the book's file and it is kept on this device and opens in the reader where you left off. Before, a Reading book in that state showed only Mark Read, and Read Now on a Next Up book moved it to Reading without opening anything.
+- A book with no EPUB is unchanged: Reading shows Mark Read.
+
 ## 1.10.17
 - Settings › Sources and Categories: tap a value, then **Delete…** to remove it. Its books move to None or to another value you pick, and nothing else about them changes.
 - Sources have no built-in values any more: like categories, the list holds the sources your books use, and you add your own on a book's Edit screen. A new book starts with no source (it was Kindle).

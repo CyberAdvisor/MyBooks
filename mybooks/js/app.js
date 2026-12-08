@@ -21,7 +21,7 @@ if (logic.isFramed(window)) {
 
 // App version, shown in the bottom bar and in Settings › About. Bump it,
 // every ?v= in index.html and CHANGELOG.md together on every release.
-const APP_VERSION = 'v1.10.17';
+const APP_VERSION = 'v1.10.18';
 
 // The announcement shown at the top of the Library until dismissed. Give a
 // new announcement a new id so it shows again for people who dismissed the
@@ -77,6 +77,7 @@ const state = {
   listsField: null,         // 'source' | 'category' on Settings › Lists
   epubIndex: new Map(),     // bookId -> this device's EPUB copy, without its file (db.getEpubIndex)
   epubPickFor: null,        // id of the book whose Find… / Add EPUB… picker is open
+  epubOpenAfter: false,     // the picker came from Read Now: open the reader once the file is kept
 };
 
 // ---------- Small DOM helpers ----------
@@ -338,8 +339,8 @@ function buildIndexRow(name, count, indexType, subtitle) {
 function buildBookRow(book) {
   const cover = el('div', { class: 'cover' });
   setCoverImage(cover, book.coverUrl);
-  const here = epubs.epubState(book, state.epubIndex.get(book.id)) === 'here';
-  const action = epubs.bookActions(book.status, here, 'row')[0];
+  const where = epubs.epubState(book, state.epubIndex.get(book.id));
+  const action = epubs.bookActions(book.status, where, 'row')[0];
   return el('div', { class: 'row', 'data-book-id': String(book.id) }, [
     cover,
     el('div', { class: 'row-text' }, [
@@ -355,7 +356,7 @@ function buildBookRow(book) {
       onclick: async (e) => {
         e.stopPropagation();
         await runBookAction(book.id, action);
-        if (!action.opens) renderListView();
+        if (!action.opens || action.finds) renderListView();
       },
     }) : null,
     el('span', { class: 'chev-right', text: '›', 'aria-hidden': 'true' }),
@@ -364,11 +365,15 @@ function buildBookRow(book) {
 
 /**
  * A book's button (epubs.bookActions): sets its next Status, if any, then
- * opens the reader when the button reads the book here.
+ * opens the reader. When the linked EPUB isn't on this device, the file
+ * picker opens first (before anything is awaited, as iPhone Safari opens a
+ * picker only straight from a tap) and the reader opens once the file is
+ * kept; a cancelled picker leaves the new Status in place.
  */
 async function runBookAction(id, action) {
+  if (action.finds) pickEpubFor(id, true);
   if (action.nextStatus) await db.updateBook(id, { status: action.nextStatus });
-  if (action.opens) openReader(id);
+  if (action.opens && !action.finds) openReader(id);
 }
 
 /**
@@ -415,14 +420,14 @@ async function renderDetailView() {
   renderHero(book);
   $('detailStatusBadge').textContent = book.status;
 
-  const actions = epubs.bookActions(book.status, epubState === 'here', 'page');
+  const actions = epubs.bookActions(book.status, epubState, 'page');
   fill($('detailBookActions'), actions.map((action, i) => el('button', {
     class: 'book-action-btn' + (i > 0 ? ' secondary' : ''),
     'data-action': action.label,
     text: action.label,
     onclick: async () => {
       await runBookAction(book.id, action);
-      if (!action.opens) await renderDetailView();
+      if (!action.opens || action.finds) await renderDetailView();
     },
   })));
   const progress = epubState === 'none' ? '' : epubs.progressLabel(copy);
@@ -451,14 +456,18 @@ function epubRow(epubState) {
     el('span', { class: 'field-label', text: 'EPUB' }),
     el('span', { class: 'field-value epub-value' }, [
       el('span', { text: EPUB_STATE_TEXT[epubState] }),
-      label ? el('button', { class: 'inline-btn', id: 'epubPickBtn', text: label, onclick: () => pickEpubFor(state.currentDetailId) }) : null,
+      label ? el('button', { class: 'inline-btn', id: 'epubPickBtn', text: label, onclick: () => pickEpubFor(state.currentDetailId, false) }) : null,
     ]),
   ]);
 }
 
-/** Find… / Add EPUB…: opens the file picker for this book. */
-function pickEpubFor(id) {
+/**
+ * Find… / Add EPUB… (and Read Now without the file here): opens the file
+ * picker for this book; `openAfter` opens the reader once the file is kept.
+ */
+function pickEpubFor(id, openAfter) {
   state.epubPickFor = id;
+  state.epubOpenAfter = Boolean(openAfter);
   $('epubFileInput').click();
 }
 
@@ -492,7 +501,10 @@ async function handleEpubPicked(event) {
   if (!picked) return;
   const book = await db.getBook(id);
   if (!book) return;
-  confirmLinkedFile(book, picked.info, () => keepEpub(book, picked.bytes, picked.info));
+  const openAfter = state.epubOpenAfter;
+  confirmLinkedFile(book, picked.info, async () => {
+    if (await keepEpub(book, picked.bytes, picked.info) && openAfter) openReader(book.id);
+  });
 }
 
 /** Runs `use` at once, or after "Use It Anyway" when the book links a different file. */
