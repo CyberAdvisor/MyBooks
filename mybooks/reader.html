@@ -1,0 +1,77 @@
+<!DOCTYPE html>
+<html lang="en" class="theme-light">
+<head>
+<meta charset="UTF-8">
+<!-- The reader's own policy. foliate-js styles each book page and its own frame with style elements, and books bring their own, so inline styles are allowed here (and only here); book pages, their images and fonts come from blob: addresses. Scripts still come only from this site, and book pages inherit this policy. -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' blob:; img-src 'self' blob: data:; font-src 'self' blob: data:; media-src blob:; frame-src blob:; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'">
+<meta name="referrer" content="strict-origin-when-cross-origin">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>My Books</title>
+<meta name="theme-color" content="#FBFAF7">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icons/icon-180.png">
+<link rel="stylesheet" href="style.css?v=1.9.1">
+<script src="js/readertheme.js?v=1.9.1"></script>
+</head>
+<body class="reader-page">
+<div class="reader">
+  <div class="reader-bar">
+    <a class="reader-back" id="readerBack" href="./">‹ My Books</a>
+    <span class="reader-title" id="readerTitle"></span>
+    <button class="reader-aa" id="readerSettingsBtn" aria-label="Reading settings" hidden>Aa</button>
+  </div>
+  <div class="reader-book" id="readerBook"></div>
+  <div class="reader-foot" id="readerFoot" aria-live="polite"></div>
+  <div class="reader-missing" id="readerMissing" hidden>
+    <div class="reader-missing-title" id="readerMissingTitle"></div>
+    <div class="reader-missing-text" id="readerMissingText"></div>
+    <a class="reader-missing-btn" id="readerMissingBtn" href="./">Open Book Page</a>
+  </div>
+</div>
+
+<!-- Reading settings (Aa) -->
+<div class="sheet-backdrop" id="readerSettings" hidden>
+  <div class="sheet reader-sheet" role="dialog" aria-modal="true" aria-labelledby="readerSettingsTitle">
+    <div class="reader-sheet-head">
+      <h2 class="sheet-title" id="readerSettingsTitle">Reading settings</h2>
+      <button class="nav-done" id="readerSettingsDone">Done</button>
+    </div>
+    <div class="reader-setting"><span class="reader-setting-label">Theme</span>
+      <div class="segmented" data-setting="theme"><button class="segment" data-value="light">Light</button><button class="segment" data-value="dark">Dark</button></div></div>
+    <div class="reader-setting"><span class="reader-setting-label">Font size</span>
+      <div class="reader-size"><button class="reader-size-btn small" id="fontSmaller" aria-label="Smaller text">A</button><span class="reader-size-value" id="fontSizeValue"></span><button class="reader-size-btn" id="fontLarger" aria-label="Larger text">A</button></div></div>
+    <div class="reader-setting"><span class="reader-setting-label">Font</span>
+      <div class="segmented" data-setting="font"><button class="segment" data-value="book">Book</button><button class="segment" data-value="serif">Serif</button><button class="segment" data-value="sans">Sans</button></div></div>
+    <div class="reader-setting"><span class="reader-setting-label">Margins</span>
+      <div class="segmented" data-setting="margins"><button class="segment" data-value="narrow">Narrow</button><button class="segment" data-value="medium">Medium</button><button class="segment" data-value="wide">Wide</button></div></div>
+    <div class="reader-setting"><span class="reader-setting-label">Line spacing</span>
+      <div class="segmented" data-setting="spacing"><button class="segment" data-value="tight">Tight</button><button class="segment" data-value="normal">Normal</button><button class="segment" data-value="loose">Loose</button></div></div>
+    <div class="reader-setting"><span class="reader-setting-label">Paragraphs</span>
+      <div class="segmented" data-setting="paragraphs"><button class="segment" data-value="book">Book's own</button><button class="segment" data-value="indented">Indented</button><button class="segment" data-value="spaced">Spaced</button></div></div>
+    <div class="reader-setting"><span class="reader-setting-label">Justify</span>
+      <div class="segmented" data-setting="justify"><button class="segment" data-value="on">On</button><button class="segment" data-value="off">Off</button></div></div>
+    <div class="reader-setting"><span class="reader-setting-label">Columns</span>
+      <div class="segmented" data-setting="columns"><button class="segment" data-value="auto">Auto</button><button class="segment" data-value="one">One</button></div></div>
+    <p class="sheet-note">Settings apply to every book on this device. Auto shows two columns when the window is wide.</p>
+  </div>
+</div>
+
+<!-- Last page -->
+<div class="sheet-backdrop" id="readerFinished" hidden>
+  <div class="sheet" role="dialog" aria-modal="true" aria-labelledby="readerFinishedTitle">
+    <h2 class="sheet-title" id="readerFinishedTitle">You've finished this book</h2>
+    <div class="sheet-body"><p>Mark it Read? Its Finished date becomes today.</p></div>
+    <div class="sheet-buttons">
+      <button class="sheet-btn" id="readerMarkRead">Mark Read</button>
+      <button class="sheet-btn secondary" id="readerNotNow">Not Now</button>
+    </div>
+  </div>
+</div>
+
+<script src="js/logic.js?v=1.9.1"></script>
+<script src="js/records.js?v=1.9.1"></script>
+<script src="js/epubs.js?v=1.9.1"></script>
+<script src="js/db.js?v=1.9.1"></script>
+<script type="module" src="js/reader.js?v=1.9.1"></script>
+</body>
+</html>

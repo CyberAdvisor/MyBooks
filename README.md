@@ -31,7 +31,6 @@ mybooks/             The actual app - this is the part you'd self-host on its ow
   js/csv.js           CSV import/export
   js/rating.js        1-5 star rating rendering
   js/app.js           Wires everything above to the UI - no business logic of its own
-scripts/build-site.mjs Copies only the public files (landing page + app, no tests) into _site/ for hosting
 ```
 
 It calls the Open Library public API directly from your browser when you search for a book or tap Refresh from Online Sources. No other network calls are made from the app itself - Google Books is used only by a separate, standalone script (see "Filling in covers after a CSV import" below), not from the browser.
@@ -44,7 +43,7 @@ It calls the Open Library public API directly from your browser when you search 
 - **Browsers can clear it unexpectedly**, especially on iOS - storage can be evicted under storage pressure, after a restart, or after a period of inactivity. This is a platform limitation, not something the app can prevent.
 - **Manual backup/restore is built in** for exactly this reason: open the Backup tab, tap "Backup Now" to download a dated `.json` file, and restore from it later if your library ever disappears.
 - **No sharing between devices.** Adding a book on your phone doesn't make it appear on your laptop - each browser/device has its own separate library, though you can move a backup file between devices manually (AirDrop, iCloud Drive, email, whatever you'd normally use to move a file).
-- **Your library is never sent anywhere** except the two APIs above, and only when you actively search or refresh - the data about what you own, are reading, or rated never leaves your device otherwise.
+- **The only outside requests the app makes are Open Library searches** (the title and author you search for, when you search or refresh) - what you own, are reading or rated stays in your browser.
 - **The code being public does not expose your data** - see the hosting note below.
 
 ## Hosting your own copy on GitHub Pages
@@ -62,7 +61,7 @@ Recommended over opening `index.html` directly as a downloaded file - iOS Safari
 
 ### How mybooks.fyi itself is published
 
-The maintainer's own copy of this folder is the master; GitHub holds the public copy of the code. `npm run build` copies just the public files into `_site/`. `npm run deploy:draft` runs the tests and uploads that folder to Netlify as a preview, and `npm run deploy:live` publishes it after the preview checks out. These scripts need the maintainer's Netlify login, so they do nothing for a fork - use the GitHub Pages steps above for your own copy.
+The maintainer's own copy of this folder is the master; GitHub holds the public copy of the code. `npm run build` copies just the public files into `_site/`. `npm run deploy:draft` runs the tests and uploads that folder to Netlify as a preview at the fixed address draft--mybooks-fyi.netlify.app, and `npm run deploy:live` publishes it after the preview checks out. These scripts need the maintainer's Netlify login, so they do nothing for a fork - use the GitHub Pages steps above for your own copy.
 
 ### Or use an already-hosted copy
 
@@ -77,12 +76,13 @@ This app was built with [Claude](https://claude.ai). To make changes (add a feat
 - This README - what the app does, how it's laid out, and its limits
 - `mybooks/logic.test.js` - Node unit tests for the pure logic/CSV/rating/API-parsing functions
 - `mybooks/app.test.js` - integration tests that load the real app into a simulated browser and click through actual user flows
+- `e2e/` - browser tests (Playwright, Chromium) against the built site, for what a simulated browser can't check: the Content Security Policy, covers loading and frame refusal
 
 **To customize:**
 
 1. Clone your copy of the repo and open it with Claude Code (or attach this README and the files you want changed to a Claude conversation).
 2. Describe the change you want.
-3. Ask Claude to run the tests: `npm ci` once, then `npm test` from the repo root (Node 22 or later).
+3. Ask Claude to run the tests: `npm ci` and `npx playwright install chromium` once, then `npm test` from the repo root (Node 22 or later).
 4. Commit and push; if your copy is hosted on GitHub Pages, it publishes the change.
 
 ## Limitations
@@ -98,7 +98,7 @@ Importing a CSV brings in title, author, status, notes, and the rest - but not a
 
 **One at a time**: open a book's detail screen, tap Edit, and either paste a copied cover image onto the cover thumbnail or use Upload Photo. Fine for a handful of books.
 
-**In bulk, for a whole library at once**: use the standalone `mybooks/refresh_covers_from_google.py` script together with a free Google Books API key. This is the only place Google Books data enters this app at all - it's not called from the browser, because Google's keyless quota is shared by every site that uses it and runs out quickly.
+**In bulk, for a whole library at once**: use the standalone `mybooks/refresh_covers_from_google.py` script together with a free Google Books API key. This is the only place Google Books data enters this app at all - it's not called from the browser, because Google Books' keyless quota is shared by everyone and usually used up.
 
 1. Get a free key: [console.cloud.google.com](https://console.cloud.google.com) → create/select a project → enable the **Books API** → **Credentials** → **Create Credentials → API key**. No billing required.
 2. In the app, go to **Backup** and tap **Backup Now** to export your library as a `.json` file.

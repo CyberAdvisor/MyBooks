@@ -10,9 +10,7 @@
  * covers after a CSV import. That split exists because Google Books'
  * keyless/anonymous quota is a small pool shared across every unkeyed
  * request on the internet, not something scoped to one app or user, so
- * calling it from every visitor's browser was unreliable in practice -
- * see CLAUDE_CONTEXT.md for the full history if you're wondering why
- * this app only has one online source instead of two.
+ * calling it from every visitor's browser was unreliable in practice.
  *
  * Pure parsing/selection logic is separated from fetch calls so it can be
  * unit-tested without a network connection.
@@ -55,6 +53,7 @@ function parseOpenLibraryResults(docs) {
       author: Array.isArray(doc.author_name) ? doc.author_name.join(', ') : '',
       synopsis: '', // Open Library search endpoint doesn't return synopsis directly
       category: Array.isArray(doc.subject) ? doc.subject[0] || '' : '',
+      year: Number.isInteger(doc.first_publish_year) ? doc.first_publish_year : null,
       coverUrl: chooseCoverUrl(coverCandidates),
       workKey: doc.key || '',
     };

@@ -1,0 +1,154 @@
+/**
+ * e2e/app.spec.js
+ * Real-browser checks that jsdom can't make: the Content Security Policy,
+ * covers loading as images, refusing to run inside a frame, the upgrade of
+ * a version-1 library in a real IndexedDB, and an upgrade held up by
+ * another tab.
+ */
+const { test, expect } = require('@playwright/test');
+
+// These tests fake Open Library per page; a service worker's own requests
+// would go past those fakes, so it stays off here (offline.spec.js has it on).
+test.use({ serviceWorkers: 'block' });
+
+// A 1x1 PNG, served for every faked cover.
+const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=', 'base64');
+
+/** Records console errors, uncaught exceptions and CSP violations on a page. */
+async function watchProblems(page) {
+  const problems = [];
+  // The browser asks for /favicon.ico on its own; the site has none, and that
+  // 404 says nothing about the page. Every other failed request counts.
+  page.on('response', (r) => { if (r.status() >= 400 && !r.url().endsWith('/favicon.ico')) problems.push(`HTTP ${r.status()}: ${r.url()}`); });
+  page.on('console', (m) => { if (m.type() === 'error' && !m.text().startsWith('Failed to load resource')) problems.push('console: ' + m.text()); });
+  page.on('pageerror', (e) => problems.push('pageerror: ' + e.message));
+  await page.addInitScript(() => {
+    document.addEventListener('securitypolicyviolation', (e) => {
+      console.error(`CSP violation: ${e.violatedDirective} ${e.blockedURI}`);
+    });
+  });
+  return problems;
+}
+
+/** Fakes Open Library: one search result for Dune, its work record, and covers. */
+async function fakeOpenLibrary(page) {
+  await page.route('https://openlibrary.org/search.json**', (route) => route.fulfill({
+    json: { docs: [{ title: 'Dune', author_name: ['Frank Herbert'], subject: ['Science Fiction'], cover_i: 123, key: '/works/OL1W' }] },
+  }));
+  await page.route('https://openlibrary.org/works/**', (route) => route.fulfill({
+    json: { description: 'A desert planet, noble houses and the spice that holds the universe together.' },
+  }));
+  await page.route('https://covers.openlibrary.org/**', (route) => route.fulfill({ contentType: 'image/png', body: PNG }));
+}
+
+test('the app starts with no errors or policy violations', async ({ page }) => {
+  const problems = await watchProblems(page);
+  await page.goto('/mybooks/');
+  await expect(page.locator('#versionLink')).toHaveText(/^v\d/);
+  await expect(page.locator('#listContent')).toContainText('No books yet');
+  expect(problems).toEqual([]);
+});
+
+test('a book added from a search shows its cover', async ({ page }) => {
+  const problems = await watchProblems(page);
+  await fakeOpenLibrary(page);
+  await page.goto('/mybooks/');
+  await page.locator('#navAdd').click();
+  await page.locator('#addSearchTitle').fill('Dune');
+  await page.locator('#addSearchBtn').click();
+  await page.locator('#addMatchResults .match-item').first().click();
+  await page.locator('#previewAddBtn').click();
+
+  const cover = page.locator('#listContent .row .cover').first();
+  await expect(cover).toHaveCSS('background-image', /covers\.openlibrary\.org\/b\/id\/123-L\.jpg/);
+  // The image itself loaded under the policy (img-src), not just the CSS value.
+  const loaded = await page.evaluate(() => new Promise((resolve) => {
+    const img = new Image();
+    img.onload = () => resolve(img.naturalWidth > 0);
+    img.onerror = () => resolve(false);
+    img.src = 'https://covers.openlibrary.org/b/id/123-L.jpg';
+  }));
+  expect(loaded).toBe(true);
+  expect(problems).toEqual([]);
+});
+
+/**
+ * Opens the database as v1.6 did, from a page on the same origin (the
+ * landing page; Playwright's evaluate isn't bound by its CSP). With books,
+ * it creates and fills a version-1 library and closes it; with keepOpen it
+ * holds the connection open, like an old tab, and never lets go.
+ */
+async function openV1Library(page, books, keepOpen) {
+  await page.goto('/');
+  await page.evaluate(([list, hold]) => new Promise((resolve, reject) => {
+    const req = indexedDB.open('book_library', 1);
+    req.onupgradeneeded = () => {
+      const store = req.result.createObjectStore('books', { keyPath: 'id', autoIncrement: true });
+      ['title', 'author', 'category', 'status'].forEach((n) => store.createIndex(n, n, { unique: false }));
+      list.forEach((b) => store.add(b));
+    };
+    req.onsuccess = () => { if (!hold) req.result.close(); else window.oldTab = req.result; resolve(); };
+    req.onerror = () => reject(req.error);
+  }), [books, keepOpen]);
+}
+
+test('a version-1 library upgrades: backup offered once, statuses mapped, books kept', async ({ page }) => {
+  const problems = await watchProblems(page);
+  await openV1Library(page, [
+    { title: 'Dune', author: 'Frank Herbert', status: 'To Read', source: 'Kindle', rating: 5, coverUrl: '' },
+    { title: 'Sapiens', author: 'Yuval Noah Harari', status: 'Shelved', source: ['Library', 'Personal'], coverUrl: '' },
+  ], false);
+  await page.goto('/mybooks/');
+  await expect(page.locator('#sheetTitle')).toHaveText('Back up your library first');
+  const download = page.waitForEvent('download');
+  await page.getByRole('button', { name: 'Back Up Now' }).click();
+  expect((await download).suggestedFilename()).toMatch(/^mybooks-backup-\d{4}-\d{2}-\d{2}\.json$/);
+
+  await expect(page.locator('.section-header[data-status="Next Up"] .count')).toHaveText('1');
+  await expect(page.locator('.section-header[data-status="Unread"] .count')).toHaveText('1');
+  await expect(page.locator('#listContent')).toContainText('Sapiens');
+  await expect(page.locator('#sheet')).toBeHidden();
+
+  await page.reload();
+  await expect(page.locator('#listContent')).toContainText('Dune');
+  await expect(page.locator('#sheet')).toBeHidden();
+  expect(problems).toEqual([]);
+});
+
+test('an older tab holding the library open: "Close other My Books tabs", then the upgrade carries on', async ({ page, context }) => {
+  const oldTab = await context.newPage();
+  await openV1Library(oldTab, [], true);
+  await page.goto('/mybooks/');
+  await expect(page.locator('#sheetTitle')).toHaveText('Close other My Books tabs');
+  await oldTab.evaluate(() => window.oldTab.close());
+  await expect(page.locator('#sheet')).toBeHidden();
+  await expect(page.locator('#listContent')).toContainText('No books yet');
+});
+
+test('a tab opened while another waits to upgrade says "Close other My Books tabs" instead of staying blank', async ({ page, context }) => {
+  const oldTab = await context.newPage();
+  await openV1Library(oldTab, [], true);
+  const waiting = await context.newPage();
+  await waiting.goto('/mybooks/');
+  await expect(waiting.locator('#sheetTitle')).toHaveText('Close other My Books tabs');
+  // This tab's open is queued behind the waiting upgrade: no blocked event reaches it.
+  await page.goto('/mybooks/');
+  await expect(page.locator('#sheetTitle')).toHaveText('Close other My Books tabs', { timeout: 6000 });
+  await expect(page.locator('#sheet')).toBeVisible();
+  await oldTab.evaluate(() => window.oldTab.close());
+  await expect(page.locator('#sheet')).toBeHidden({ timeout: 6000 });
+  await expect(page.locator('#listContent')).toContainText('No books yet');
+});
+
+test('the app refuses to run inside another page', async ({ page, baseURL }) => {
+  await page.setContent(`<iframe src="${baseURL}/mybooks/" width="400" height="300"></iframe>`);
+  const frame = page.frameLocator('iframe');
+  await expect(frame.locator('body')).toContainText("can't run inside another page");
+});
+
+test('the landing page loads with no errors or policy violations', async ({ page }) => {
+  const problems = await watchProblems(page);
+  await page.goto('/');
+  await expect(page.locator('h1')).toBeVisible();
+  expect(problems).toEqual([]);
+});

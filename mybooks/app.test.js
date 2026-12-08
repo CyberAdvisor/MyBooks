@@ -13,12 +13,12 @@
 const fs = require('fs');
 const path = require('path');
 const assert = require('assert');
-const { JSDOM } = require('jsdom');
+const { JSDOM, VirtualConsole } = require('jsdom');
 const { IDBFactory, IDBKeyRange } = require('fake-indexeddb');
 
 const APP_DIR = __dirname;
 const HTML = fs.readFileSync(path.join(APP_DIR, 'index.html'), 'utf8');
-const JS_FILES = ['js/logic.js', 'js/db.js', 'js/api.js', 'js/csv.js', 'js/rating.js', 'js/app.js'];
+const JS_FILES = ['js/logic.js', 'js/records.js', 'js/epubs.js', 'js/db.js', 'js/api.js', 'js/csv.js', 'js/rating.js', 'js/epubfile.js', 'js/app.js'];
 
 let pass = 0, fail = 0;
 const failures = [];
@@ -29,21 +29,111 @@ const failures = [];
  * this is what keeps tests from leaking data into each other). Runs the
  * app's real init() via a DOMContentLoaded dispatch, then waits for the
  * initial async render to settle before handing control back.
+ * options.factory: an IDBFactory prepared beforehand (e.g. a version-1
+ * library); options.before(window): runs before the app's scripts.
  */
-async function createApp() {
-  const dom = new JSDOM(HTML, { url: 'http://localhost/', runScripts: 'outside-only' });
+async function createApp(options = {}) {
+  // jsdom has no navigation or scrolling; the app's calls to them are fine to drop.
+  const virtualConsole = new VirtualConsole();
+  virtualConsole.forwardTo(console, { jsdomErrors: 'none' });
+  virtualConsole.on('jsdomError', (e) => { if (!/Not implemented/.test(e.message)) console.error(e); });
+  const dom = new JSDOM(HTML, { url: 'http://localhost/', runScripts: 'outside-only', virtualConsole });
   const { window } = dom;
-  window.indexedDB = new IDBFactory();
+  window.indexedDB = options.factory || new IDBFactory();
   window.IDBKeyRange = IDBKeyRange;
   window.fetch = async (url) => { throw new Error('unexpected real fetch: ' + url); };
+  // Node's Blob and File, which fake-indexeddb can store (jsdom's can't be cloned).
+  window.Blob = Blob;
+  window.File = File;
+  window.downloads = [];
+  window.URL.createObjectURL = (blob) => { window.downloads.push(blob); return 'blob:test'; };
+  window.URL.revokeObjectURL = () => {};
+  if (options.before) await options.before(window);
 
   for (const file of JS_FILES) {
     window.eval(fs.readFileSync(path.join(APP_DIR, file), 'utf8'));
   }
+  // jsdom has no crypto.subtle (the fingerprint) and no navigation (the reader).
+  window.epubs.fingerprint = async (bytes) => require('crypto').createHash('sha256').update(Buffer.from(bytes)).digest('hex');
+  window.openReader = (id) => { window.openedReader = id; };
+  // foliate-js reads a file's details in the browser tests (e2e); here each
+  // file's details come from window.epubDetails, by file name.
+  window.epubDetails = {};
+  window.epubfile.readEpubDetails = async (blob, name) => Object.assign(
+    { title: name.replace(/\.epub$/, ''), author: '', synopsis: '', cover: null }, window.epubDetails[name]);
 
   window.document.dispatchEvent(new window.Event('DOMContentLoaded', { bubbles: true, cancelable: true }));
-  await new Promise((r) => setTimeout(r, 15));
+  await new Promise((r) => setTimeout(r, 30));
   return window;
+}
+
+/** A version-1 library (the original database) in a new IDBFactory, as v1.6 left it. */
+async function v1Factory(books) {
+  const factory = new IDBFactory();
+  await new Promise((resolve, reject) => {
+    const req = factory.open('book_library', 1);
+    req.onupgradeneeded = () => {
+      const store = req.result.createObjectStore('books', { keyPath: 'id', autoIncrement: true });
+      ['title', 'author', 'category', 'status'].forEach((name) => store.createIndex(name, name, { unique: false }));
+      books.forEach((b) => store.add(b));
+    };
+    req.onsuccess = () => { req.result.close(); resolve(); };
+    req.onerror = () => reject(req.error);
+  });
+  return factory;
+}
+
+/** A book as v1.6 stored it. */
+const v1Book = (over) => Object.assign({
+  title: '', author: '', status: 'To Read', synopsis: '', source: 'Kindle', category: '',
+  series: '', seriesNumber: null, rating: null, notes: '', coverUrl: '',
+}, over);
+
+/** Clicks the message sheet's button with this label. */
+function clickSheetButton(window, label) {
+  const btn = Array.from(window.document.querySelectorAll('#sheetButtons button')).find((b) => b.textContent === label);
+  assert.ok(btn, `sheet button "${label}" not found`);
+  btn.click();
+}
+
+const fakeFile = (text) => ({ text: async () => text });
+
+/** The Book page's big buttons, by label. */
+const bookButtons = (d) => Array.from(d.querySelectorAll('#detailBookActions button')).map((b) => b.textContent);
+const clickBookButton = (d, label) => {
+  const btn = d.querySelector(`#detailBookActions button[data-action="${label}"]`);
+  assert.ok(btn, `Book page button "${label}" not found`);
+  btn.click();
+};
+
+/**
+ * A tiny file that looks like an EPUB to epubs.looksLikeEpub (a zip whose
+ * first entry is mimetype = application/epub+zip), with `extra` after it so
+ * two files can differ. Node's File, so fake-indexeddb can keep it.
+ */
+function epubFile(name, extra) {
+  const head = 'PK\u0003\u0004' + '\u0000'.repeat(26) + 'mimetypeapplication/epub+zip';
+  return new File([head + (extra || '')], name, { type: 'application/epub+zip' });
+}
+
+/** Picks files in a file input (Add from EPUB…, Match EPUBs…) and waits for the app. */
+async function pickFiles(window, inputId, files, ms) {
+  const input = window.document.getElementById(inputId);
+  Object.defineProperty(input, 'files', { value: files, configurable: true });
+  input.dispatchEvent(new window.Event('change', { bubbles: true }));
+  await wait(ms || 80);
+}
+
+/** A file's fingerprint, as the app computes it. */
+const hashOf = async (window, file) => window.epubs.fingerprint(await file.arrayBuffer());
+
+/** Picks a file in the Book page's EPUB picker (Find… / Add EPUB…). */
+async function pickEpub(window, file) {
+  const d = window.document;
+  d.getElementById('epubPickBtn').click();
+  Object.defineProperty(d.getElementById('epubFileInput'), 'files', { value: [file], configurable: true });
+  d.getElementById('epubFileInput').dispatchEvent(new window.Event('change', { bubbles: true }));
+  await wait(60);
 }
 
 async function test(label, fn) {
@@ -59,16 +149,80 @@ async function test(label, fn) {
   }
 }
 
-const wait = (ms = 10) => new Promise((r) => setTimeout(r, ms));
+const wait = (ms = 20) => new Promise((r) => setTimeout(r, ms));
 
 async function main() {
-// ---------- Startup ----------
+// ---------- Startup and the page ----------
 
-await test('Library title shows the app version, small and next to the heading', async () => {
+await test('the Library shows the My Books header, Find, the view bar and the version in the bottom bar', async () => {
   const window = await createApp();
   const d = window.document;
-  assert.strictEqual(d.getElementById('libraryTitle').textContent, 'Library');
-  assert.match(d.getElementById('libraryVersion').textContent, /^v\d/);
+  assert.strictEqual(d.title, 'My Books');
+  assert.strictEqual(d.querySelector('.brand-name').textContent, 'My Books');
+  assert.strictEqual(d.querySelector('.brand-tagline').textContent, 'Find. Read. Organize.');
+  const manifest = JSON.parse(fs.readFileSync(path.join(APP_DIR, 'manifest.webmanifest'), 'utf8'));
+  assert.strictEqual(manifest.description, 'Find. Read. Organize.', 'the Home Screen app\'s description matches the header');
+  assert.deepStrictEqual(Array.from(d.querySelectorAll('#librarySegmented .segment')).map((b) => b.textContent), ['All', 'Author', 'Category', 'Series']);
+  assert.match(d.getElementById('versionLink').textContent, /^v\d+\.\d+\.\d+$/);
+  assert.match(d.getElementById('versionLink').getAttribute('href'), /CHANGELOG\.md$/);
+  assert.ok(d.getElementById('listContent').textContent.includes('No books yet'));
+  assert.strictEqual(d.getElementById('sheet').hidden, true, 'a new library asks nothing');
+  assert.strictEqual(d.getElementById('updateBar').hidden, true, 'no service worker here: no update bar');
+  assert.ok(!d.getElementById('listContent').textContent.includes('Have a library in Safari?'), 'a browser tab gets no Home Screen hint');
+});
+
+await test('from the Home Screen, the empty Library says how to bring a Safari library across', async () => {
+  const window = await createApp({ before: (w) => { w.matchMedia = (q) => ({ matches: q === '(display-mode: standalone)' }); } });
+  const text = window.document.getElementById('listContent').textContent;
+  assert.ok(text.includes('No books yet'));
+  assert.ok(text.includes('Have a library in Safari? The Home Screen app keeps its own.'));
+});
+
+/**
+ * A stand-in for navigator.serviceWorker: `controller` says whether a
+ * version already runs this page, `waiting` whether a new one waits.
+ * Returns it with the messages sent to the waiting worker.
+ */
+function fakeServiceWorker({ controller, waiting }) {
+  const listeners = {};
+  const posted = [];
+  const worker = { state: 'installed', postMessage: (m) => posted.push(m), addEventListener() {} };
+  const registration = { waiting: waiting ? worker : null, installing: null, update: async () => {}, addEventListener() {} };
+  const sw = {
+    controller: controller ? {} : null,
+    register: async () => registration,
+    addEventListener: (type, fn) => { (listeners[type] = listeners[type] || []).push(fn); },
+    emit: (type, event) => (listeners[type] || []).forEach((fn) => fn(event || {})),
+  };
+  return { sw, posted };
+}
+const withServiceWorker = (fake) => ({ before: (w) => Object.defineProperty(w.navigator, 'serviceWorker', { value: fake.sw }) });
+
+await test('a waiting new version shows "Update available" with its version; Restart tells it to take over', async () => {
+  const fake = fakeServiceWorker({ controller: true, waiting: true });
+  const window = await createApp(withServiceWorker(fake));
+  const d = window.document;
+  assert.strictEqual(d.getElementById('updateBar').hidden, false);
+  assert.strictEqual(d.getElementById('updateDetail').textContent, 'A new version is ready.');
+  assert.strictEqual(JSON.stringify(fake.posted), '[{"type":"version"}]');
+  fake.sw.emit('message', { data: { type: 'version', version: 'v9.9.9' } });
+  assert.strictEqual(d.getElementById('updateDetail').textContent, 'v9.9.9 is ready.');
+  d.getElementById('updateRestartBtn').click();
+  assert.strictEqual(JSON.stringify(fake.posted), '[{"type":"version"},{"type":"skip-waiting"}]', 'Restart, and nothing before it, lets the new version in');
+});
+
+await test('the first install offers no update; another tab restarting into a new version does', async () => {
+  const first = fakeServiceWorker({ controller: false, waiting: true });
+  const window = await createApp(withServiceWorker(first));
+  assert.strictEqual(window.document.getElementById('updateBar').hidden, true);
+  first.sw.emit('controllerchange');
+  assert.strictEqual(window.document.getElementById('updateBar').hidden, true, 'taking over a page it didn\'t run is not an update');
+
+  const running = fakeServiceWorker({ controller: true, waiting: false });
+  const other = await createApp(withServiceWorker(running));
+  assert.strictEqual(other.document.getElementById('updateBar').hidden, true);
+  running.sw.emit('controllerchange');
+  assert.strictEqual(other.document.getElementById('updateBar').hidden, false);
 });
 
 await test('announcement banner shows until dismissed, and stays dismissed in this browser', async () => {
@@ -87,60 +241,170 @@ await test('announcement banner shows until dismissed, and stays dismissed in th
 
 await test('pages carry a Content Security Policy and load nothing inline or from other sites', async () => {
   const landing = fs.readFileSync(path.join(APP_DIR, '..', 'index.html'), 'utf8');
-  for (const [name, html] of [['app', HTML], ['landing', landing]]) {
+  const readerHtml = fs.readFileSync(path.join(APP_DIR, 'reader.html'), 'utf8');
+  for (const [name, html] of [['app', HTML], ['landing', landing], ['reader', readerHtml]]) {
     const csp = (html.match(/<meta http-equiv="Content-Security-Policy" content="([^"]+)"/) || [])[1];
     assert.ok(csp, name + ': no CSP meta tag');
     assert.match(csp, /default-src 'self'/, name);
-    assert.doesNotMatch(csp, /unsafe-inline|unsafe-eval/, name);
+    assert.doesNotMatch(csp, /unsafe-eval/, name);
+    if (name !== 'landing') assert.match(csp, /script-src 'self';/, name + ': scripts only from the site');
+    if (name !== 'reader') assert.doesNotMatch(csp, /unsafe-inline/, name + ': inline styles only on the reader page');
     assert.doesNotMatch(html, /<script(?![^>]*\ssrc="js\/)[^>]*>/, name + ': inline or third-party <script>');
     assert.doesNotMatch(html, /\sstyle="/, name + ': style="" attribute');
     assert.doesNotMatch(html, /<style[\s>]/, name + ': <style> block');
     assert.doesNotMatch(html, /\s(src|href)="https?:\/\/(?!openlibrary\.org|github\.com|ko-fi\.com|mybooks\.fyi)/, name + ': resource from another site');
   }
+  const appCsp = HTML.match(/<meta http-equiv="Content-Security-Policy" content="([^"]+)"/)[1];
+  assert.match(appCsp, /connect-src 'self' https:\/\/openlibrary\.org;/, 'connect-src: the site and Open Library only');
+  assert.doesNotMatch(HTML, /maximum-scale/, 'pinch-zoom stays on');
+  assert.doesNotMatch(HTML, /(fill|stroke)="#/, 'colours come from style.css, not the markup');
   const appJs = fs.readFileSync(path.join(APP_DIR, 'js', 'app.js'), 'utf8');
   assert.doesNotMatch(appJs, /style="/, 'app.js renders a style="" attribute');
+  assert.doesNotMatch(appJs, /innerHTML/, 'app.js builds elements, never HTML strings');
+  const readerCsp = readerHtml.match(/<meta http-equiv="Content-Security-Policy" content="([^"]+)"/)[1];
+  assert.match(readerCsp, /frame-src blob:;/, 'reader: book pages from blob: only');
+  assert.match(readerCsp, /connect-src 'self';/, 'reader: no requests to other sites');
+  const readerHead = readerHtml.split('</head>')[0];
+  assert.match(readerHead, /<script src="js\/readertheme\.js\?v=[\d.]+"><\/script>/, 'reader: the theme is applied in <head>, before the first paint');
+  assert.strictEqual(readerHtml.indexOf('<script'), readerHtml.indexOf('<script src="js/readertheme.js'), 'reader: the theme script runs before any other');
+  const versions = new Set(HTML.match(/\?v=[\d.]+/g).concat(readerHtml.match(/\?v=[\d.]+/g)));
+  assert.strictEqual(versions.size, 1, 'every ?v= is the same version');
+  assert.strictEqual(Array.from(versions)[0], '?v=' + appJs.match(/APP_VERSION = 'v([\d.]+)'/)[1], '?v= matches APP_VERSION');
+
+  // The service worker keeps exactly what the page loads, under the same version.
+  const sw = require('./sw.js');
+  assert.strictEqual(sw.VERSION, appJs.match(/APP_VERSION = '([^']+)'/)[1], 'sw.js VERSION matches APP_VERSION');
+  const pageFiles = Array.from((HTML + readerHtml).matchAll(/\s(?:src|href)="((?:js\/|style\.css|manifest|icons\/)[^"]*)"/g), (m) => m[1]);
+  assert.ok(sw.appFiles(sw.VERSION).includes('reader.html'), 'sw.js keeps the reader page');
+  const readerJs = fs.readFileSync(path.join(APP_DIR, 'js', 'reader.js'), 'utf8');
+  Array.from(readerJs.matchAll(/from '\.\/([^']+)'/g), (m) => 'js/' + m[1]).forEach((f) => assert.ok(sw.appFiles(sw.VERSION).includes(f), `sw.js doesn't keep ${f}`));
+  ['view', 'epub', 'paginator'].forEach((n) => {
+    const text = fs.readFileSync(path.join(APP_DIR, 'js', 'foliate', n + '.js'), 'utf8');
+    Array.from(text.matchAll(/(?:from |import\()'\.\/([^']+)'/g), (m) => m[1])
+      .filter((f) => !/^(comic-book|fb2|pdf|mobi|search|tts|vendor\/fflate)\.js$/.test(f)) // other formats, search and speech: never used
+      .forEach((f) => assert.ok(fs.existsSync(path.join(APP_DIR, 'js', 'foliate', f)), `foliate ${n}.js imports ${f}, which is missing`));
+  });
+  pageFiles.forEach((f) => assert.ok(sw.appFiles(sw.VERSION).includes(f), `sw.js doesn't keep ${f}`));
+  sw.appFiles(sw.VERSION).filter((f) => f !== './').forEach((f) => assert.ok(fs.existsSync(path.join(APP_DIR, f.split('?')[0])), `${f} is missing`));
+  const manifest = JSON.parse(fs.readFileSync(path.join(APP_DIR, 'manifest.webmanifest'), 'utf8'));
+  manifest.icons.forEach((icon) => assert.ok(sw.appFiles(sw.VERSION).includes(icon.src), `sw.js doesn't keep ${icon.src}`));
+});
+
+// ---------- Database version 2: the upgrade from version 1 ----------
+
+await test('upgrade from a version-1 library: backup offered once, statuses mapped, ids and change times added, nothing else changed', async () => {
+  const factory = await v1Factory([
+    v1Book({ title: 'Dune', author: 'Frank Herbert', status: 'To Read', rating: 5, notes: 'keep me' }),
+    v1Book({ title: 'Emma', author: 'Jane Austen', status: 'Waiting' }),
+    v1Book({ title: 'Sapiens', author: 'Yuval Noah Harari', status: 'Shelved', source: ['Library', 'Personal'] }),
+    v1Book({ title: 'Foundation', author: 'Isaac Asimov', status: 'Read' }),
+  ]);
+  const window = await createApp({ factory });
+  const d = window.document;
+  assert.strictEqual(d.getElementById('sheet').hidden, false);
+  assert.strictEqual(d.getElementById('sheetTitle').textContent, 'Back up your library first');
+
+  clickSheetButton(window, 'Back Up Now');
+  await wait(30);
+  assert.strictEqual(window.downloads.length, 1);
+  const saved = JSON.parse(await window.downloads[0].text());
+  assert.ok(Array.isArray(saved) && saved.length === 4 && saved[0].status === 'To Read', 'the backup is the library as it was, before the upgrade');
+
+  const books = await window.db.getAllBooks();
+  const byTitle = Object.fromEntries(books.map((b) => [b.title, b]));
+  assert.deepStrictEqual(
+    ['Dune', 'Emma', 'Sapiens', 'Foundation'].map((t) => byTitle[t].status),
+    ['Next Up', 'Next Up', 'Unread', 'Read']
+  );
+  assert.strictEqual(byTitle.Sapiens.source, 'Library', 'an old array source keeps its first value');
+  assert.strictEqual(byTitle.Dune.rating, 5);
+  assert.strictEqual(byTitle.Dune.notes, 'keep me');
+  assert.strictEqual(byTitle.Foundation.finished, '', 'a book read before Finished existed has none');
+  assert.strictEqual(new Set(books.map((b) => b.uid)).size, 4, 'every book gets its own uid');
+  assert.ok(books.every((b) => !Number.isNaN(Date.parse(b.modifiedAt))));
+  assert.ok(d.getElementById('listContent').textContent.includes('Dune'));
+
+  const conn = await window.db.openDB();
+  assert.strictEqual(conn.version, 2);
+  assert.ok(conn.objectStoreNames.contains('epubs'));
+
+  const again = await createApp({ factory });
+  assert.strictEqual(again.document.getElementById('sheet').hidden, true, 'asked once: an upgraded library is not asked again');
+});
+
+await test('upgrade: Continue Without a Backup upgrades without a download', async () => {
+  const factory = await v1Factory([v1Book({ title: 'Dune', author: 'Frank Herbert' })]);
+  const window = await createApp({ factory });
+  clickSheetButton(window, 'Continue Without a Backup');
+  await wait(30);
+  assert.strictEqual(window.downloads.length, 0);
+  assert.strictEqual((await window.db.getAllBooks())[0].status, 'Next Up');
+});
+
+await test('upgrade waits for another tab: "Close other My Books tabs", then carries on once it closes', async () => {
+  const factory = await v1Factory([]);
+  const oldTab = await new Promise((resolve) => { const r = factory.open('book_library', 1); r.onsuccess = () => resolve(r.result); });
+  const window = await createApp({ factory });
+  const d = window.document;
+  assert.strictEqual(d.getElementById('sheetTitle').textContent, 'Close other My Books tabs');
+  assert.strictEqual(d.getElementById('sheet').hidden, false);
+  oldTab.close();
+  await wait(30);
+  assert.strictEqual(d.getElementById('sheet').hidden, true);
+  assert.ok(d.getElementById('listContent').textContent.includes('No books yet'));
+});
+
+await test('a newer version in another tab: this tab lets the database go and says "My Books was updated"', async () => {
+  const factory = new IDBFactory();
+  const window = await createApp({ factory });
+  await new Promise((resolve) => { const r = factory.open('book_library', 3); r.onsuccess = () => { r.result.close(); resolve(); }; });
+  const d = window.document;
+  assert.strictEqual(d.getElementById('sheetTitle').textContent, 'My Books was updated');
+  assert.deepStrictEqual(Array.from(d.querySelectorAll('#sheetButtons button')).map((b) => b.textContent), ['Reload']);
 });
 
 // ---------- Add Book: search -> preview -> add/cancel ----------
 
-await test('search renders match candidates and clicking one opens a read-only preview (nothing saved yet)', async () => {
+await test('search renders matches (with year) and a match opens a read-only preview; Add saves it as Unread', async () => {
   const window = await createApp();
   const d = window.document;
   window.api.findMatches = async () => ([
-    { source: 'openlibrary', title: 'Orphans of the Sky', author: 'Robert A. Heinlein', synopsis: '', category: 'Science Fiction', coverUrl: 'https://covers.example/1.jpg', workKey: '/works/OL1W' },
-    { source: 'openlibrary', title: 'Orphans of the Sky (Illustrated)', author: 'Robert A. Heinlein', synopsis: 'Illustrated edition.', category: 'Science Fiction', coverUrl: '', workKey: '/works/OL2W' },
+    { source: 'openlibrary', title: 'Orphans of the Sky', author: 'Robert A. Heinlein', synopsis: '', category: 'Science Fiction', year: 1963, coverUrl: 'https://covers.example/1.jpg', workKey: '/works/OL1W' },
+    { source: 'openlibrary', title: 'Orphans of the Sky (Illustrated)', author: 'Robert A. Heinlein', synopsis: 'Illustrated edition.', category: 'Science Fiction', year: null, coverUrl: '', workKey: '/works/OL2W' },
   ]);
   window.api.enrichMatchSynopsis = async (m) => (m.synopsis ? m : Object.assign({}, m, { synopsis: 'Generation-ship classic.' }));
 
-  d.getElementById('tabAdd').click();
+  d.getElementById('navAdd').click();
+  assert.ok(d.getElementById('addView').classList.contains('active'));
+  assert.ok(d.getElementById('navAdd').classList.contains('active'));
   d.getElementById('addSearchTitle').value = 'Orphans of the Sky';
   await window.searchAddMatches();
   await wait();
 
   const items = d.querySelectorAll('#addMatchResults .match-item');
   assert.strictEqual(items.length, 2);
-  // Covers are set through the CSSOM (the CSP forbids style="" attributes)
   assert.strictEqual(items[0].querySelector('.cover').style.backgroundImage, 'url("https://covers.example/1.jpg")');
   assert.strictEqual(items[1].querySelector('.cover').style.backgroundImage, '');
+  assert.strictEqual(items[0].querySelector('.match-source-tag').textContent, '1963 · via Open Library');
+  assert.strictEqual(items[1].querySelector('.match-source-tag').textContent, 'via Open Library');
 
-  items[0].dispatchEvent(new window.Event('click', { bubbles: true }));
+  items[0].click();
   await wait();
-
   assert.ok(d.getElementById('detailView').classList.contains('active'));
   assert.strictEqual(d.getElementById('previewNavRow').style.display, 'flex');
   assert.strictEqual(d.getElementById('viewNavRow').style.display, 'none');
   assert.strictEqual(d.getElementById('detailNotesGroup').style.display, 'none');
   assert.strictEqual(d.getElementById('detailActionsGroup').style.display, 'none');
-  assert.ok(d.getElementById('detailHero').textContent.includes('Orphans of the Sky'));
+  assert.strictEqual(d.getElementById('detailBookActions').style.display, 'none');
+  assert.ok(d.getElementById('detailTitle').textContent.includes('Orphans of the Sky'));
   assert.ok(d.getElementById('detailSynopsis').textContent.includes('Generation-ship classic'));
   assert.strictEqual((await window.db.getAllBooks()).length, 0);
 
   d.getElementById('previewBackBtn').click();
   assert.ok(d.getElementById('addView').classList.contains('active'));
-  assert.strictEqual((await window.db.getAllBooks()).length, 0);
   assert.strictEqual(d.querySelectorAll('#addMatchResults .match-item').length, 2, 'match list survives cancel');
 
-  d.querySelectorAll('#addMatchResults .match-item')[0].dispatchEvent(new window.Event('click', { bubbles: true }));
+  d.querySelectorAll('#addMatchResults .match-item')[0].click();
   await wait();
   d.getElementById('previewAddBtn').click();
   await wait();
@@ -149,6 +413,8 @@ await test('search renders match candidates and clicking one opens a read-only p
   assert.strictEqual(allBooks.length, 1);
   assert.strictEqual(allBooks[0].title, 'Orphans of the Sky');
   assert.strictEqual(allBooks[0].category, 'Science Fiction');
+  assert.strictEqual(allBooks[0].status, 'Unread');
+  assert.ok(allBooks[0].uid);
   assert.ok(d.getElementById('listView').classList.contains('active'));
   assert.strictEqual(d.getElementById('addSearchTitle').value, '');
 });
@@ -156,7 +422,7 @@ await test('search renders match candidates and clicking one opens a read-only p
 await test('"Add Without a Match" goes straight into edit mode with the typed title/author', async () => {
   const window = await createApp();
   const d = window.document;
-  d.getElementById('tabAdd').click();
+  d.getElementById('navAdd').click();
   d.getElementById('addSearchTitle').value = 'My Own Notes';
   d.getElementById('addSearchAuthor').value = 'Me';
   d.getElementById('addBlankBtn').click();
@@ -167,20 +433,10 @@ await test('"Add Without a Match" goes straight into edit mode with the typed ti
   assert.strictEqual(d.getElementById('editTitle').value, 'My Own Notes');
   const books = await window.db.getAllBooks();
   assert.strictEqual(books.length, 1);
-  assert.strictEqual(books[0].title, 'My Own Notes');
+  assert.strictEqual(books[0].status, 'Unread');
 });
 
 // ---------- api.js: search failure handling (network/HTTP errors, distinct from zero results) ----------
-//
-// searchOpenLibrary() throws on a failed request (network error or non-2xx
-// HTTP status) rather than silently resolving to [] - see api.js and the
-// comments on searchAddMatches/refreshCurrentBookFromOnline in app.js. A
-// real Open Library outage (e.g. HTTP 503) previously looked identical to
-// "this book genuinely isn't in their database," which read as the app
-// being broken. These tests drive it through the real fetch failure path
-// (via window.fetch, not by stubbing api.findMatches like the tests
-// above), to verify the actual thrown-error contract, not just that some
-// UI code happens to handle a stubbed rejection correctly.
 
 await test('api.searchOpenLibrary throws (not resolves to []) on a non-ok HTTP response', async () => {
   const window = await createApp();
@@ -198,15 +454,13 @@ await test('Add Book search shows a distinct failure message on HTTP 503, not "N
   const window = await createApp();
   const d = window.document;
   window.fetch = async () => ({ ok: false, status: 503 });
-
-  d.getElementById('tabAdd').click();
+  d.getElementById('navAdd').click();
   d.getElementById('addSearchTitle').value = 'Dune';
   await window.searchAddMatches();
   await wait();
-
   const text = d.getElementById('addMatchResults').textContent;
   assert.ok(text.includes('503'), 'the HTTP status should surface in the message: ' + text);
-  assert.ok(!text.includes('No matches found'), 'a failed search must not read the same as a genuine zero-result search');
+  assert.ok(!text.includes('No matches found'));
 });
 
 await test('Refresh from Online Sources shows a distinct alert on search failure, not "No matches found"', async () => {
@@ -215,37 +469,74 @@ await test('Refresh from Online Sources shows a distinct alert on search failure
   window.fetch = async () => { throw new TypeError('Failed to fetch'); };
   let alertMessage = null;
   window.alert = (msg) => { alertMessage = msg; };
-
   const id = await window.db.addBook(Object.assign(window.db.emptyBook(), { title: 'T', author: 'A' }));
   await window.openDetail(id);
   d.getElementById('refreshOnlineBtn').click();
   await wait();
-
-  assert.ok(alertMessage, 'an alert should have been shown for the failed search');
-  assert.ok(!alertMessage.includes('No matches found'), 'a failed search must not read the same as a genuine zero-result search');
-  assert.strictEqual(d.getElementById('refreshMatchesNavRow').style.display, 'none', 'the picker should never open on a failed search');
+  assert.ok(alertMessage && !alertMessage.includes('No matches found'));
+  assert.strictEqual(d.getElementById('refreshMatchesNavRow').style.display, 'none');
 });
 
-// ---------- Edit: full field round trip, including cover paste/upload ----------
+// ---------- Book page and Edit ----------
 
-await test('editing and saving persists every field, including a pasted cover image', async () => {
+await test('Book page: details in order, Finished only when set, the status button, notes placeholder', async () => {
+  const window = await createApp();
+  const d = window.document;
+  const id = await window.db.addBook(Object.assign(window.db.emptyBook(), { title: 'Dune', author: 'Frank Herbert', status: 'Next Up', rating: 4 }));
+  await window.openDetail(id);
+  const labels = () => Array.from(d.querySelectorAll('#detailFields .field-label')).map((x) => x.textContent);
+  assert.deepStrictEqual(labels(), ['Series', 'Category', 'Status', 'Rating', 'Source', 'EPUB']);
+  assert.strictEqual(d.querySelector('#detailFields .stars').textContent, '★★★★☆');
+  assert.strictEqual(d.getElementById('detailStatusBadge').textContent, 'Next Up');
+  assert.deepStrictEqual(bookButtons(d), ['Read Now']);
+  assert.ok(d.getElementById('detailNotes').classList.contains('empty'));
+
+  clickBookButton(d, 'Read Now');
+  await wait();
+  assert.strictEqual((await window.db.getBook(id)).status, 'Reading');
+  assert.strictEqual(window.openedReader, undefined, 'no EPUB here: Read Now doesn\'t open the reader');
+  assert.deepStrictEqual(bookButtons(d), ['Mark Read']);
+
+  clickBookButton(d, 'Mark Read');
+  await wait();
+  const read = await window.db.getBook(id);
+  assert.strictEqual(read.status, 'Read');
+  assert.strictEqual(read.finished, window.records.localDateString(), 'Mark Read sets Finished to today');
+  assert.deepStrictEqual(bookButtons(d), [], 'Read has no button');
+  assert.deepStrictEqual(labels(), ['Series', 'Category', 'Status', 'Rating', 'Source', 'EPUB', 'Finished']);
+});
+
+await test('Unread: the Book page button moves the book to Next Up', async () => {
+  const window = await createApp();
+  const d = window.document;
+  const id = await window.db.addBook(Object.assign(window.db.emptyBook(), { title: 'T', author: 'A' }));
+  await window.openDetail(id);
+  assert.deepStrictEqual(bookButtons(d), ['Next Up']);
+  clickBookButton(d, 'Next Up');
+  await wait();
+  assert.strictEqual((await window.db.getBook(id)).status, 'Next Up');
+});
+
+await test('editing and saving persists every field, including a pasted cover image and a Finished date', async () => {
   const window = await createApp();
   const d = window.document;
   let resizeCalls = 0;
   window.resizeImageToDataUrl = async () => { resizeCalls++; return `data:image/jpeg;base64,FAKE${resizeCalls}`; };
 
+  await window.db.addBook(Object.assign(window.db.emptyBook(), { title: 'Other', author: 'X', category: 'Fantasy' }));
   const id = await window.db.addBook(Object.assign(window.db.emptyBook(), { title: 'Draft', author: 'Someone' }));
-  window.addCategoryIfNew('Fantasy'); // categories start empty - seed one so the select below has it as an option
   await window.openDetail(id);
   await window.enterEditMode();
   assert.ok(d.getElementById('editCover').classList.contains('no-cover'));
+  assert.ok(Array.from(d.getElementById('editCategory').options).some((o) => o.value === 'Fantasy'), 'categories other books use are offered');
 
   d.getElementById('editTitle').value = 'Final Title';
   d.getElementById('editAuthor').value = 'Final Author';
   d.getElementById('editSeries').value = 'A Series';
   d.getElementById('editSeriesNumber').value = '2';
   d.getElementById('editCategory').value = 'Fantasy';
-  d.getElementById('editStatus').value = 'Reading';
+  d.getElementById('editStatus').value = 'Read';
+  d.getElementById('editFinished').value = '2026-11-30';
   d.getElementById('editRating').value = '4';
   d.getElementById('editSource').value = 'Kobo';
   d.getElementById('editSynopsis').value = 'A synopsis.';
@@ -261,33 +552,44 @@ await test('editing and saving persists every field, including a pasted cover im
   await wait();
 
   const saved = await window.db.getBook(id);
-  assert.strictEqual(saved.title, 'Final Title');
-  assert.strictEqual(saved.author, 'Final Author');
-  assert.strictEqual(saved.series, 'A Series');
-  assert.strictEqual(saved.seriesNumber, 2);
-  assert.strictEqual(saved.category, 'Fantasy');
-  assert.strictEqual(saved.status, 'Reading');
-  assert.strictEqual(saved.rating, 4);
-  assert.strictEqual(saved.source, 'Kobo');
-  assert.strictEqual(saved.synopsis, 'A synopsis.');
-  assert.strictEqual(saved.notes, 'Some notes.');
-  assert.strictEqual(saved.coverUrl, 'data:image/jpeg;base64,FAKE1');
+  assert.deepStrictEqual(
+    [saved.title, saved.author, saved.series, saved.seriesNumber, saved.category, saved.status, saved.finished, saved.rating, saved.source, saved.synopsis, saved.notes, saved.coverUrl],
+    ['Final Title', 'Final Author', 'A Series', 2, 'Fantasy', 'Read', '2026-11-30', 4, 'Kobo', 'A synopsis.', 'Some notes.', 'data:image/jpeg;base64,FAKE1']
+  );
+});
+
+await test('Edit: Status set to Read with Finished untouched gets today; Finished stays when Status leaves Read', async () => {
+  const window = await createApp();
+  const d = window.document;
+  const id = await window.db.addBook(Object.assign(window.db.emptyBook(), { title: 'T', author: 'A', status: 'Reading' }));
+  await window.openDetail(id);
+  await window.enterEditMode();
+  d.getElementById('editStatus').value = 'Read';
+  d.getElementById('editDoneBtn').click();
+  await wait();
+  const today = window.records.localDateString();
+  assert.strictEqual((await window.db.getBook(id)).finished, today);
+
+  await window.enterEditMode();
+  assert.strictEqual(d.getElementById('editFinished').value, today);
+  d.getElementById('editStatus').value = 'Reading';
+  d.getElementById('editDoneBtn').click();
+  await wait();
+  const after = await window.db.getBook(id);
+  assert.deepStrictEqual([after.status, after.finished], ['Reading', today]);
 });
 
 await test('uploading a cover photo via the file input also persists', async () => {
   const window = await createApp();
   const d = window.document;
   window.resizeImageToDataUrl = async () => 'data:image/jpeg;base64,UPLOADED';
-
   const id = await window.db.addBook(Object.assign(window.db.emptyBook(), { title: 'T', author: 'A' }));
   await window.openDetail(id);
   await window.enterEditMode();
-
   const file = new window.File(['bytes'], 'cover.jpg', { type: 'image/jpeg' });
   Object.defineProperty(d.getElementById('editCoverFileInput'), 'files', { value: [file], configurable: true });
   d.getElementById('editCoverFileInput').dispatchEvent(new window.Event('change', { bubbles: true }));
   await wait();
-
   d.getElementById('editDoneBtn').click();
   await wait();
   assert.strictEqual((await window.db.getBook(id)).coverUrl, 'data:image/jpeg;base64,UPLOADED');
@@ -298,50 +600,73 @@ await test('pasting non-image clipboard content is a no-op', async () => {
   const d = window.document;
   let resizeCalls = 0;
   window.resizeImageToDataUrl = async () => { resizeCalls++; return 'data:x'; };
-
   const id = await window.db.addBook(Object.assign(window.db.emptyBook(), { title: 'T', author: 'A' }));
   await window.openDetail(id);
   await window.enterEditMode();
-
   const evt = new window.Event('paste', { bubbles: true, cancelable: true });
   evt.clipboardData = { items: [{ type: 'text/plain', getAsFile: () => null }] };
   d.getElementById('editCover').dispatchEvent(evt);
   await wait();
-
   assert.strictEqual(resizeCalls, 0);
   assert.ok(d.getElementById('editCover').classList.contains('no-cover'));
 });
 
-// ---------- Source: single-select dropdown, same mechanism as Category ----------
-
-await test('Source dropdown: seeded options plus "+ Add new source...", selecting one persists it, and the sentinel adds+selects a new value', async () => {
+await test('a cover address with quotes in it is quoted safely in every place it is shown', async () => {
   const window = await createApp();
   const d = window.document;
+  const tricky = 'https://covers.example/a"b\').jpg';
+  const id = await window.db.addBook(Object.assign(window.db.emptyBook(), { title: 'T', author: 'A', coverUrl: tricky }));
+  await window.renderListView();
+  const expected = `url(${JSON.stringify(tricky)})`;
+  assert.strictEqual(d.querySelector(`.row[data-book-id="${id}"] .cover`).style.backgroundImage, expected);
+  await window.openDetail(id);
+  await window.enterEditMode();
+  assert.strictEqual(d.getElementById('editCover').style.backgroundImage, expected);
+});
+
+await test('Source select: seeds plus the values books use, then "+ Add new source…", which adds and selects a value', async () => {
+  const window = await createApp();
+  const d = window.document;
+  await window.db.addBook(Object.assign(window.db.emptyBook(), { title: 'P', author: 'B', source: 'Paper' }));
   const id = await window.db.addBook(Object.assign(window.db.emptyBook(), { title: 'T', author: 'A' }));
   await window.openDetail(id);
   await window.enterEditMode();
+  const options = () => Array.from(d.getElementById('editSource').options).map((o) => o.textContent);
+  assert.deepStrictEqual(options(), ['—', 'Kindle', 'Kobo', 'Library', 'Paper', 'Yomu', '+ Add new source…']);
 
-  const options = Array.from(d.getElementById('editSource').options).map((o) => o.textContent);
-  assert.deepStrictEqual(options, ['—', 'Kindle', 'Kobo', 'Library', 'Yomu', '+ Add new source…'], 'seeded list, alphabetical, blank first and sentinel last');
-
-  d.getElementById('editSource').value = 'Kobo';
-  d.getElementById('editDoneBtn').click();
-  await wait();
-  assert.strictEqual((await window.db.getBook(id)).source, 'Kobo');
-
-  await window.enterEditMode();
-  window.prompt = () => 'Audible';
+  window.prompt = () => 'audible';
   d.getElementById('editSource').value = '__add_new_source__';
   d.getElementById('editSource').dispatchEvent(new window.Event('change', { bubbles: true }));
-  assert.strictEqual(d.getElementById('editSource').value, 'Audible', 'sentinel should add the new source and select it immediately');
-  assert.deepStrictEqual(Array.from(window.getSourceList()), ['Audible', 'Kindle', 'Kobo', 'Library', 'Yomu']);
+  assert.strictEqual(d.getElementById('editSource').value, 'audible');
+  window.prompt = () => 'paper';
+  d.getElementById('editSource').value = '__add_new_source__';
+  d.getElementById('editSource').dispatchEvent(new window.Event('change', { bubbles: true }));
+  assert.strictEqual(d.getElementById('editSource').value, 'Paper', 'an existing value is reused, whatever its letter case');
+  d.getElementById('editDoneBtn').click();
+  await wait();
+  assert.strictEqual((await window.db.getBook(id)).source, 'Paper');
 });
 
-await test('migrateLegacyArraySource converts an old array-shaped source to just its first entry', async () => {
+await test('Edit: "+ Add new category…" adds and selects it; cancelling it selects the blank option', async () => {
   const window = await createApp();
-  const id = await window.db.addBook(Object.assign(window.db.emptyBook(), { title: 'T', author: 'A', source: ['Kindle', 'Personal'] }));
-  await window.migrateLegacyArraySource();
-  assert.strictEqual((await window.db.getBook(id)).source, 'Kindle');
+  const d = window.document;
+  const id = await window.db.addBook(Object.assign(window.db.emptyBook(), { title: 'Draft', author: 'Someone' }));
+  await window.openDetail(id);
+  await window.enterEditMode();
+  const select = d.getElementById('editCategory');
+
+  window.prompt = () => null;
+  select.value = '__add_new_category__';
+  select.dispatchEvent(new window.Event('change', { bubbles: true }));
+  assert.strictEqual(select.value, '');
+
+  window.prompt = () => 'Poetry';
+  select.value = '__add_new_category__';
+  select.dispatchEvent(new window.Event('change', { bubbles: true }));
+  assert.strictEqual(select.value, 'Poetry');
+  d.getElementById('editDoneBtn').click();
+  await wait();
+  assert.strictEqual((await window.db.getBook(id)).category, 'Poetry');
 });
 
 await test('Cancel discards unsaved edits', async () => {
@@ -357,89 +682,325 @@ await test('Cancel discards unsaved edits', async () => {
   assert.strictEqual(d.getElementById('viewNavRow').style.display, 'flex');
 });
 
-// ---------- Detail actions: mark read, delete ----------
-
-await test('Detail view field order matches Edit view: Series, Category, Status, Rating, then Source', async () => {
+await test('Delete Book leaves a tombstone, not the book, and returns to the Library', async () => {
   const window = await createApp();
   const d = window.document;
-  const id = await window.db.addBook(Object.assign(window.db.emptyBook(), { title: 'T', author: 'A', source: 'Kindle' }));
-  await window.openDetail(id);
-  const labels = Array.from(d.querySelectorAll('#detailFields .field-label')).map((el) => el.textContent);
-  assert.deepStrictEqual(labels, ['Series', 'Category', 'Status', 'Rating', 'Source'], 'Source should come last, after Rating, matching the Edit screen\'s Details group + separate Source group order');
-});
-
-await test('Mark as Read updates status and re-renders the detail view', async () => {
-  const window = await createApp();
-  const d = window.document;
-  const id = await window.db.addBook(Object.assign(window.db.emptyBook(), { title: 'T', author: 'A', status: 'To Read' }));
-  await window.openDetail(id);
-  d.getElementById('markReadBtn').click();
-  await wait();
-  assert.strictEqual((await window.db.getBook(id)).status, 'Read');
-  assert.ok(d.getElementById('detailFields').textContent.includes('Read'));
-});
-
-await test('Delete Book removes the record and returns to the Library', async () => {
-  const window = await createApp();
-  const d = window.document;
-  window.confirm = () => true; // simulate the user accepting the confirm() dialog
+  window.confirm = () => true;
   const id = await window.db.addBook(Object.assign(window.db.emptyBook(), { title: 'T', author: 'A' }));
   await window.openDetail(id);
   d.getElementById('deleteBookBtn').click();
   await wait();
   assert.strictEqual(await window.db.getBook(id), null);
+  assert.strictEqual((await window.db.getAllBooks()).length, 0);
+  const [tomb] = await window.db.getAllRecords();
+  assert.deepStrictEqual(Object.keys(tomb).sort(), ['deleted', 'deletedAt', 'id', 'modifiedAt', 'uid']);
   assert.ok(d.getElementById('listView').classList.contains('active'));
 });
 
-// ---------- Library: status grouping, search, Authors/Categories drilldown (incl. Uncategorized) ----------
+// ---------- EPUBs on the Book page and the buttons that open the reader ----------
 
-await test('search filters the Status list live as you type', async () => {
+await test('Add EPUB… keeps the file on this device and links it; Read Now then opens the reader', async () => {
   const window = await createApp();
   const d = window.document;
-  await window.db.addBook(Object.assign(window.db.emptyBook(), { title: 'Dune', author: 'Frank Herbert' }));
+  const id = await window.db.addBook(Object.assign(window.db.emptyBook(), { title: 'Dune', author: 'Frank Herbert', status: 'Next Up' }));
+  await window.openDetail(id);
+  const epubText = () => d.getElementById('epubRow').querySelector('.field-value').textContent;
+  assert.strictEqual(epubText(), 'No EPUBAdd EPUB…');
+
+  await pickEpub(window, epubFile('dune.epub', 'one'));
+  const book = await window.db.getBook(id);
+  assert.deepStrictEqual([book.epubName, book.epubSize], ['dune.epub', epubFile('dune.epub', 'one').size]);
+  assert.match(book.epubHash, /^[0-9a-f]{64}$/);
+  const copy = await window.db.getEpub(id);
+  assert.strictEqual(copy.hash, book.epubHash);
+  assert.ok(copy.bytes instanceof window.ArrayBuffer || copy.bytes instanceof ArrayBuffer, 'the file is kept as bytes, not a Blob');
+  assert.strictEqual(Buffer.from(copy.bytes).toString(), await epubFile('dune.epub', 'one').text(), 'the file itself is kept');
+  assert.strictEqual(copy.blob, undefined);
+  assert.strictEqual(epubText(), 'On this device', 'no button once the file is here');
+
+  clickBookButton(d, 'Read Now');
+  await wait();
+  assert.strictEqual((await window.db.getBook(id)).status, 'Reading');
+  assert.strictEqual(window.openedReader, id, 'Next Up with its EPUB here: Read Now moves it to Reading and opens the reader');
+
+  await window.openDetail(id);
+  assert.deepStrictEqual(bookButtons(d), ['Read Now', 'Mark Read'], 'Reading with its EPUB here: both, side by side');
+  window.openedReader = undefined;
+  clickBookButton(d, 'Read Now');
+  await wait();
+  assert.strictEqual(window.openedReader, id);
+  assert.strictEqual((await window.db.getBook(id)).status, 'Reading', 'Read Now on Reading changes nothing else');
+});
+
+await test('book pages lose their scripts, handlers and javascript: links before they are shown', async () => {
+  const window = await createApp();
+  const clean = (text, type) => window.epubs.cleanPage(text, type, window.DOMParser, new window.XMLSerializer());
+  const xhtml = '<html xmlns="http://www.w3.org/1999/xhtml"><head><script>bad()</script><meta http-equiv="refresh" content="0;url=x"/></head>'
+    + '<body onload="bad()"><p onclick="bad()">Text</p><a href=" javascript:bad()">link</a><a href="ch2.xhtml">next</a><img src="c.jpg" onerror="bad()"/></body></html>';
+  const out = clean(xhtml, 'application/xhtml+xml');
+  assert.doesNotMatch(out, /script|onload|onclick|onerror|javascript:|refresh/i);
+  assert.match(out, /<p>Text<\/p>/);
+  assert.match(out, /href="ch2.xhtml"/, 'ordinary links stay');
+  assert.match(out, /src="c.jpg"/);
+  const html = clean('<!DOCTYPE html><html><body><script>bad()</script><p>Hi</p></body></html>', 'text/html');
+  assert.doesNotMatch(html, /script/);
+  assert.match(html, /<p>Hi<\/p>/);
+  const svg = clean('<svg xmlns="http://www.w3.org/2000/svg"><script>bad()</script><a href="javascript:bad()"><rect onmouseover="bad()"/></a></svg>', 'image/svg+xml');
+  assert.doesNotMatch(svg, /script|onmouseover|javascript:/);
+  const plain = '<html xmlns="http://www.w3.org/1999/xhtml"><body><p>Nothing to remove</p></body></html>';
+  assert.strictEqual(clean(plain, 'application/xhtml+xml'), plain, 'a clean page comes back as it was');
+  assert.strictEqual(clean('p { color: red }', 'text/css'), 'p { color: red }', 'other types are left alone');
+  assert.strictEqual(clean('<p>broken', 'application/xhtml+xml'), '<p>broken', 'a page that doesn\'t parse is shown as an error, which runs nothing');
+});
+
+await test('Library rows: Reading with its EPUB here gets Read Now (opens the reader); without, Mark Read', async () => {
+  const window = await createApp();
+  const d = window.document;
+  const withEpub = await window.db.addBook(Object.assign(window.db.emptyBook(), { title: 'Here', author: 'A', status: 'Reading' }));
+  const without = await window.db.addBook(Object.assign(window.db.emptyBook(), { title: 'Elsewhere', author: 'B', status: 'Reading' }));
+  await window.db.attachEpub(withEpub, await epubFile('here.epub').arrayBuffer(), { name: 'here.epub', size: 10, hash: 'a'.repeat(64) });
+  await window.renderListView();
+  const button = (id) => d.querySelector(`.row[data-book-id="${id}"] .row-action-btn`);
+  assert.strictEqual(button(withEpub).textContent, 'Read Now');
+  assert.strictEqual(button(without).textContent, 'Mark Read');
+  button(withEpub).click();
+  await wait();
+  assert.strictEqual(window.openedReader, withEpub);
+  assert.strictEqual((await window.db.getBook(withEpub)).status, 'Reading');
+});
+
+await test('linked but not on this device: Find… with the linked file brings it back; another file asks first', async () => {
+  const window = await createApp();
+  const d = window.document;
+  const linked = epubFile('pride.epub', 'linked');
+  const hash = await window.epubs.fingerprint(await linked.arrayBuffer());
+  const id = await window.db.addBook(Object.assign(window.db.emptyBook(), {
+    title: 'Pride and Prejudice', author: 'Jane Austen', status: 'Reading', epubName: 'pride.epub', epubSize: linked.size, epubHash: hash,
+  }));
+  await window.openDetail(id);
+  assert.strictEqual(d.getElementById('epubRow').querySelector('.field-value').textContent, 'Not on this deviceFind…');
+  assert.deepStrictEqual(bookButtons(d), ['Mark Read'], 'not here: no Read Now');
+
+  await pickEpub(window, epubFile('pride-2.epub', 'other'));
+  assert.strictEqual(d.getElementById('sheetTitle').textContent, 'This isn’t the linked file');
+  assert.ok(d.getElementById('sheetBody').textContent.includes('pride-2.epub is different from pride.epub'));
+  clickSheetButton(window, 'Cancel');
+  await wait(30);
+  assert.strictEqual(await window.db.getEpub(id), null, 'Cancel keeps nothing');
+  assert.strictEqual((await window.db.getBook(id)).epubHash, hash);
+
+  await pickEpub(window, linked);
+  assert.strictEqual(d.getElementById('sheet').hidden, true, 'the linked file needs no question');
+  assert.strictEqual(d.getElementById('epubRow').querySelector('.field-value').textContent, 'On this device');
+
+  await window.db.saveReadingPosition(id, { cfi: 'epubcfi(/6/4)', fraction: 0.42, chapter: 'Chapter 12' });
+  await window.openDetail(id);
+  assert.strictEqual(d.getElementById('detailProgress').textContent, '42% · Chapter 12');
+  assert.strictEqual(d.getElementById('detailProgress').hidden, false);
+
+  // Another file kept for the same book (Use It Anyway) keeps the position.
+  await window.db.attachEpub(id, await epubFile('pride-2.epub', 'other').arrayBuffer(), { name: 'pride-2.epub', size: 5, hash: 'd'.repeat(64) });
+  const copy = await window.db.getEpub(id);
+  assert.deepStrictEqual([copy.name, copy.cfi, copy.fraction], ['pride-2.epub', 'epubcfi(/6/4)', 0.42]);
+});
+
+await test('Find… with another file: Use It Anyway links that file instead', async () => {
+  const window = await createApp();
+  const d = window.document;
+  const id = await window.db.addBook(Object.assign(window.db.emptyBook(), {
+    title: 'Emma', author: 'Jane Austen', epubName: 'emma.epub', epubSize: 9, epubHash: 'e'.repeat(64),
+  }));
+  await window.openDetail(id);
+  await pickEpub(window, epubFile('emma-new.epub', 'new'));
+  clickSheetButton(window, 'Use It Anyway');
+  await wait(60);
+  const book = await window.db.getBook(id);
+  assert.strictEqual(book.epubName, 'emma-new.epub');
+  assert.strictEqual((await window.db.getEpub(id)).hash, book.epubHash);
+  assert.strictEqual(d.getElementById('epubRow').querySelector('.field-value').textContent, 'On this device');
+});
+
+await test('a file that isn\'t an EPUB is refused; no room on the device says so; neither changes the book', async () => {
+  const window = await createApp();
+  const d = window.document;
+  const id = await window.db.addBook(Object.assign(window.db.emptyBook(), { title: 'Dune', author: 'Frank Herbert' }));
+  await window.openDetail(id);
+  const before = JSON.stringify(await window.db.getBook(id));
+
+  await pickEpub(window, new File(['just text'], 'notes.txt'));
+  assert.strictEqual(d.getElementById('sheetTitle').textContent, 'This file isn\'t an EPUB');
+  clickSheetButton(window, 'OK');
+
+  const quota = new Error('The quota has been exceeded.');
+  quota.name = 'QuotaExceededError';
+  window.db.attachEpub = async () => { throw quota; };
+  await pickEpub(window, epubFile('dune.epub', 'x'.repeat(2000)));
+  assert.strictEqual(d.getElementById('sheetTitle').textContent, 'Not enough space');
+  assert.ok(d.getElementById('sheetBody').textContent.includes('This device has no room for Dune’s EPUB (2 KB). The book is unchanged.'));
+  assert.ok(d.getElementById('sheetBody').textContent.includes('Settings › EPUB books › On this device lists the copies you can remove.'));
+  assert.strictEqual(JSON.stringify(await window.db.getBook(id)), before);
+  assert.strictEqual(await window.db.getEpub(id), null);
+});
+
+await test('an EPUB kept the old way (a Blob) becomes bytes at start; one Safari lost becomes Not on this device with Find…, its position kept', async () => {
+  // A library as v1.9.0 left it: two copies kept as Blobs.
+  const factory = new IDBFactory();
+  const first = await createApp({ factory });
+  const add = (title) => first.db.addBook(Object.assign(first.db.emptyBook(), {
+    title, epubName: `${title}.epub`, epubSize: 10, epubHash: title.charAt(0).toLowerCase().repeat(64),
+  }));
+  const keptId = await add('Kept');
+  const lostId = await add('Lost');
+  const kept = epubFile('Kept.epub', 'kept');
+  const lost = epubFile('Lost.epub', 'gone!'); // a different size, so the stand-in below can tell it apart
+  await new Promise((resolve, reject) => {
+    const req = factory.open('book_library');
+    req.onsuccess = () => {
+      const tx = req.result.transaction('epubs', 'readwrite');
+      const position = { cfi: '', fraction: null, chapter: '', positionAt: '' };
+      tx.objectStore('epubs').put(Object.assign({ bookId: keptId, blob: kept, name: 'Kept.epub', size: 10, hash: 'k'.repeat(64) }, position));
+      tx.objectStore('epubs').put(Object.assign({ bookId: lostId, blob: lost, name: 'Lost.epub', size: 10, hash: 'l'.repeat(64) }, position,
+        { cfi: 'epubcfi(/6/4)', fraction: 0.3, chapter: 'Ch 2' }));
+      tx.oncomplete = () => { req.result.close(); resolve(); };
+      tx.onerror = () => reject(tx.error);
+    };
+  });
+
+  // Safari has lost the second Blob's file: reading it fails as it does on the iPhone.
+  const realRead = Blob.prototype.arrayBuffer;
+  Blob.prototype.arrayBuffer = function read() {
+    return this.size === lost.size ? Promise.reject(new DOMException('The object can not be found here.', 'NotFoundError')) : realRead.call(this);
+  };
+  let window;
+  try {
+    window = await createApp({ factory });
+    await wait(60);
+  } finally {
+    Blob.prototype.arrayBuffer = realRead;
+  }
+
+  const keptCopy = await window.db.getEpub(keptId);
+  assert.strictEqual(Buffer.from(keptCopy.bytes).toString(), await kept.text(), 'a readable Blob is kept as its bytes');
+  assert.strictEqual(keptCopy.blob, undefined);
+  const lostCopy = await window.db.getEpub(lostId);
+  assert.deepStrictEqual([lostCopy.bytes, lostCopy.blob, lostCopy.cfi, lostCopy.fraction], [null, undefined, 'epubcfi(/6/4)', 0.3], 'the lost file goes; the position stays');
+
+  const d = window.document;
+  const epubText = () => d.getElementById('epubRow').querySelector('.field-value').textContent;
+  await window.openDetail(lostId);
+  assert.strictEqual(epubText(), 'Not on this deviceFind…');
+  assert.strictEqual(d.getElementById('detailProgress').textContent, '30% · Ch 2');
+  await window.openDetail(keptId);
+  assert.strictEqual(epubText(), 'On this device');
+  assert.strictEqual(JSON.stringify(await window.db.convertBlobCopies()), '{"converted":0,"lost":0}', 'nothing left to convert on the next start');
+});
+
+await test('deleting a book deletes its EPUB copy on this device', async () => {
+  const window = await createApp();
+  window.confirm = () => true;
+  const id = await window.db.addBook(Object.assign(window.db.emptyBook(), { title: 'T', author: 'A' }));
+  await window.db.attachEpub(id, await epubFile('t.epub').arrayBuffer(), { name: 't.epub', size: 10, hash: 'b'.repeat(64) });
+  await window.openDetail(id);
+  window.document.getElementById('deleteBookBtn').click();
+  await wait();
+  assert.strictEqual(await window.db.getEpub(id), null);
+  assert.strictEqual((await window.db.getEpubIndex()).size, 0);
+});
+
+await test('the reader\'s ‹ My Books (./#book=<id>) opens that book\'s page, then the address is plain again', async () => {
+  const factory = new IDBFactory();
+  const first = await createApp({ factory });
+  const id = await first.db.addBook(Object.assign(first.db.emptyBook(), { title: 'Dune', author: 'Frank Herbert' }));
+  const window = await createApp({ factory, before: (w) => { w.history.replaceState(null, '', `/#book=${id}`); } });
+  await wait(30);
+  assert.ok(window.document.getElementById('detailView').classList.contains('active'));
+  assert.strictEqual(window.document.getElementById('detailTitle').textContent, 'Dune');
+  assert.strictEqual(window.location.hash, '');
+});
+
+await test('backups carry the EPUB link (not the file); Restore brings the link to a device without the file', async () => {
+  const window = await createApp();
+  const d = window.document;
+  const id = await window.db.addBook(Object.assign(window.db.emptyBook(), { title: 'Dune', author: 'Frank Herbert' }));
+  await window.db.attachEpub(id, await epubFile('dune.epub').arrayBuffer(), { name: 'dune.epub', size: 10, hash: 'c'.repeat(64) });
+  await window.handleBackupNow();
+  const backup = JSON.parse(await window.downloads[0].text());
+  assert.deepStrictEqual([backup.books[0].epubName, backup.books[0].epubSize, backup.books[0].epubHash], ['dune.epub', 10, 'c'.repeat(64)]);
+  assert.ok(!JSON.stringify(backup).includes('mimetype'), 'no file in the backup');
+
+  const other = await createApp();
+  await other.handleRestoreFile({ target: { files: [fakeFile(JSON.stringify(backup))], value: 'x' } });
+  await wait(30);
+  const restored = (await other.db.getAllBooks())[0];
+  await other.openDetail(restored.id);
+  assert.strictEqual(other.document.getElementById('epubRow').querySelector('.field-value').textContent, 'Not on this deviceFind…');
+});
+
+// ---------- Library: rows, Find, views ----------
+
+await test('rows: series and source lines only when set, stars when rated, and each status\'s button', async () => {
+  const window = await createApp();
+  const d = window.document;
+  const ids = {};
+  for (const [status, extra] of [['Reading', { source: 'Kindle' }], ['Next Up', { series: 'Dune', seriesNumber: 1 }], ['Unread', {}], ['Read', { rating: 5, source: '' }], ['Wanted', { source: '' }]]) {
+    ids[status] = await window.db.addBook(Object.assign(window.db.emptyBook(), { title: status + ' book', author: 'A', status }, extra));
+  }
+  await window.renderListView();
+  const row = (status) => d.querySelector(`.row[data-book-id="${ids[status]}"]`);
+  const button = (status) => { const b = row(status).querySelector('.row-action-btn'); return b && b.textContent; };
+  assert.deepStrictEqual(Object.keys(ids).map(button), ['Mark Read', 'Read Now', 'Next Up', null, null]);
+  assert.strictEqual(row('Reading').querySelector('.row-source').textContent, 'Kindle');
+  assert.strictEqual(row('Read').querySelector('.row-source'), null);
+  assert.strictEqual(row('Next Up').querySelector('.row-series').textContent, 'Dune · #1');
+  assert.strictEqual(row('Read').querySelector('.stars').textContent, '★★★★★');
+  assert.deepStrictEqual(Array.from(d.querySelectorAll('.section-header .label')).map((x) => x.textContent), ['Reading', 'Next Up', 'Read', 'Unread', 'Wanted']);
+
+  row('Unread').querySelector('.row-action-btn').click();
+  await wait();
+  assert.strictEqual((await window.db.getBook(ids.Unread)).status, 'Next Up');
+  row('Reading').querySelector('.row-action-btn').click();
+  await wait();
+  const done = await window.db.getBook(ids.Reading);
+  assert.deepStrictEqual([done.status, done.finished], ['Read', window.records.localDateString()]);
+});
+
+await test('Find filters every view, series included, and says when nothing matches', async () => {
+  const window = await createApp();
+  const d = window.document;
+  await window.db.addBook(Object.assign(window.db.emptyBook(), { title: 'Dune', author: 'Frank Herbert', series: 'Arrakis' }));
   await window.db.addBook(Object.assign(window.db.emptyBook(), { title: 'Emma', author: 'Jane Austen' }));
   await window.renderListView();
+  const find = (q) => { d.getElementById('searchInput').value = q; d.getElementById('searchInput').dispatchEvent(new window.Event('input', { bubbles: true })); };
 
-  d.getElementById('searchInput').value = 'dune';
-  d.getElementById('searchInput').dispatchEvent(new window.Event('input', { bubbles: true }));
+  find('arrakis');
   await wait();
-
   assert.ok(d.getElementById('listContent').textContent.includes('Dune'));
   assert.ok(!d.getElementById('listContent').textContent.includes('Emma'));
+
+  d.querySelector('#librarySegmented .segment[data-mode="authors"]').click();
+  await wait();
+  assert.notStrictEqual(d.getElementById('librarySearchBar').style.display, 'none', 'Find shows in every view');
+  assert.ok(d.getElementById('listContent').textContent.includes('Frank Herbert'));
+  assert.ok(!d.getElementById('listContent').textContent.includes('Jane Austen'));
+
+  find('zzz');
+  await wait();
+  assert.ok(d.getElementById('listContent').textContent.includes('No books match “zzz”'));
 });
 
-await test('Book list rows show source as a 4th line only when the book has one', async () => {
-  const window = await createApp();
-  const d = window.document;
-  const withSourceId = await window.db.addBook(Object.assign(window.db.emptyBook(), { title: 'Dune', author: 'Frank Herbert', source: 'Kindle' }));
-  const withoutSourceId = await window.db.addBook(Object.assign(window.db.emptyBook(), { title: 'Emma', author: 'Jane Austen', source: '' }));
-  await window.renderListView();
-
-  const rowFor = (id) => d.querySelector(`.row[data-book-id="${id}"]`);
-  const sourceLine = rowFor(withSourceId).querySelector('.row-source');
-  assert.ok(sourceLine, 'row should have a .row-source line when the book has a source');
-  assert.strictEqual(sourceLine.textContent, 'Kindle');
-
-  assert.strictEqual(rowFor(withoutSourceId).querySelector('.row-source'), null, 'no .row-source element at all when the book has no source');
-});
-
-await test('Categories view includes an Uncategorized bucket and drilling into it works', async () => {
+await test('Categories: built from the books, Uncategorized when some book has none, and drilling into it works', async () => {
   const window = await createApp();
   const d = window.document;
   await window.db.addBook(Object.assign(window.db.emptyBook(), { title: 'Has Category', author: 'A', category: 'Fiction' }));
   await window.db.addBook(Object.assign(window.db.emptyBook(), { title: 'No Category', author: 'B' }));
-
-  d.getElementById('tabLibrary').click();
   d.querySelector('#librarySegmented .segment[data-mode="categories"]').click();
   await wait();
-
-  const uncategorizedRow = Array.from(d.querySelectorAll('#listContent .row')).find((r) => r.dataset.indexValue === 'Uncategorized');
-  assert.ok(uncategorizedRow, 'Uncategorized row should be present in the Categories list');
-
-  uncategorizedRow.dispatchEvent(new window.Event('click', { bubbles: true }));
+  assert.deepStrictEqual(Array.from(d.querySelectorAll('#listContent .row')).map((r) => r.dataset.indexValue), ['Fiction', 'Uncategorized']);
+  d.querySelector('#listContent .row[data-index-value="Uncategorized"]').click();
   await wait();
   assert.ok(d.getElementById('listContent').textContent.includes('No Category'));
   assert.ok(!d.getElementById('listContent').textContent.includes('Has Category'));
+  assert.strictEqual(d.getElementById('libraryDrilldownBackBtn').textContent, '‹ Category');
 });
 
 await test('Series index groups by first letter, drilling in orders by series number, and the back button returns to Series', async () => {
@@ -447,206 +1008,165 @@ await test('Series index groups by first letter, drilling in orders by series nu
   const d = window.document;
   await window.db.addBook(Object.assign(window.db.emptyBook(), { title: 'Dune Messiah', author: 'Frank Herbert', series: 'Dune', seriesNumber: 2 }));
   await window.db.addBook(Object.assign(window.db.emptyBook(), { title: 'Dune', author: 'Frank Herbert', series: 'Dune', seriesNumber: 1 }));
-  await window.db.addBook(Object.assign(window.db.emptyBook(), { title: 'Standalone', author: 'Someone Else' })); // no series - shouldn't appear in this view at all
-
-  d.getElementById('tabLibrary').click();
+  await window.db.addBook(Object.assign(window.db.emptyBook(), { title: 'Standalone', author: 'Someone Else' }));
   d.querySelector('#librarySegmented .segment[data-mode="series"]').click();
   await wait();
-
-  const seriesRow = Array.from(d.querySelectorAll('#listContent .row')).find((r) => r.dataset.indexValue === 'Dune');
-  assert.ok(seriesRow, 'Dune should appear as a series in the index');
-  assert.strictEqual(d.querySelectorAll('#listContent .row').length, 1, 'Standalone has no series, so it should not add a second index row');
-  assert.strictEqual(seriesRow.querySelector('.row-author').textContent, 'Frank Herbert', 'series row should show its author as a subtitle, same style as a book row');
-
-  seriesRow.dispatchEvent(new window.Event('click', { bubbles: true }));
+  const seriesRow = d.querySelector('#listContent .row[data-index-value="Dune"]');
+  assert.strictEqual(d.querySelectorAll('#listContent .row').length, 1);
+  assert.strictEqual(seriesRow.querySelector('.row-author').textContent, 'Frank Herbert');
+  seriesRow.click();
   await wait();
-  const titles = Array.from(d.querySelectorAll('#listContent .row-title')).map((el) => el.textContent);
-  assert.deepStrictEqual(titles, ['Dune', 'Dune Messiah'], 'drilldown should list books in series-number order, not alphabetical');
-
+  assert.deepStrictEqual(Array.from(d.querySelectorAll('#listContent .row-title')).map((x) => x.textContent), ['Dune', 'Dune Messiah']);
   d.getElementById('libraryDrilldownBackBtn').click();
   await wait();
-  assert.ok(d.querySelector('#librarySegmented .segment[data-mode="series"]').classList.contains('active'), 'back button should return to the Series index specifically, not Authors/Categories');
+  assert.ok(d.querySelector('#librarySegmented .segment[data-mode="series"]').classList.contains('active'));
 });
 
-// ---------- CSV import ----------
+await test('section collapse is remembered, and a blocked localStorage write doesn\'t break the Library', async () => {
+  const window = await createApp();
+  const d = window.document;
+  await window.db.addBook(Object.assign(window.db.emptyBook(), { title: 'Dune', author: 'A', status: 'Reading' }));
+  await window.renderListView();
+  d.querySelector('.section-header[data-status="Reading"]').click();
+  await window.renderListView();
+  assert.ok(d.querySelector('.section-header[data-status="Reading"]').classList.contains('collapsed'));
+  window.localStorage.setItem = () => { throw new Error('QuotaExceededError'); };
+  assert.doesNotThrow(() => window.toggleSection('Reading'));
+  await window.renderListView();
+  assert.ok(d.getElementById('listContent').textContent.includes('Dune'));
+});
 
-await test('CSV import adds new books and skips duplicate title+author pairs', async () => {
+// ---------- Settings: Import, Lists ----------
+
+await test('Settings: CSV import adds new books, skips ones already in the library, and says so', async () => {
   const window = await createApp();
   const d = window.document;
   await window.db.addBook(Object.assign(window.db.emptyBook(), { title: 'Dune', author: 'Frank Herbert' }));
-
-  const csvText = 'title,author,status\nDune,Frank Herbert,Read\nFoundation,Isaac Asimov,To Read';
-  const fakeFile = { text: async () => csvText };
-  await window.handleCsvImport({ target: { files: [fakeFile], value: 'x' } });
+  d.getElementById('navSettings').click();
   await wait();
-
+  assert.ok(d.getElementById('settingsView').classList.contains('active'));
+  await window.handleCsvImport({ target: { files: [fakeFile('title,author,status,finished\nDune,Frank Herbert,Read,\nFoundation,Isaac Asimov,Read,2026-11-30')], value: 'x' } });
+  await wait();
   const books = await window.db.getAllBooks();
-  assert.strictEqual(books.length, 2, 'Dune should be skipped as a duplicate, Foundation added');
-  assert.ok(d.getElementById('importRecap').textContent.includes('1 book(s) added'));
-  assert.ok(d.getElementById('importRecap').textContent.includes('skipped'));
+  assert.strictEqual(books.length, 2);
+  assert.strictEqual(books.find((b) => b.title === 'Foundation').finished, '2026-11-30');
+  assert.strictEqual(d.getElementById('sheetTitle').textContent, 'Import complete');
+  assert.ok(d.getElementById('sheetBody').textContent.includes('1 book added'));
+  assert.ok(d.getElementById('sheetBody').textContent.includes('Dune — Frank Herbert'));
 });
 
-// ---------- Category list: starts empty, grows from import and from editing ----------
-
-await test('categories start empty (sources start seeded), and CSV import folds new values of both into their lists', async () => {
-  const window = await createApp();
-  assert.deepStrictEqual(Array.from(window.getCategoryList()), [], 'category list should start empty');
-
-  const csvText = "title,author,category,source\nDune,Frank Herbert,Science Fiction,Audible\nEmma,Jane Austen,Fiction,\nUntitled,Nobody,,";
-  const fakeFile = { text: async () => csvText };
-  await window.handleCsvImport({ target: { files: [fakeFile], value: 'x' } });
-  await wait();
-
-  assert.deepStrictEqual(Array.from(window.getCategoryList()), ['Fiction', 'Science Fiction'], 'both non-blank categories added, alphabetically, blank ignored');
-  assert.ok(Array.from(window.getSourceList()).includes('Audible'), 'a new source value from the CSV should fold into sourceList the same way category does');
-});
-
-await test('CSV import reuses an existing category case-insensitively instead of adding a duplicate', async () => {
-  const window = await createApp();
-  window.addCategoryIfNew('Fiction');
-
-  const csvText = 'title,author,category\nEmma,Jane Austen,fiction';
-  const fakeFile = { text: async () => csvText };
-  await window.handleCsvImport({ target: { files: [fakeFile], value: 'x' } });
-  await wait();
-
-  assert.deepStrictEqual(Array.from(window.getCategoryList()), ['Fiction'], 'differently-cased match should not create a second entry');
-});
-
-await test('Adding a book from a search match folds its category into the category list', async () => {
+await test('Settings › Sources: seeds always listed, counts per value, and a rename to an existing name joins the two', async () => {
   const window = await createApp();
   const d = window.document;
-  window.api.findMatches = async () => ([
-    { source: 'openlibrary', title: 'Dune', author: 'Frank Herbert', synopsis: '', category: 'Science Fiction', coverUrl: '' },
-  ]);
-  window.api.enrichMatchSynopsis = async (m) => m;
-  assert.deepStrictEqual(Array.from(window.getCategoryList()), [], 'category list should start empty');
+  await window.db.addBook(Object.assign(window.db.emptyBook(), { title: 'A', author: 'X', source: 'Paper' }));
+  await window.db.addBook(Object.assign(window.db.emptyBook(), { title: 'B', author: 'Y', source: 'Paper' }));
+  await window.db.addBook(Object.assign(window.db.emptyBook(), { title: 'C', author: 'Z', source: 'Kindle' }));
+  await window.openSettings();
+  assert.strictEqual(d.getElementById('sourcesCount').textContent, '5');
+  assert.strictEqual(d.getElementById('categoriesCount').textContent, '0');
+  d.getElementById('sourcesListBtn').click();
+  await wait();
+  const rows = () => Array.from(d.querySelectorAll('#listsContent .settings-row')).map((r) => r.textContent.replace('›', '').trim());
+  assert.deepStrictEqual(rows(), ['Kindle1 book', 'Kobo0 books', 'Library0 books', 'Paper2 books', 'Yomu0 books']);
 
-  d.getElementById('tabAdd').click();
-  d.getElementById('addSearchTitle').value = 'Dune';
-  await window.searchAddMatches();
-  await wait();
-  d.querySelector('#addMatchResults .match-item').dispatchEvent(new window.Event('click', { bubbles: true }));
-  await wait();
-  d.getElementById('previewAddBtn').click();
-  await wait();
-
-  assert.deepStrictEqual((await window.db.getAllBooks())[0].category, 'Science Fiction');
-  assert.deepStrictEqual(Array.from(window.getCategoryList()), ['Science Fiction'], 'the match\'s category should now be a real entry in the Categories view, not just sitting on the book unregistered');
+  d.querySelector('#listsContent .settings-row[data-value="Paper"]').click();
+  assert.strictEqual(d.getElementById('sheetTitle').textContent, 'Rename “Paper”');
+  assert.ok(d.getElementById('sheetBody').textContent.includes('Changes it on 2 books.'));
+  d.querySelector('#sheetBody input').value = 'kindle';
+  clickSheetButton(window, 'Rename');
+  await wait(30);
+  assert.deepStrictEqual((await window.db.getAllBooks()).map((b) => b.source), ['Kindle', 'Kindle', 'Kindle']);
+  assert.deepStrictEqual(rows(), ['Kindle3 books', 'Kobo0 books', 'Library0 books', 'Yomu0 books'], 'Paper is gone: no book uses it');
 });
 
-await test('Applying a Refresh match that fills in a category folds it into the category list too', async () => {
+await test('Settings › Categories: a category no book uses disappears; rename changes every book', async () => {
   const window = await createApp();
   const d = window.document;
-  window.api.findMatches = async () => ([
-    { source: 'openlibrary', title: 'Dune', author: 'Frank Herbert', synopsis: '', category: 'Science Fiction', coverUrl: '' },
-  ]);
-  window.api.enrichMatchSynopsis = async (m) => m;
-
-  const id = await window.db.addBook(Object.assign(window.db.emptyBook(), { title: 'Dune', author: 'Frank Herbert' })); // no category yet
-  await window.openDetail(id);
-  d.getElementById('refreshOnlineBtn').click();
-  await wait();
-  d.querySelector('#refreshMatchesList .match-item').dispatchEvent(new window.Event('click', { bubbles: true }));
-  await wait();
-  d.getElementById('previewAddBtn').click(); // reads "Apply" in this context
-  await wait();
-
-  assert.strictEqual((await window.db.getBook(id)).category, 'Science Fiction');
-  assert.deepStrictEqual(Array.from(window.getCategoryList()), ['Science Fiction'], 'category filled in via Refresh should also be registered in the category list');
-});
-
-await test('Edit screen: "+ Add new category..." prompts, adds the category, and selects it', async () => {
-  const window = await createApp();
-  const d = window.document;
-  const id = await window.db.addBook(Object.assign(window.db.emptyBook(), { title: 'Draft', author: 'Someone' }));
-  await window.openDetail(id);
-  await window.enterEditMode();
-
-  window.prompt = () => 'Poetry';
-  const select = d.getElementById('editCategory');
-  select.value = '__add_new_category__' /* must match ADD_NEW_CATEGORY_VALUE in app.js */;
-  select.dispatchEvent(new window.Event('change', { bubbles: true }));
-
-  assert.deepStrictEqual(Array.from(window.getCategoryList()), ['Poetry']);
-  assert.strictEqual(select.value, 'Poetry', 'the newly-added category should end up selected');
-
-  d.getElementById('editDoneBtn').click();
-  await wait();
-  assert.strictEqual((await window.db.getBook(id)).category, 'Poetry');
-});
-
-await test('Edit screen: cancelling "+ Add new category..." reverts the select to blank', async () => {
-  const window = await createApp();
-  const d = window.document;
-  const id = await window.db.addBook(Object.assign(window.db.emptyBook(), { title: 'Draft', author: 'Someone' }));
-  await window.openDetail(id);
-  await window.enterEditMode();
-
-  window.prompt = () => null; // user hit Cancel
-  const select = d.getElementById('editCategory');
-  select.value = '__add_new_category__' /* must match ADD_NEW_CATEGORY_VALUE in app.js */;
-  select.dispatchEvent(new window.Event('change', { bubbles: true }));
-
-  assert.deepStrictEqual(Array.from(window.getCategoryList()), [], 'nothing should be added on cancel');
-  assert.strictEqual(select.value, '', 'select should fall back to the blank option');
-});
-
-// ---------- Backup / Restore ----------
-
-await test('Restore replaces the entire library with the contents of the backup file', async () => {
-  const window = await createApp();
-  await window.db.addBook(Object.assign(window.db.emptyBook(), { title: 'Will Be Replaced', author: 'A' }));
-
-  const backupBooks = [Object.assign(window.db.emptyBook(), { id: 999, title: 'From Backup', author: 'B' })];
   window.confirm = () => true;
-  window.alert = () => {};
-  const fakeFile = { text: async () => JSON.stringify(backupBooks) };
-  await window.handleRestoreFile({ target: { files: [fakeFile], value: 'x' } });
-  await wait();
-
-  const books = await window.db.getAllBooks();
-  assert.strictEqual(books.length, 1);
-  assert.strictEqual(books[0].title, 'From Backup');
+  const keep = await window.db.addBook(Object.assign(window.db.emptyBook(), { title: 'A', author: 'X', category: 'SF' }));
+  const gone = await window.db.addBook(Object.assign(window.db.emptyBook(), { title: 'B', author: 'Y', category: 'Poetry' }));
+  await window.db.deleteBook(gone);
+  await window.openListsView('category');
+  assert.deepStrictEqual(Array.from(d.querySelectorAll('#listsContent .settings-row')).map((r) => r.dataset.value), ['SF']);
+  d.querySelector('#listsContent .settings-row[data-value="SF"]').click();
+  d.querySelector('#sheetBody input').value = 'Science Fiction';
+  clickSheetButton(window, 'Rename');
+  await wait(30);
+  assert.strictEqual((await window.db.getBook(keep)).category, 'Science Fiction');
 });
 
-await test('Restore rebuilds both the category list and the source list from the backup, replacing whatever was there before', async () => {
-  const window = await createApp();
-  window.addCategoryIfNew('Old Category'); // present before the restore - should not survive it
+// ---------- Backup and Restore ----------
 
-  const backupBooks = [
-    Object.assign(window.db.emptyBook(), { id: 1, title: 'A', author: 'X', category: 'Science Fiction', source: 'Audible' }),
-    Object.assign(window.db.emptyBook(), { id: 2, title: 'B', author: 'Y', category: 'Fiction', source: 'Kindle' }),
-    Object.assign(window.db.emptyBook(), { id: 3, title: 'C', author: 'Z', category: '', source: '' }), // blank - should not add an entry
+await test('Back Up Now downloads a version-2 backup with books and deletions', async () => {
+  const window = await createApp();
+  window.confirm = () => true;
+  await window.db.addBook(Object.assign(window.db.emptyBook(), { title: 'Kept', author: 'A' }));
+  const gone = await window.db.addBook(Object.assign(window.db.emptyBook(), { title: 'Gone', author: 'B' }));
+  await window.db.deleteBook(gone);
+  await window.handleBackupNow();
+  const backup = JSON.parse(await window.downloads[0].text());
+  assert.deepStrictEqual([backup.format, backup.version], ['mybooks-backup', 2]);
+  assert.deepStrictEqual(backup.books.map((b) => b.title), ['Kept']);
+  assert.strictEqual(backup.deleted.length, 1);
+});
+
+await test('Restore merges book by book and shows what changed; the library is not replaced', async () => {
+  const window = await createApp();
+  const d = window.document;
+  const keepId = await window.db.addBook(Object.assign(window.db.emptyBook(), { title: 'Only here', author: 'A' }));
+  const backup = {
+    format: 'mybooks-backup', version: 2, exportedAt: '2026-12-07T00:00:00.000Z', deleted: [],
+    books: [Object.assign(window.db.emptyBook(), { uid: 'f1', title: 'From Backup', author: 'B', status: 'Read', finished: '2026-11-30', modifiedAt: '2026-12-01T00:00:00.000Z' })],
+  };
+  await window.handleRestoreFile({ target: { files: [fakeFile(JSON.stringify(backup))], value: 'x' } });
+  await wait(30);
+  assert.strictEqual(d.getElementById('sheetTitle').textContent, 'Restore complete');
+  assert.deepStrictEqual(Array.from(d.querySelectorAll('.sheet-count-value')).map((x) => x.textContent), ['1', '0', '0', '0']);
+  const books = await window.db.getAllBooks();
+  assert.deepStrictEqual(books.map((b) => b.title).sort(), ['From Backup', 'Only here']);
+  assert.ok(await window.db.getBook(keepId));
+  assert.strictEqual(books.find((b) => b.uid === 'f1').finished, '2026-11-30');
+
+  await window.handleRestoreFile({ target: { files: [fakeFile(JSON.stringify(backup))], value: 'x' } });
+  await wait(30);
+  assert.deepStrictEqual(Array.from(d.querySelectorAll('.sheet-count-value')).map((x) => x.textContent), ['0', '0', '0', '1'], 'the same file again changes nothing');
+});
+
+await test('Restore of a version-1 backup (a v1.6 file) adds what is missing and keeps what is here', async () => {
+  const window = await createApp();
+  const d = window.document;
+  const id = await window.db.addBook(Object.assign(window.db.emptyBook(), { title: 'Dune', author: 'Frank Herbert', notes: 'mine' }));
+  const v1 = [
+    v1Book({ id: 1, title: 'Dune', author: 'Frank Herbert', status: 'Shelved', notes: 'old' }),
+    v1Book({ id: 2, title: 'Emma', author: 'Jane Austen', status: 'Waiting', source: ['Library'] }),
   ];
-  window.confirm = () => true;
-  window.alert = () => {};
-  const fakeFile = { text: async () => JSON.stringify(backupBooks) };
-  await window.handleRestoreFile({ target: { files: [fakeFile], value: 'x' } });
-  await wait();
-
-  assert.deepStrictEqual(
-    Array.from(window.getCategoryList()),
-    ['Fiction', 'Science Fiction'],
-    'category list should be rebuilt purely from the restored books - alphabetical, blanks skipped, old categories gone'
-  );
-  assert.ok(Array.from(window.getSourceList()).includes('Audible'), 'source list should be rebuilt from the restored books the same way');
+  await window.handleRestoreFile({ target: { files: [fakeFile(JSON.stringify(v1))], value: 'x' } });
+  await wait(30);
+  assert.deepStrictEqual(Array.from(d.querySelectorAll('.sheet-count-value')).map((x) => x.textContent), ['1', '0', '0', '1']);
+  assert.strictEqual((await window.db.getBook(id)).notes, 'mine');
+  const emma = (await window.db.getAllBooks()).find((b) => b.title === 'Emma');
+  assert.deepStrictEqual([emma.status, emma.source], ['Next Up', 'Library']);
 });
 
-await test('Restore onto a category list that already matches leaves it alphabetically deduped, not doubled', async () => {
+await test('a backup with a bad field is refused, naming the book and field, and nothing changes', async () => {
   const window = await createApp();
-  window.addCategoryIfNew('Fiction');
-
-  const backupBooks = [Object.assign(window.db.emptyBook(), { id: 1, title: 'A', author: 'X', category: 'Fiction' })];
-  window.confirm = () => true;
-  window.alert = () => {};
-  const fakeFile = { text: async () => JSON.stringify(backupBooks) };
-  await window.handleRestoreFile({ target: { files: [fakeFile], value: 'x' } });
-  await wait();
-
-  assert.deepStrictEqual(Array.from(window.getCategoryList()), ['Fiction']);
+  const d = window.document;
+  await window.db.addBook(Object.assign(window.db.emptyBook(), { title: 'Untouched', author: 'A' }));
+  const before = JSON.stringify(await window.db.getAllRecords());
+  const bad = {
+    format: 'mybooks-backup', version: 2, exportedAt: '2026-12-07T00:00:00.000Z', deleted: [],
+    books: [
+      Object.assign(window.db.emptyBook(), { uid: 'ok', title: 'Fine', author: 'B', modifiedAt: '2026-12-01T00:00:00.000Z' }),
+      Object.assign(window.db.emptyBook(), { uid: 'bad', title: 'Dune', author: 'C', status: 'Done', modifiedAt: '2026-12-01T00:00:00.000Z' }),
+    ],
+  };
+  await window.handleRestoreFile({ target: { files: [fakeFile(JSON.stringify(bad))], value: 'x' } });
+  await wait(30);
+  assert.strictEqual(d.getElementById('sheetTitle').textContent, 'This file can\'t be restored');
+  assert.ok(d.getElementById('sheetBody').textContent.includes('Book 2, “Dune”: Status “Done” isn\'t one of My Books\' statuses.'));
+  assert.ok(d.getElementById('sheetBody').textContent.includes('Nothing in your library was changed.'));
+  assert.strictEqual(JSON.stringify(await window.db.getAllRecords()), before);
 });
-
 
 // ---------- Refresh from Online Sources: match picker ----------
 
@@ -657,32 +1177,24 @@ await test('Refresh shows a match picker (even for a single match) and Apply fil
     { source: 'openlibrary', title: 'Dune', author: 'Frank Herbert', synopsis: 'A desert planet epic.', category: 'Science Fiction', coverUrl: 'https://covers.example/dune.jpg' },
   ]);
   window.api.enrichMatchSynopsis = async (m) => m;
-
-  const id = await window.db.addBook(Object.assign(window.db.emptyBook(), {
-    title: 'Dune', author: 'Frank Herbert', category: 'Already Set', // category pre-filled - should NOT be overwritten
-  }));
+  const id = await window.db.addBook(Object.assign(window.db.emptyBook(), { title: 'Dune', author: 'Frank Herbert', category: 'Already Set' }));
   await window.openDetail(id);
   d.getElementById('refreshOnlineBtn').click();
   await wait();
-
   assert.strictEqual(d.getElementById('refreshMatchesNavRow').style.display, 'flex');
   const items = d.querySelectorAll('#refreshMatchesList .match-item');
-  assert.strictEqual(items.length, 1, 'picker shows even a single match rather than auto-applying it');
-
-  items[0].dispatchEvent(new window.Event('click', { bubbles: true }));
+  assert.strictEqual(items.length, 1);
+  items[0].click();
   await wait();
-
   assert.strictEqual(d.getElementById('previewNavRow').style.display, 'flex');
-  assert.strictEqual(d.getElementById('previewAddBtn').textContent, 'Apply', 'button reads Apply, not Add, in refresh context');
-
+  assert.strictEqual(d.getElementById('previewAddBtn').textContent, 'Apply');
   d.getElementById('previewAddBtn').click();
   await wait();
-
   const saved = await window.db.getBook(id);
-  assert.strictEqual(saved.category, 'Already Set', 'pre-filled category was not overwritten');
-  assert.strictEqual(saved.synopsis, 'A desert planet epic.', 'empty synopsis was filled from the match');
-  assert.strictEqual(saved.coverUrl, 'https://covers.example/dune.jpg', 'empty cover was filled from the match');
-  assert.ok(d.getElementById('viewNavRow').style.display === 'flex', 'returns to the normal view screen');
+  assert.strictEqual(saved.category, 'Already Set');
+  assert.strictEqual(saved.synopsis, 'A desert planet epic.');
+  assert.strictEqual(saved.coverUrl, 'https://covers.example/dune.jpg');
+  assert.strictEqual(d.getElementById('viewNavRow').style.display, 'flex');
 });
 
 await test('Refresh with multiple matches lets you pick which one to apply', async () => {
@@ -693,26 +1205,19 @@ await test('Refresh with multiple matches lets you pick which one to apply', asy
     { source: 'openlibrary', title: 'Foundation (Anniversary Edition)', author: 'Isaac Asimov', synopsis: 'The right one.', category: 'Science Fiction', coverUrl: '' },
   ]);
   window.api.enrichMatchSynopsis = async (m) => m;
-
   const id = await window.db.addBook(Object.assign(window.db.emptyBook(), { title: 'Foundation', author: 'Isaac Asimov' }));
   await window.openDetail(id);
   d.getElementById('refreshOnlineBtn').click();
   await wait();
-
-  const items = d.querySelectorAll('#refreshMatchesList .match-item');
-  assert.strictEqual(items.length, 2);
-
-  items[1].dispatchEvent(new window.Event('click', { bubbles: true })); // pick the second candidate
+  d.querySelectorAll('#refreshMatchesList .match-item')[1].click();
   await wait();
   assert.ok(d.getElementById('detailSynopsis').textContent.includes('The right one.'));
-
   d.getElementById('previewAddBtn').click();
   await wait();
-  const saved = await window.db.getBook(id);
-  assert.strictEqual(saved.category, 'Science Fiction', 'the picked match\'s fields were applied, not the first one\'s');
+  assert.strictEqual((await window.db.getBook(id)).category, 'Science Fiction');
 });
 
-await test('Refresh: "‹ Matches" from preview returns to the picker list, not the book', async () => {
+await test('Refresh: "‹ Matches" returns to the picker; Cancel shows the unchanged book', async () => {
   const window = await createApp();
   const d = window.document;
   window.api.findMatches = async () => ([
@@ -720,121 +1225,232 @@ await test('Refresh: "‹ Matches" from preview returns to the picker list, not 
     { source: 'openlibrary', title: 'A2', author: 'B', synopsis: '', category: '', coverUrl: '' },
   ]);
   window.api.enrichMatchSynopsis = async (m) => m;
-
-  const id = await window.db.addBook(Object.assign(window.db.emptyBook(), { title: 'A', author: 'B' }));
-  await window.openDetail(id);
-  d.getElementById('refreshOnlineBtn').click();
-  await wait();
-  d.querySelectorAll('#refreshMatchesList .match-item')[0].dispatchEvent(new window.Event('click', { bubbles: true }));
-  await wait();
-
-  d.getElementById('previewBackBtn').click();
-  await wait();
-  assert.strictEqual(d.getElementById('refreshMatchesNavRow').style.display, 'flex', 'back to the picker list, not the saved book view');
-  assert.strictEqual(d.querySelectorAll('#refreshMatchesList .match-item').length, 2, 'list is still populated');
-});
-
-await test('Refresh: Cancel from the picker list discards the search and shows the unchanged book', async () => {
-  const window = await createApp();
-  const d = window.document;
-  window.api.findMatches = async () => ([{ source: 'openlibrary', title: 'A', author: 'B', synopsis: '', category: '', coverUrl: '' }]);
-
   const id = await window.db.addBook(Object.assign(window.db.emptyBook(), { title: 'Original Title', author: 'B' }));
   await window.openDetail(id);
   d.getElementById('refreshOnlineBtn').click();
   await wait();
+  d.querySelectorAll('#refreshMatchesList .match-item')[0].click();
+  await wait();
+  d.getElementById('previewBackBtn').click();
+  await wait();
+  assert.strictEqual(d.getElementById('refreshMatchesNavRow').style.display, 'flex');
+  assert.strictEqual(d.querySelectorAll('#refreshMatchesList .match-item').length, 2);
   d.getElementById('refreshMatchesCancelBtn').click();
   await wait();
-
   assert.strictEqual(d.getElementById('viewNavRow').style.display, 'flex');
-  assert.ok(d.getElementById('detailHero').textContent.includes('Original Title'));
-  assert.strictEqual((await window.db.getBook(id)).title, 'Original Title', 'nothing was changed');
+  assert.strictEqual(d.getElementById('detailTitle').textContent, 'Original Title');
 });
 
-await test('Refresh: zero matches shows an alert and never opens the picker', async () => {
+await test('Refresh: zero matches alerts; a match with nothing new alerts "No new information"', async () => {
   const window = await createApp();
   const d = window.document;
-  window.api.findMatches = async () => [];
   let alertMessage = null;
   window.alert = (msg) => { alertMessage = msg; };
-
-  const id = await window.db.addBook(Object.assign(window.db.emptyBook(), { title: 'Obscure Book', author: 'Nobody' }));
-  await window.openDetail(id);
-  d.getElementById('refreshOnlineBtn').click();
-  await wait();
-
-  assert.ok(alertMessage && alertMessage.includes('No matches found'));
-  assert.strictEqual(d.getElementById('refreshMatchesNavRow').style.display, 'none');
-});
-
-await test('Refresh: applying a match with nothing new to offer shows the existing "no new information" alert', async () => {
-  const window = await createApp();
-  const d = window.document;
-  window.api.findMatches = async () => ([{ source: 'openlibrary', title: 'T', author: 'A', synopsis: '', category: '', coverUrl: '' }]);
   window.api.enrichMatchSynopsis = async (m) => m;
-  let alertMessage = null;
-  window.alert = (msg) => { alertMessage = msg; };
-
-  // Book already has every fillable field set, so the match (all blank) has nothing to offer
   const id = await window.db.addBook(Object.assign(window.db.emptyBook(), {
     title: 'T', author: 'A', synopsis: 'Already have one', category: 'Already Set', coverUrl: 'https://already.example/c.jpg',
   }));
   await window.openDetail(id);
+
+  window.api.findMatches = async () => [];
   d.getElementById('refreshOnlineBtn').click();
   await wait();
-  d.querySelectorAll('#refreshMatchesList .match-item')[0].dispatchEvent(new window.Event('click', { bubbles: true }));
+  assert.ok(alertMessage.includes('No matches found'));
+  assert.strictEqual(d.getElementById('refreshMatchesNavRow').style.display, 'none');
+
+  window.api.findMatches = async () => ([{ source: 'openlibrary', title: 'T', author: 'A', synopsis: '', category: '', coverUrl: '' }]);
+  d.getElementById('refreshOnlineBtn').click();
+  await wait();
+  d.querySelector('#refreshMatchesList .match-item').click();
   await wait();
   d.getElementById('previewAddBtn').click();
   await wait();
-
-  assert.ok(alertMessage && alertMessage.includes('No new information'));
-  const saved = await window.db.getBook(id);
-  assert.strictEqual(saved.synopsis, 'Already have one', 'unchanged');
+  assert.ok(alertMessage.includes('No new information'));
+  assert.strictEqual((await window.db.getBook(id)).synopsis, 'Already have one');
 });
 
-// ---------- Status list quick-action buttons ----------
+// ---------- Add from EPUB, Match EPUBs, On this device ----------
 
-await test('Status list quick actions: "Read Now" (To Read) and "To Read" (Waiting) buttons advance status correctly', async () => {
+await test('Add from EPUB makes a new Unread book from the file (Source blank, cover resized), keeps the EPUB here and opens Edit', async () => {
   const window = await createApp();
   const d = window.document;
-  const toReadId = await window.db.addBook(Object.assign(window.db.emptyBook(), { title: 'A', author: 'X', status: 'To Read' }));
-  const waitingId = await window.db.addBook(Object.assign(window.db.emptyBook(), { title: 'B', author: 'Y', status: 'Waiting' }));
-  const readingId = await window.db.addBook(Object.assign(window.db.emptyBook(), { title: 'C', author: 'Z', status: 'Reading' }));
-  await window.renderListView();
+  window.epubDetails['emma.epub'] = { title: 'Emma', author: 'Jane Austen', synopsis: 'A comedy of manners.', cover: new Blob(['img'], { type: 'image/png' }) };
+  window.resizeImageToDataUrl = async () => 'data:image/jpeg;base64,COVER';
+  d.getElementById('navAdd').click();
+  const file = epubFile('emma.epub', 'emma');
+  await pickFiles(window, 'addEpubFileInput', [file]);
 
-  const rowFor = (id) => d.querySelector(`.row[data-book-id="${id}"]`);
-
-  const toReadBtn = rowFor(toReadId).querySelector('.row-action-btn');
-  assert.strictEqual(toReadBtn.textContent, 'Read Now');
-  toReadBtn.dispatchEvent(new window.Event('click', { bubbles: true }));
-  await wait();
-  assert.strictEqual((await window.db.getBook(toReadId)).status, 'Reading', '"Read Now" moves To Read -> Reading');
-
-  const waitingBtn = rowFor(waitingId).querySelector('.row-action-btn');
-  assert.strictEqual(waitingBtn.textContent, 'To Read');
-  waitingBtn.dispatchEvent(new window.Event('click', { bubbles: true }));
-  await wait();
-  assert.strictEqual((await window.db.getBook(waitingId)).status, 'To Read', '"To Read" moves Waiting -> To Read');
-
-  const readingBtn = rowFor(readingId).querySelector('.row-action-btn');
-  assert.strictEqual(readingBtn.textContent, 'Mark Read', 'Reading keeps its existing "Mark Read" action, unchanged');
-  readingBtn.dispatchEvent(new window.Event('click', { bubbles: true }));
-  await wait();
-  assert.strictEqual((await window.db.getBook(readingId)).status, 'Read');
+  const books = await window.db.getAllBooks();
+  assert.strictEqual(books.length, 1);
+  const book = books[0];
+  assert.deepStrictEqual([book.title, book.author, book.synopsis, book.status, book.source, book.coverUrl],
+    ['Emma', 'Jane Austen', 'A comedy of manners.', 'Unread', '', 'data:image/jpeg;base64,COVER']);
+  assert.deepStrictEqual([book.epubName, book.epubSize, book.epubHash], ['emma.epub', file.size, await hashOf(window, file)]);
+  assert.strictEqual(window.epubs.epubState(book, await window.db.getEpub(book.id)), 'here');
+  assert.ok(d.getElementById('detailView').classList.contains('active'));
+  assert.strictEqual(d.getElementById('editModeBlock').style.display, 'block', 'opens in Edit');
+  assert.deepStrictEqual([d.getElementById('editTitle').value, d.getElementById('editSource').value], ['Emma', '']);
 });
 
-await test('Status list quick actions: Read, Wanted, and Shelved rows show no action button', async () => {
+await test('Add from EPUB for a book already there (same title and author) attaches the EPUB and says so; nothing else changes', async () => {
   const window = await createApp();
   const d = window.document;
-  const readId = await window.db.addBook(Object.assign(window.db.emptyBook(), { title: 'A', author: 'X', status: 'Read' }));
-  const wantedId = await window.db.addBook(Object.assign(window.db.emptyBook(), { title: 'B', author: 'Y', status: 'Wanted' }));
-  const shelvedId = await window.db.addBook(Object.assign(window.db.emptyBook(), { title: 'C', author: 'Z', status: 'Shelved' }));
-  await window.renderListView();
+  const id = await window.db.addBook(Object.assign(window.db.emptyBook(), { title: 'Dune', author: 'Frank Herbert', status: 'Next Up', notes: 'mine' }));
+  window.epubDetails['dune.epub'] = { title: 'Dune', author: 'frank herbert', synopsis: 'From the file.' };
+  await pickFiles(window, 'addEpubFileInput', [epubFile('dune.epub')]);
 
-  const rowFor = (id) => d.querySelector(`.row[data-book-id="${id}"]`);
-  assert.strictEqual(rowFor(readId).querySelector('.row-action-btn'), null);
-  assert.strictEqual(rowFor(wantedId).querySelector('.row-action-btn'), null);
-  assert.strictEqual(rowFor(shelvedId).querySelector('.row-action-btn'), null);
+  assert.strictEqual((await window.db.getAllBooks()).length, 1, 'no second Dune');
+  const book = await window.db.getBook(id);
+  assert.deepStrictEqual([book.epubName, book.status, book.notes, book.synopsis], ['dune.epub', 'Next Up', 'mine', '']);
+  assert.strictEqual(d.getElementById('sheetTitle').textContent, 'EPUB added to Dune');
+  assert.strictEqual(d.getElementById('sheetBody').textContent, 'Dune by Frank Herbert is already in your library, so this EPUB was attached to it. Nothing else about the book changed.');
+  clickSheetButton(window, 'Open Book');
+  await wait();
+  assert.strictEqual(d.getElementById('detailTitle').textContent, 'Dune');
+  assert.strictEqual(d.getElementById('epubRow').querySelector('.field-value').textContent, 'On this device');
+});
+
+await test('Add from EPUB for a book linking a different file asks first; Use It Anyway attaches it', async () => {
+  const window = await createApp();
+  const d = window.document;
+  const id = await window.db.addBook(Object.assign(window.db.emptyBook(), {
+    title: 'Dune', author: 'Frank Herbert', epubName: 'dune-1965.epub', epubSize: 5, epubHash: 'a'.repeat(64),
+  }));
+  window.epubDetails['dune-2021.epub'] = { title: 'Dune', author: 'Frank Herbert' };
+  await pickFiles(window, 'addEpubFileInput', [epubFile('dune-2021.epub', 'new')]);
+  assert.strictEqual(d.getElementById('sheetTitle').textContent, 'This isn’t the linked file');
+  assert.strictEqual((await window.db.getBook(id)).epubName, 'dune-1965.epub', 'nothing changes before the answer');
+  clickSheetButton(window, 'Use It Anyway');
+  await wait(60);
+  assert.strictEqual((await window.db.getBook(id)).epubName, 'dune-2021.epub');
+  assert.strictEqual(d.getElementById('sheetTitle').textContent, 'EPUB added to Dune');
+});
+
+await test('Add from EPUB with no room makes no book and points to On this device; a file that isn\'t an EPUB is refused', async () => {
+  const window = await createApp();
+  const d = window.document;
+  await pickFiles(window, 'addEpubFileInput', [new File(['text'], 'notes.txt')]);
+  assert.strictEqual(d.getElementById('sheetTitle').textContent, 'This file isn\'t an EPUB');
+  clickSheetButton(window, 'OK');
+
+  const quota = new Error('The quota has been exceeded.');
+  quota.name = 'QuotaExceededError';
+  const realAdd = window.db.addBookWithEpub;
+  window.db.addBookWithEpub = async () => { throw quota; };
+  await pickFiles(window, 'addEpubFileInput', [epubFile('big.epub', 'x'.repeat(3000))]);
+  assert.strictEqual(d.getElementById('sheetTitle').textContent, 'Not enough space');
+  assert.ok(d.getElementById('sheetBody').textContent.includes('Settings › EPUB books › On this device'));
+  assert.strictEqual((await window.db.getAllBooks()).length, 0);
+  window.db.addBookWithEpub = realAdd;
+});
+
+await test('db.addBookWithEpub saves the book, linked, and its copy together', async () => {
+  const window = await createApp();
+  const id = await window.db.addBookWithEpub(Object.assign(window.db.emptyBook(), { title: 'T' }), await epubFile('t.epub').arrayBuffer(), { name: 't.epub', size: 3, hash: 'f'.repeat(64) });
+  const book = await window.db.getBook(id);
+  assert.deepStrictEqual([book.epubName, book.epubSize, book.epubHash, Boolean(book.uid)], ['t.epub', 3, 'f'.repeat(64), true]);
+  assert.strictEqual((await window.db.getEpub(id)).hash, 'f'.repeat(64));
+});
+
+await test('Match EPUBs keeps linked files this device lacks, and lists Matched, Changed, No book yet and Missing', async () => {
+  const window = await createApp();
+  const d = window.document;
+  const duneFile = epubFile('dune.epub', 'dune');
+  const cotNew = epubFile('cot.epub', 'cot-new');
+  const add = (over) => window.db.addBook(Object.assign(window.db.emptyBook(), over));
+  const duneId = await add({ title: 'Dune', author: 'Frank Herbert', epubName: 'dune-old-name.epub', epubSize: duneFile.size, epubHash: await hashOf(window, duneFile) });
+  const cotId = await add({ title: 'Children of Time', author: 'Adrian Tchaikovsky', epubName: 'cot.epub', epubSize: 4, epubHash: 'c'.repeat(64) });
+  await add({ title: 'Neuromancer', author: 'William Gibson', epubName: 'neuro.epub', epubSize: 4, epubHash: 'e'.repeat(64) });
+  window.epubDetails['accelerando.epub'] = { title: 'Accelerando', author: 'Charles Stross' };
+
+  await pickFiles(window, 'matchFileInput', [duneFile, cotNew, epubFile('accelerando.epub', 'acc'), new File(['x'], 'notes.txt')], 150);
+  assert.ok(d.getElementById('matchView').classList.contains('active'));
+  assert.strictEqual(d.getElementById('matchSummary').textContent, '4 files checked. One wasn’t an EPUB.');
+  const groups = () => Array.from(d.querySelectorAll('#matchContent .group-label')).map((g) => g.textContent);
+  assert.deepStrictEqual(groups(), ['Matched · 1', 'Changed · 1', 'No book yet · 1', 'Missing · 1']);
+  const rowsOf = (key) => Array.from(d.querySelector(`#matchContent [data-group="${key}"]`).nextElementSibling.querySelectorAll('.list-row')).map((r) => r.textContent);
+  assert.deepStrictEqual(rowsOf('matched'), ['Dunedune.epub · now on this device']);
+  assert.strictEqual(window.epubs.epubState(await window.db.getBook(duneId), await window.db.getEpub(duneId)), 'here', 'the Matched file is kept here');
+  assert.deepStrictEqual(rowsOf('noBook'), ['accelerando.epubCharles StrossAdd…']);
+  assert.deepStrictEqual(rowsOf('missing'), ['Neuromancerlinked file wasn’t among those picked']);
+
+  // Use New: Children of Time takes the new file
+  d.querySelector('#matchContent [data-group="changed"]').nextElementSibling.querySelector('button').click();
+  await wait(80);
+  assert.strictEqual((await window.db.getBook(cotId)).epubHash, await hashOf(window, cotNew));
+  assert.deepStrictEqual(groups(), ['Matched · 2', 'No book yet · 1', 'Missing · 1']);
+
+  // Add…: a new book from the file, opened in Edit
+  d.querySelector('#matchContent [data-group="noBook"]').nextElementSibling.querySelector('button').click();
+  await wait(80);
+  const added = (await window.db.getAllBooks()).find((b) => b.title === 'Accelerando');
+  assert.ok(added && added.epubName === 'accelerando.epub' && added.status === 'Unread');
+  assert.strictEqual(d.getElementById('editModeBlock').style.display, 'block');
+});
+
+await test('On this device lists each copy with its size and %; Remove asks, then frees the copy and keeps the position', async () => {
+  const window = await createApp();
+  const d = window.document;
+  const add = async (title, size) => {
+    const id = await window.db.addBook(Object.assign(window.db.emptyBook(), { title }));
+    await window.db.attachEpub(id, await epubFile(`${title}.epub`).arrayBuffer(), { name: `${title}.epub`, size, hash: title.charAt(0).toLowerCase().repeat(64) });
+    return id;
+  };
+  const duneId = await add('Dune', 2400000);
+  await add('Austen', 700000);
+  await window.db.saveReadingPosition(duneId, { cfi: 'epubcfi(/6/8)', fraction: 0.42, chapter: 'Ch 3' });
+
+  await window.openSettings();
+  assert.strictEqual(d.getElementById('deviceSummary').textContent, '2 · 3.1 MB');
+  d.getElementById('deviceListBtn').click();
+  await wait();
+  assert.ok(d.getElementById('deviceView').classList.contains('active'));
+  assert.strictEqual(d.getElementById('deviceTotal').textContent, '2 EPUBs · 3.1 MB on this device');
+  assert.deepStrictEqual(Array.from(d.querySelectorAll('#deviceContent .list-row')).map((r) => r.textContent),
+    ['Austen700 KBRemove', 'Dune2.4 MB · 42%Remove']);
+
+  d.querySelector(`#deviceContent button[data-book-id="${duneId}"]`).click();
+  assert.strictEqual(d.getElementById('sheetTitle').textContent, 'Remove this copy?');
+  assert.strictEqual(d.getElementById('sheetBody').textContent, 'The EPUB of Dune leaves this device. The book and its reading position stay.');
+  clickSheetButton(window, 'Remove');
+  await wait(60);
+  const copy = await window.db.getEpub(duneId);
+  assert.deepStrictEqual([copy.bytes, copy.cfi, copy.fraction], [null, 'epubcfi(/6/8)', 0.42]);
+  const book = await window.db.getBook(duneId);
+  assert.strictEqual(book.epubName, 'Dune.epub', 'the link stays');
+  assert.strictEqual(window.epubs.epubState(book, copy), 'away');
+  assert.strictEqual(d.getElementById('deviceTotal').textContent, '1 EPUB · 700 KB on this device');
+
+  // Find… brings it back at the same place
+  await window.openDetail(duneId);
+  assert.strictEqual(d.getElementById('epubRow').querySelector('.field-value').textContent, 'Not on this deviceFind…');
+  assert.strictEqual(d.getElementById('detailProgress').textContent, '42% · Ch 3');
+});
+
+await test('On this device: an empty device says so; a long list shows 3 rows and "+ N more", which shows the rest', async () => {
+  const window = await createApp();
+  const d = window.document;
+  await window.openSettings();
+  assert.strictEqual(d.getElementById('deviceSummary').textContent, 'None');
+  d.getElementById('deviceListBtn').click();
+  await wait();
+  assert.strictEqual(d.getElementById('deviceContent').textContent, 'No EPUBs are kept on this device.');
+  for (const t of ['A', 'B', 'C', 'D', 'E']) {
+    const id = await window.db.addBook(Object.assign(window.db.emptyBook(), { title: t }));
+    await window.db.attachEpub(id, await epubFile(`${t}.epub`).arrayBuffer(), { name: `${t}.epub`, size: 1000, hash: t.toLowerCase().repeat(64) });
+  }
+  await window.openDeviceView();
+  const rows = () => Array.from(d.querySelectorAll('#deviceContent .list-row')).map((r) => r.querySelector('.list-row-title').textContent);
+  assert.deepStrictEqual(rows(), ['A', 'B', 'C', '+ 2 more']);
+  d.querySelector('#deviceContent .more-row').click();
+  await wait();
+  assert.deepStrictEqual(rows(), ['A', 'B', 'C', 'D', 'E']);
+});
+
+await test('epubs.descriptionText turns an EPUB\'s HTML description into plain paragraphs', async () => {
+  const window = await createApp();
+  const text = window.epubs.descriptionText('<p>First  <i>part</i>.</p><p>Second<br/>line &amp; more.</p>', window.DOMParser);
+  assert.strictEqual(text, 'First part.\n\nSecond\nline & more.');
 });
 
 console.log(`\n${pass} passed, ${fail} failed`);

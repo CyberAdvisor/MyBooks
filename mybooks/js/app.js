@@ -1,11 +1,13 @@
 /**
  * app.js
- * DOM-facing application controller. Wires together db.js, api.js, csv.js,
- * and logic.js to render views and handle user interaction.
+ * DOM-facing application controller. Wires together db.js, records.js,
+ * epubs.js, epubfile.js, api.js, csv.js, rating.js and logic.js to render
+ * the screens and handle what the user does.
  *
- * This file intentionally contains no business logic of its own beyond
- * DOM wiring - all filtering/grouping/parsing/persistence rules live in
- * the modules above, where they're covered by the Node test suite.
+ * This file holds no business rules of its own beyond DOM wiring: filtering,
+ * grouping, statuses, record stamps, backups and merging live in the modules
+ * above, where the Node tests cover them. Every element that shows user text
+ * is built with el() (text content, never HTML).
  */
 
 // Refuse to run inside another site's frame (clickjacking): GitHub Pages
@@ -13,17 +15,13 @@
 // first, before anything touches storage, and the throw stops the rest of
 // this file from loading. (Scripts load at the end of <body>, so it exists.)
 if (logic.isFramed(window)) {
-  document.body.textContent = 'MyBooks can\'t run inside another page. Open mybooks.fyi/mybooks/ directly.';
-  throw new Error('MyBooks is inside a frame; not starting.');
+  document.body.textContent = 'My Books can\'t run inside another page. Open mybooks.fyi/mybooks/ directly.';
+  throw new Error('My Books is inside a frame; not starting.');
 }
 
-// Change this to personalize the heading shown at the top of the Library view
-// (e.g. "John's Library"). Leave as 'Library' for the default.
-const LIBRARY_NAME = 'Library';
-
-// App version, shown small and light next to the Library title. Bump it,
+// App version, shown in the bottom bar and in Settings › About. Bump it,
 // every ?v= in index.html and CHANGELOG.md together on every release.
-const APP_VERSION = 'v1.6.0';
+const APP_VERSION = 'v1.9.1';
 
 // The announcement shown at the top of the Library until dismissed. Give a
 // new announcement a new id so it shows again for people who dismissed the
@@ -36,37 +34,108 @@ const ANNOUNCEMENT = {
   url: 'https://mybooks.fyi/#whats-coming',
 };
 const ANNOUNCEMENT_DISMISSED_KEY = 'book_library_dismissed_announcement';
-
 const COLLAPSE_STATE_KEY = 'book_library_collapsed_sections';
+// Where the category and source lists used to be kept; they are now built
+// from the books, so these are cleared at start.
+const OLD_LIST_KEYS = ['book_library_categories', 'book_library_sources'];
+
+// Under "No books yet" when My Books runs from the Home Screen, which keeps
+// a library of its own (logic.isHomeScreenApp).
+const HOME_SCREEN_HINT = 'Have a library in Safari? The Home Screen app keeps its own. In Safari, open Settings › Back Up Now; then here, Settings › Restore from Backup…';
+
 const RATING_OPTIONS = [1, 2, 3, 4, 5];
-const STATUS_OPTIONS = logic.STATUS_ORDER; // Reading, To Read, Waiting, Read, Wanted, Shelved
-const CATEGORY_STORAGE_KEY = 'book_library_categories';
-// Sentinel option value for "+ Add new category..." in the Edit screen's
-// category <select> - never a real category name, so it can't collide.
-const ADD_NEW_CATEGORY_VALUE = '__add_new_category__';
-
-const SOURCE_STORAGE_KEY = 'book_library_sources';
-// Sentinel option value for "+ Add new source..." - same pattern as categories.
-const ADD_NEW_SOURCE_VALUE = '__add_new_source__';
-
-// First-run seed for sourceList (below) - only used the very first time the
-// app runs on a browser with nothing in localStorage yet. After that,
-// sourceList is whatever's actually been persisted (grown/edited from here).
-const DEFAULT_SOURCE_SEED = ['Library', 'Kobo', 'Kindle', 'Yomu'];
+const STATUS_OPTIONS = logic.STATUS_ORDER;
+// Sources always offered and listed, whether or not a book uses them.
+const SOURCE_SEEDS = ['Library', 'Kobo', 'Kindle', 'Yomu'];
+// Sentinel option values for "+ Add new…" in the Edit screen's selects -
+// never a real name, so they can't collide.
+const ADD_NEW_VALUE = { category: '__add_new_category__', source: '__add_new_source__' };
+const LIST_FIELDS = {
+  source: {
+    title: 'Sources', seeds: SOURCE_SEEDS, selectId: 'editSource', prompt: 'New source name:', addLabel: '+ Add new source…',
+    note: 'Library, Kobo, Kindle and Yomu are always listed. A source you add stays while any book uses it.',
+  },
+  category: {
+    title: 'Categories', seeds: [], selectId: 'editCategory', prompt: 'New category name:', addLabel: '+ Add new category…',
+    note: 'A category stays while any book uses it.',
+  },
+};
 
 // In-memory app state
 const state = {
-  currentDetailId: null,   // id of book shown in detail/edit view
+  currentDetailId: null,   // id of the book on the Book page / Edit Book
   addMatches: [],           // last set of match candidates shown in Add Book
-  previewMatch: null,       // match candidate currently shown in the (unsaved) preview screen
-  previewContext: null,     // 'add' | 'refresh' - which flow opened the preview screen, and what its Apply/Add button should do
-  refreshMatches: [],       // last set of match candidates shown by "Refresh from Online Sources"
+  previewMatch: null,       // match candidate shown in the (unsaved) preview
+  previewContext: null,     // 'add' | 'refresh' - which flow opened the preview
+  refreshMatches: [],       // last set of match candidates from Refresh from Online Sources
   editCoverValue: '',       // working copy of coverUrl while editing (may be a data: URI)
+  editOriginalFinished: '', // Finished as it was when Edit opened (unchanged: Read sets today)
+  editValueLists: { category: [], source: [] }, // options in Edit's selects, incl. values added there
   searchQuery: '',
   listMode: 'status',       // 'status' | 'authors' | 'categories' | 'series' | 'drilldown'
   drilldownType: null,      // 'author' | 'category' | 'series', when listMode === 'drilldown'
-  drilldownValue: null,     // the specific author/category/series name being viewed
+  drilldownValue: null,     // the author/category/series name being viewed
+  listsField: null,         // 'source' | 'category' on Settings › Lists
+  epubIndex: new Map(),     // bookId -> this device's EPUB copy, without its file (db.getEpubIndex)
+  epubPickFor: null,        // id of the book whose Find… / Add EPUB… picker is open
 };
+
+// ---------- Small DOM helpers ----------
+
+/**
+ * Builds an element. props: class, text (text content), and any property or
+ * attribute (data-*, aria-*, for, type…). children: elements or strings
+ * (added as text). Nothing is ever parsed as HTML.
+ */
+function el(tag, props, children) {
+  const node = document.createElement(tag);
+  Object.entries(props || {}).forEach(([key, value]) => {
+    if (value === undefined || value === null || value === false) return;
+    if (key === 'class') node.className = value;
+    else if (key === 'text') node.textContent = value;
+    else if (key.startsWith('data-') || key.startsWith('aria-') || key === 'for' || key === 'role') node.setAttribute(key, value);
+    else node[key] = value;
+  });
+  (children || []).forEach((child) => {
+    if (child === null || child === undefined || child === false) return;
+    node.appendChild(typeof child === 'string' ? document.createTextNode(child) : child);
+  });
+  return node;
+}
+
+function $(id) {
+  return document.getElementById(id);
+}
+
+/** Replaces an element's children with the given nodes. */
+function fill(container, nodes) {
+  container.replaceChildren(...nodes.filter(Boolean));
+}
+
+/**
+ * Shows a cover URL (https or data:) as an element's background. Set through
+ * the CSSOM rather than an inline style attribute, so the Content Security Policy
+ * can forbid inline styles, and quoted with JSON.stringify so a URL can't
+ * break out of url().
+ */
+function setCoverImage(node, url) {
+  if (node) node.style.backgroundImage = url ? `url(${JSON.stringify(url)})` : '';
+}
+
+/** Star glyphs for a rating, coloured by tier. */
+function starsElement(value) {
+  return el('span', { class: `stars ${rating.getRatingColorClass(value)}`, text: rating.starGlyphs(value) });
+}
+
+/** A Finished date (YYYY-MM-DD) as the user's locale writes it. */
+function formatDate(isoDate) {
+  const [y, m, d] = isoDate.split('-').map(Number);
+  return new Date(y, m - 1, d).toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' });
+}
+
+function plural(n, word) {
+  return `${n} ${word}${n === 1 ? '' : 's'}`;
+}
 
 function loadCollapsedSections() {
   try {
@@ -76,240 +145,148 @@ function loadCollapsedSections() {
   }
 }
 function saveCollapsedSections(collapsed) {
-  localStorage.setItem(COLLAPSE_STATE_KEY, JSON.stringify(collapsed));
+  try { localStorage.setItem(COLLAPSE_STATE_KEY, JSON.stringify(collapsed)); } catch (e) { /* remembered for this visit only */ }
 }
+
+// ---------- Message sheet ----------
 
 /**
- * The category list starts empty and is built up over time - either from
- * values seen during CSV import, or names typed in via "+ Add new
- * category..." on the Edit screen. Kept alphabetically sorted and
- * persisted in localStorage, the same way collapsed-section state is.
+ * Shows the message sheet: a title, body nodes, and buttons
+ * ({ label, secondary, onClick }). A button closes the sheet, then runs its
+ * onClick, unless it sets keepOpen. The sheet has no other way to close, so
+ * a message that needs an answer gets one.
  */
-function loadCategoryList() {
-  try {
-    const parsed = JSON.parse(localStorage.getItem(CATEGORY_STORAGE_KEY));
-    return Array.isArray(parsed) ? parsed : [];
-  } catch (e) {
-    return [];
-  }
-}
-function saveCategoryList(list) {
-  localStorage.setItem(CATEGORY_STORAGE_KEY, JSON.stringify(list));
-}
-
-// In-memory copy of the persisted category list, kept in sync via
-// addCategoryIfNew() below. Read by the Categories view and the Edit
-// screen's category dropdown.
-let categoryList = loadCategoryList();
-
-/**
- * Adds `name` to the category list if it isn't already present
- * (case-insensitively), persists the result, and returns the canonical
- * (already-stored) spelling - the existing entry if one matched, otherwise
- * the trimmed input. Blank input is a no-op and returns ''.
- */
-function addCategoryIfNew(name) {
-  const trimmed = String(name || '').trim();
-  if (!trimmed) return '';
-  const existing = categoryList.find((c) => c.toLowerCase() === trimmed.toLowerCase());
-  if (existing) return existing;
-  categoryList.push(trimmed);
-  categoryList.sort((a, b) => a.localeCompare(b));
-  saveCategoryList(categoryList);
-  return trimmed;
+function showSheet({ title, body, buttons }) {
+  $('sheetTitle').textContent = title;
+  fill($('sheetBody'), body || []);
+  fill($('sheetButtons'), (buttons || []).map((b) => el('button', {
+    class: 'sheet-btn' + (b.secondary ? ' secondary' : ''),
+    text: b.label,
+    onclick: () => { if (!b.keepOpen) hideSheet(); if (b.onClick) b.onClick(); },
+  })));
+  $('sheet').hidden = false;
+  const focusTarget = $('sheet').querySelector('input') || $('sheet').querySelector('button');
+  if (focusTarget) focusTarget.focus();
 }
 
-/**
- * Read-only snapshot of the current category list. categoryList itself
- * isn't reachable from outside this file (top-level `let`/`const` bindings
- * aren't exposed as window properties the way function declarations are),
- * so callers - including the test suite - go through this getter instead.
- */
-function getCategoryList() {
-  return categoryList.slice();
-}
-
-/**
- * sourceList: same dynamic/persisted pattern as categoryList (see above),
- * just seeded with DEFAULT_SOURCE_SEED on a brand-new browser instead of
- * starting blank - source is a single-select dropdown identical to
- * Category's, grown the same three ways: CSV import, "+ Add new source..."
- * on the Edit screen, and reset-and-rebuilt on Restore from Backup.
- */
-function loadSourceList() {
-  try {
-    const parsed = JSON.parse(localStorage.getItem(SOURCE_STORAGE_KEY));
-    if (Array.isArray(parsed)) return parsed;
-  } catch (e) {
-    // fall through to the seed below
-  }
-  // Sorted here (not just left in DEFAULT_SOURCE_SEED's literal order) so
-  // sourceList is alphabetically sorted unconditionally from its very first
-  // read, the same invariant addSourceIfNew() maintains on every later change.
-  return DEFAULT_SOURCE_SEED.slice().sort((a, b) => a.localeCompare(b));
-}
-function saveSourceList(list) {
-  localStorage.setItem(SOURCE_STORAGE_KEY, JSON.stringify(list));
-}
-
-let sourceList = loadSourceList();
-if (localStorage.getItem(SOURCE_STORAGE_KEY) === null) saveSourceList(sourceList); // persist the seed on first run, so it's stable from here on
-
-function addSourceIfNew(name) {
-  const trimmed = String(name || '').trim();
-  if (!trimmed) return '';
-  const existing = sourceList.find((s) => s.toLowerCase() === trimmed.toLowerCase());
-  if (existing) return existing;
-  sourceList.push(trimmed);
-  sourceList.sort((a, b) => a.localeCompare(b));
-  saveSourceList(sourceList);
-  return trimmed;
-}
-
-function getSourceList() {
-  return sourceList.slice();
+function hideSheet() {
+  $('sheet').hidden = true;
 }
 
 // ---------- View switching ----------
 
+const SETTINGS_VIEWS = ['settingsView', 'listsView', 'csvHelpView', 'matchView', 'deviceView'];
+
 function showView(viewId) {
-  document.querySelectorAll('.view').forEach((v) => v.classList.remove('active'));
-  document.getElementById(viewId).classList.add('active');
+  document.querySelectorAll('.view').forEach((v) => v.classList.toggle('active', v.id === viewId));
+  $('navAdd').classList.toggle('active', viewId === 'addView');
+  $('navSettings').classList.toggle('active', SETTINGS_VIEWS.includes(viewId));
+  window.scrollTo(0, 0);
 }
 
-// ---------- List view ----------
+async function goToLibrary() {
+  showView('listView');
+  await renderListView();
+}
+
+// ---------- Library ----------
 
 /** Top-level entry point: shows the right nav bar, then renders the current mode. */
 async function renderListView() {
   updateLibraryNavBar();
   const allBooks = await db.getAllBooks();
+  state.epubIndex = await db.getEpubIndex();
+  const container = $('listContent');
 
-  if (allBooks.length === 0 && state.listMode !== 'drilldown') {
-    document.getElementById('listContent').innerHTML = '<div class="empty-state">No books yet. Tap "Add" below to get started.</div>';
+  if (allBooks.length === 0) {
+    fill(container, [el('div', { class: 'empty-state' }, [
+      el('p', { text: 'No books yet. Tap Add Book below to get started.' }),
+      logic.isHomeScreenApp(window) ? el('p', { class: 'empty-hint', text: HOME_SCREEN_HINT }) : null,
+    ])]);
+    return;
+  }
+  const books = logic.filterBooks(allBooks, state.searchQuery);
+  if (books.length === 0) {
+    fill(container, [el('div', { class: 'empty-state', text: `No books match “${state.searchQuery.trim()}”.` })]);
     return;
   }
 
-  if (state.listMode === 'authors') return renderAuthorsMode(allBooks);
-  if (state.listMode === 'categories') return renderCategoriesMode(allBooks);
-  if (state.listMode === 'series') return renderSeriesMode(allBooks);
-  if (state.listMode === 'drilldown') return renderDrilldownMode(allBooks);
-  return renderStatusMode(allBooks);
+  if (state.listMode === 'authors') return renderAuthorsMode(books);
+  if (state.listMode === 'categories') return renderCategoriesMode(books);
+  if (state.listMode === 'series') return renderSeriesMode(books);
+  if (state.listMode === 'drilldown') return renderDrilldownMode(books);
+  return renderStatusMode(books);
 }
 
-/** Shows/hides the main heading+segmented-control nav vs. the drill-down back+title nav. */
+const DRILLDOWN_BACK_LABEL = { author: '‹ Author', category: '‹ Category', series: '‹ Series' };
+
+/** Shows the header and view bar, or (in a drilldown) the back button and its title. */
 function updateLibraryNavBar() {
   const inDrilldown = state.listMode === 'drilldown';
-  document.getElementById('libraryMainNav').style.display = inDrilldown ? 'none' : 'flex';
-  document.getElementById('librarySegmented').style.display = inDrilldown ? 'none' : 'flex';
-  document.getElementById('librarySearchBar').style.display = (state.listMode === 'status') ? 'flex' : 'none';
-  document.getElementById('libraryDrilldownNav').style.display = inDrilldown ? 'flex' : 'none';
+  $('libraryMainNav').style.display = inDrilldown ? 'none' : 'flex';
+  $('librarySegmented').style.display = inDrilldown ? 'none' : 'flex';
+  $('libraryDrilldownNav').style.display = inDrilldown ? 'flex' : 'none';
 
   document.querySelectorAll('#librarySegmented .segment').forEach((seg) => {
     seg.classList.toggle('active', seg.dataset.mode === state.listMode);
   });
 
   if (inDrilldown) {
-    document.getElementById('libraryDrilldownTitle').textContent = state.drilldownValue;
+    $('libraryDrilldownBackBtn').textContent = DRILLDOWN_BACK_LABEL[state.drilldownType];
+    $('libraryDrilldownTitle').textContent = state.drilldownValue;
   }
 }
 
-function renderStatusMode(allBooks) {
-  const filtered = logic.filterBooks(allBooks, state.searchQuery);
-  const grouped = logic.groupBooksByStatus(filtered);
+function renderStatusMode(books) {
   const collapsed = loadCollapsedSections();
-
-  const container = document.getElementById('listContent');
-  container.innerHTML = '';
-
-  grouped.forEach(({ status, books }) => {
+  const nodes = [];
+  logic.groupBooksByStatus(books).forEach(({ status, books: group }) => {
     const isCollapsed = !!collapsed[status];
-
-    const header = document.createElement('div');
-    header.className = 'section-header' + (isCollapsed ? ' collapsed' : '');
-    header.dataset.status = status;
-    header.innerHTML = `
-      <div class="title-group">
-        <span class="chevron">▾</span>
-        <span class="label">${escapeHtml(status)}</span>
-      </div>
-      <span class="count">${books.length}</span>
-    `;
-    header.addEventListener('click', () => toggleSection(status));
-    container.appendChild(header);
-
-    const body = document.createElement('div');
-    body.className = 'section-body' + (isCollapsed ? ' collapsed' : '');
-    body.id = `sec-${slug(status)}`;
-
-    if (books.length === 0) {
-      container.appendChild(body);
-      return;
-    }
-
-    const card = document.createElement('div');
-    card.className = 'card';
-    books.forEach((book) => card.appendChild(buildBookRow(book)));
-    body.appendChild(card);
-    container.appendChild(body);
+    nodes.push(el('button', {
+      class: 'section-header' + (isCollapsed ? ' collapsed' : ''),
+      'data-status': status,
+      'aria-expanded': String(!isCollapsed),
+      onclick: () => toggleSection(status),
+    }, [
+      el('span', { class: 'title-group' }, [el('span', { class: 'chevron', text: '▾' }), el('span', { class: 'label', text: status })]),
+      el('span', { class: 'count', text: String(group.length) }),
+    ]));
+    nodes.push(el('div', { class: 'section-body' + (isCollapsed ? ' collapsed' : '') },
+      group.length ? [el('div', { class: 'card' }, group.map(buildBookRow))] : []));
   });
+  fill($('listContent'), nodes);
 }
 
-function renderAuthorsMode(allBooks) {
-  const groups = logic.buildAuthorsIndex(allBooks);
-  const container = document.getElementById('listContent');
-  container.innerHTML = '';
-
-  groups.forEach(({ letter, authors }) => {
-    const header = document.createElement('div');
-    header.className = 'section-label';
-    header.textContent = letter;
-    container.appendChild(header);
-
-    const card = document.createElement('div');
-    card.className = 'card';
-    authors.forEach(({ name, count }) => {
-      card.appendChild(buildIndexRow(name, count, 'author'));
-    });
-    container.appendChild(card);
+/** Letter-grouped index (Authors, Series): a letter label, then a card of rows. */
+function renderLetterGroups(groups, key, type) {
+  const nodes = [];
+  groups.forEach((group) => {
+    nodes.push(el('div', { class: 'section-label', text: group.letter }));
+    nodes.push(el('div', { class: 'card' }, group[key].map((entry) => buildIndexRow(entry.name, entry.count, type, entry.author))));
   });
+  return nodes;
 }
 
-function renderCategoriesMode(allBooks) {
-  const categories = logic.buildCategoriesIndex(allBooks, categoryList);
-  const container = document.getElementById('listContent');
-  container.innerHTML = '';
-
-  const card = document.createElement('div');
-  card.className = 'card';
-  categories.forEach(({ name, count }) => {
-    card.appendChild(buildIndexRow(name, count, 'category'));
-  });
-  container.appendChild(card);
+function renderAuthorsMode(books) {
+  const groups = logic.buildAuthorsIndex(books);
+  fill($('listContent'), groups.length
+    ? renderLetterGroups(groups, 'authors', 'author')
+    : [el('div', { class: 'empty-state', text: 'No books with an author yet.' })]);
 }
 
-function renderSeriesMode(allBooks) {
-  const groups = logic.buildSeriesIndex(allBooks);
-  const container = document.getElementById('listContent');
-  container.innerHTML = '';
+function renderCategoriesMode(books) {
+  const categories = logic.buildCategoriesIndex(books);
+  fill($('listContent'), [
+    el('div', { class: 'section-label', text: 'Categories' }),
+    el('div', { class: 'card' }, categories.map(({ name, count }) => buildIndexRow(name, count, 'category'))),
+  ]);
+}
 
-  if (groups.length === 0) {
-    container.innerHTML = '<div class="empty-state">No books with a series set yet.</div>';
-    return;
-  }
-
-  groups.forEach(({ letter, series }) => {
-    const header = document.createElement('div');
-    header.className = 'section-label';
-    header.textContent = letter;
-    container.appendChild(header);
-
-    const card = document.createElement('div');
-    card.className = 'card';
-    series.forEach(({ name, count, author }) => {
-      card.appendChild(buildIndexRow(name, count, 'series', author));
-    });
-    container.appendChild(card);
-  });
+function renderSeriesMode(books) {
+  const groups = logic.buildSeriesIndex(books);
+  fill($('listContent'), groups.length
+    ? renderLetterGroups(groups, 'series', 'series')
+    : [el('div', { class: 'empty-state', text: 'No books with a series set yet.' })]);
 }
 
 const DRILLDOWN_LOOKUPS = {
@@ -318,115 +295,86 @@ const DRILLDOWN_LOOKUPS = {
   series: logic.booksBySeries,
 };
 
-// Which segmented-control mode each drilldown type returns to via the
-// drilldown "‹ Back" button - not a simple pluralization (category ->
-// categories), so kept as an explicit map rather than derived from the string.
+// Which view-bar mode each drilldown returns to with its back button.
 const DRILLDOWN_PARENT_MODE = {
   author: 'authors',
   category: 'categories',
   series: 'series',
 };
 
-function renderDrilldownMode(allBooks) {
-  const books = DRILLDOWN_LOOKUPS[state.drilldownType](allBooks, state.drilldownValue);
-
-  const container = document.getElementById('listContent');
-  container.innerHTML = '';
-
-  if (books.length === 0) {
-    container.innerHTML = '<div class="empty-state">No books here yet.</div>';
-    return;
-  }
-
-  const card = document.createElement('div');
-  card.className = 'card';
-  books.forEach((book) => card.appendChild(buildBookRow(book)));
-  container.appendChild(card);
+function renderDrilldownMode(books) {
+  const list = DRILLDOWN_LOOKUPS[state.drilldownType](books, state.drilldownValue);
+  fill($('listContent'), list.length
+    ? [el('div', { class: 'section-label', text: plural(list.length, 'book') }), el('div', { class: 'card' }, list.map(buildBookRow))]
+    : [el('div', { class: 'empty-state', text: 'No books here.' })]);
 }
 
 function openDrilldown(type, value) {
   state.listMode = 'drilldown';
   state.drilldownType = type;
   state.drilldownValue = value;
+  window.scrollTo(0, 0);
   renderListView();
 }
 
 /**
- * A simple name/count row used by the Authors, Categories, and Series
- * index views. `subtitle`, when given (currently just Series' author),
- * renders below the name in the same small/light style as a book row's
- * author line (.row-author) - omitted entirely when blank, not shown as
- * an empty line, same convention as buildBookRow's optional lines.
+ * A name/count row for the Author, Category and Series indexes. `subtitle`
+ * (Series' author) shows under the name when set.
  */
 function buildIndexRow(name, count, indexType, subtitle) {
-  const row = document.createElement('div');
-  row.className = 'row';
-  row.dataset.indexType = indexType; // 'author' | 'category' | 'series' - read by the delegated click handler
-  row.dataset.indexValue = name;
-  const subtitleLine = subtitle ? `<div class="row-author">${escapeHtml(subtitle)}</div>` : '';
-  row.innerHTML = `
-    <div class="row-text"><div class="row-title">${escapeHtml(name)}</div>${subtitleLine}</div>
-    <span class="index-count">${count} ${count === 1 ? 'book' : 'books'}</span>
-    <span class="chev-right">›</span>
-  `;
-  return row;
+  return el('div', { class: 'row', 'data-index-type': indexType, 'data-index-value': name }, [
+    el('div', { class: 'row-text' }, [
+      el('div', { class: 'row-title', text: name }),
+      subtitle ? el('div', { class: 'row-author', text: subtitle }) : null,
+    ]),
+    el('span', { class: 'index-count', text: plural(count, 'book') }),
+    el('span', { class: 'chev-right', text: '›', 'aria-hidden': 'true' }),
+  ]);
 }
 
+/**
+ * A book's Library row: cover, title, author, then series and source lines
+ * only when set, its stars, its status action, and a chevron.
+ */
 function buildBookRow(book) {
-  const row = document.createElement('div');
-  row.className = 'row';
-  row.dataset.bookId = book.id; // read by the delegated click handler
+  const cover = el('div', { class: 'cover' });
+  setCoverImage(cover, book.coverUrl);
+  const here = epubs.epubState(book, state.epubIndex.get(book.id)) === 'here';
+  const action = epubs.bookActions(book.status, here, 'row')[0];
+  return el('div', { class: 'row', 'data-book-id': String(book.id) }, [
+    cover,
+    el('div', { class: 'row-text' }, [
+      el('div', { class: 'row-title', text: book.title || 'Untitled' }),
+      el('div', { class: 'row-author', text: book.author || 'Unknown author' }),
+      book.series ? el('div', { class: 'row-meta row-series', text: book.series + (book.seriesNumber ? ` · #${book.seriesNumber}` : '') }) : null,
+      book.source ? el('div', { class: 'row-meta row-source', text: book.source }) : null,
+    ]),
+    book.rating ? starsElement(book.rating) : null,
+    action ? el('button', {
+      class: 'row-action-btn',
+      text: action.label,
+      onclick: async (e) => {
+        e.stopPropagation();
+        await runBookAction(book.id, action);
+        if (!action.opens) renderListView();
+      },
+    }) : null,
+    el('span', { class: 'chev-right', text: '›', 'aria-hidden': 'true' }),
+  ]);
+}
 
-  const cover = document.createElement('div');
-  cover.className = 'cover';
-  if (book.coverUrl) cover.style.backgroundImage = `url("${book.coverUrl}")`;
-  row.appendChild(cover);
+/**
+ * A book's button (epubs.bookActions): sets its next Status, if any, then
+ * opens the reader when the button reads the book here.
+ */
+async function runBookAction(id, action) {
+  if (action.nextStatus) await db.updateBook(id, { status: action.nextStatus });
+  if (action.opens) openReader(id);
+}
 
-  const text = document.createElement('div');
-  text.className = 'row-text';
-  const seriesLine = book.series
-    ? `<div class="row-series">${escapeHtml(book.series)}${book.seriesNumber ? ' · #' + escapeHtml(String(book.seriesNumber)) : ''}</div>`
-    : '';
-  // Source line is omitted entirely when the book has no source set - not
-  // shown as a blank line or placeholder.
-  const sourceLine = book.source
-    ? `<div class="row-source">${escapeHtml(book.source)}</div>`
-    : '';
-  text.innerHTML = `
-    <div class="row-title">${escapeHtml(book.title || 'Untitled')}</div>
-    <div class="row-author">${escapeHtml(book.author || 'Unknown author')}</div>
-    ${seriesLine}
-    ${sourceLine}
-  `;
-  row.appendChild(text);
-
-  // Rating stars whenever the book has one (Read/Shelved books normally)
-  if (book.rating) {
-    const starsWrap = document.createElement('span');
-    starsWrap.className = 'row-rating';
-    starsWrap.innerHTML = rating.buildStarsHtml(book.rating);
-    row.appendChild(starsWrap);
-  }
-
-  const quickAction = logic.getStatusQuickAction(book.status);
-  if (quickAction) {
-    const btn = document.createElement('button');
-    btn.className = 'row-action-btn';
-    btn.textContent = quickAction.label;
-    btn.addEventListener('click', async (e) => {
-      e.stopPropagation();
-      await db.updateBook(book.id, { status: quickAction.nextStatus });
-      renderListView();
-    });
-    row.appendChild(btn);
-  }
-
-  const chev = document.createElement('span');
-  chev.className = 'chev-right';
-  chev.textContent = '›';
-  row.appendChild(chev);
-
-  return row;
+/** Opens the reader on a book's EPUB (reader.html; its ‹ My Books comes back to the Book page). */
+function openReader(id) {
+  location.assign(`reader.html?book=${id}`);
 }
 
 function toggleSection(status) {
@@ -436,27 +384,7 @@ function toggleSection(status) {
   renderListView();
 }
 
-function slug(s) {
-  return s.toLowerCase().replace(/\s+/g, '-');
-}
-
-/**
- * Shows a cover URL (https or data:) as an element's background. Set through
- * the CSSOM rather than an inline style attribute, so the Content Security Policy
- * can forbid inline styles, and quoted with JSON.stringify so a URL can't
- * break out of url().
- */
-function setCoverImage(el, url) {
-  if (el && url) el.style.backgroundImage = `url(${JSON.stringify(url)})`;
-}
-
-function escapeHtml(str) {
-  const div = document.createElement('div');
-  div.textContent = str;
-  return div.innerHTML;
-}
-
-// ---------- Detail view ----------
+// ---------- Book page ----------
 
 async function openDetail(id) {
   state.currentDetailId = id;
@@ -464,168 +392,257 @@ async function openDetail(id) {
   showView('detailView');
 }
 
+function fieldRow(label, value) {
+  return el('div', { class: 'field-row' }, [
+    el('span', { class: 'field-label', text: label }),
+    typeof value === 'string' ? el('span', { class: 'field-value', text: value }) : el('span', { class: 'field-value' }, [value]),
+  ]);
+}
+
+const EPUB_STATE_TEXT = { here: 'On this device', away: 'Not on this device', none: 'No EPUB' };
+
 async function renderDetailView() {
   const book = await db.getBook(state.currentDetailId);
-  if (!book) { showView('listView'); return; }
+  if (!book) { await goToLibrary(); return; }
+  const copy = await db.getEpub(book.id);
+  const epubState = epubs.epubState(book, copy);
 
-  setDetailMode('view'); // always open in view mode
+  setDetailMode('view');
+  renderHero(book);
+  $('detailStatusBadge').textContent = book.status;
 
-  const hero = document.getElementById('detailHero');
-  hero.innerHTML = `
-    <div class="detail-cover"></div>
-    <div class="detail-title">${escapeHtml(book.title || 'Untitled')}</div>
-    <div class="detail-author">${escapeHtml(book.author || 'Unknown author')}</div>
-    <div class="detail-badges">
-      <span class="badge badge-status">${escapeHtml(book.status)}</span>
-      ${book.rating ? rating.buildStarsHtml(book.rating) : ''}
-    </div>
-  `;
-  setCoverImage(hero.querySelector('.detail-cover'), book.coverUrl);
+  const actions = epubs.bookActions(book.status, epubState === 'here', 'page');
+  fill($('detailBookActions'), actions.map((action, i) => el('button', {
+    class: 'book-action-btn' + (i > 0 ? ' secondary' : ''),
+    'data-action': action.label,
+    text: action.label,
+    onclick: async () => {
+      await runBookAction(book.id, action);
+      if (!action.opens) await renderDetailView();
+    },
+  })));
+  const progress = epubState === 'none' ? '' : epubs.progressLabel(copy);
+  $('detailProgress').textContent = progress;
+  $('detailProgress').hidden = !progress;
 
-  document.getElementById('detailFields').innerHTML = `
-    <div class="field-row"><span class="field-label">Series</span><span class="field-value">${book.series ? escapeHtml(book.series) + (book.seriesNumber ? ' #' + escapeHtml(String(book.seriesNumber)) : '') : '—'}</span></div>
-    <div class="field-row"><span class="field-label">Category</span><span class="field-value">${book.category ? escapeHtml(book.category) : '—'}</span></div>
-    <div class="field-row"><span class="field-label">Status</span><span class="field-value">${escapeHtml(book.status)}</span></div>
-    <div class="field-row"><span class="field-label">Rating</span><span class="field-value">${book.rating ? rating.buildStarsHtml(book.rating) : '—'}</span></div>
-    <div class="field-row"><span class="field-label">Source</span><span class="field-value">${book.source ? escapeHtml(book.source) : '—'}</span></div>
-  `;
+  fill($('detailFields'), [
+    fieldRow('Series', book.series ? book.series + (book.seriesNumber ? ` #${book.seriesNumber}` : '') : '—'),
+    fieldRow('Category', book.category || '—'),
+    fieldRow('Status', book.status),
+    fieldRow('Rating', book.rating ? starsElement(book.rating) : '—'),
+    fieldRow('Source', book.source || '—'),
+    epubRow(epubState),
+    book.finished ? fieldRow('Finished', formatDate(book.finished)) : null,
+  ]);
 
-  document.getElementById('detailSynopsis').textContent = book.synopsis || 'No synopsis.';
-  document.getElementById('detailNotes').textContent = book.notes || 'Tap Edit to add notes…';
+  $('detailSynopsis').textContent = book.synopsis || 'No synopsis.';
+  $('detailNotes').textContent = book.notes || 'Tap Edit to add notes…';
+  $('detailNotes').classList.toggle('empty', !book.notes);
+}
+
+/** The Book page's EPUB row: where the file is, and Find… or Add EPUB… when it isn't here. */
+function epubRow(epubState) {
+  const label = { away: 'Find…', none: 'Add EPUB…' }[epubState];
+  return el('div', { class: 'field-row', id: 'epubRow' }, [
+    el('span', { class: 'field-label', text: 'EPUB' }),
+    el('span', { class: 'field-value epub-value' }, [
+      el('span', { text: EPUB_STATE_TEXT[epubState] }),
+      label ? el('button', { class: 'inline-btn', id: 'epubPickBtn', text: label, onclick: () => pickEpubFor(state.currentDetailId) }) : null,
+    ]),
+  ]);
+}
+
+/** Find… / Add EPUB…: opens the file picker for this book. */
+function pickEpubFor(id) {
+  state.epubPickFor = id;
+  $('epubFileInput').click();
+}
+
+const EPUB_TYPE = 'application/epub+zip';
+
+/**
+ * Reads a picked file and checks that it is an EPUB: { bytes, info: { name,
+ * size, hash } }, or null after saying it isn't one. `quiet` skips the
+ * message (Match EPUBs counts such files instead).
+ */
+async function readPickedEpub(file, quiet) {
+  const bytes = await file.arrayBuffer();
+  if (!epubs.looksLikeEpub(bytes)) {
+    if (!quiet) showSheet({ title: 'This file isn\'t an EPUB', body: [el('p', { text: `${file.name} can't be read as an EPUB book. Pick a file ending in .epub.` })], buttons: [{ label: 'OK' }] });
+    return null;
+  }
+  return { bytes, info: { name: file.name, size: file.size, hash: await epubs.fingerprint(bytes) } };
 }
 
 /**
- * Switches the Detail view between its three mutually-exclusive nav/content
- * modes:
- *   'view'    - a saved book, read-only, with Edit button and action buttons
- *   'edit'    - a saved book, editable fields, with Cancel/Done
- *   'preview' - an unsaved match candidate, read-only, with Matches/Add
- *               (Notes and the action buttons don't apply to an unsaved
- *               book, so they're hidden in this mode)
+ * A file picked with Find… or Add EPUB…: checked to be an EPUB,
+ * fingerprinted, and kept on this device as the book's EPUB. A file other
+ * than the one already linked is kept only if the user says so.
+ */
+async function handleEpubPicked(event) {
+  const file = event.target.files[0];
+  event.target.value = ''; // allow picking the same file again
+  const id = state.epubPickFor;
+  if (!file || !id) return;
+  const picked = await readPickedEpub(file);
+  if (!picked) return;
+  const book = await db.getBook(id);
+  if (!book) return;
+  confirmLinkedFile(book, picked.info, () => keepEpub(book, picked.bytes, picked.info));
+}
+
+/** Runs `use` at once, or after "Use It Anyway" when the book links a different file. */
+function confirmLinkedFile(book, info, use) {
+  if (!book.epubHash || epubs.isLinkedFile(book, info.hash)) return use();
+  showSheet({
+    title: 'This isn’t the linked file',
+    body: [
+      el('p', { text: `${info.name} is different from ${book.epubName}, the file linked to this book.` }),
+      el('p', { text: 'Use it anyway? Your reading position is kept where the new file allows.' }),
+    ],
+    buttons: [{ label: 'Use It Anyway', onClick: use }, { label: 'Cancel', secondary: true }],
+  });
+  return undefined;
+}
+
+/** Says a book's EPUB couldn't be kept: no room (with where to free some), or another error. */
+function showKeepFailedSheet(error, title, size) {
+  const noRoom = error && error.name === 'QuotaExceededError';
+  showSheet({
+    title: noRoom ? 'Not enough space' : 'This EPUB couldn’t be kept',
+    body: noRoom
+      ? [
+        el('p', { text: `This device has no room for ${title || 'this book'}’s EPUB (${epubs.formatSize(size)}). The book is unchanged.` }),
+        el('p', { text: 'Settings › EPUB books › On this device lists the copies you can remove.' }),
+      ]
+      : [el('p', { text: `${(error && error.message) || String(error)} The book is unchanged.` })],
+    buttons: [{ label: 'OK' }],
+  });
+}
+
+/**
+ * Keeps the EPUB (its bytes) on this device and links it to the book; says
+ * so plainly when there is no room. Returns whether it was kept.
+ */
+async function keepEpub(book, bytes, info) {
+  try {
+    await db.attachEpub(book.id, bytes, info);
+  } catch (e) {
+    showKeepFailedSheet(e, book.title, info.size);
+    return false;
+  }
+  if (state.currentDetailId === book.id && $('detailView').classList.contains('active')) await renderDetailView();
+  return true;
+}
+
+/** Cover, title and author at the top of the Book page (a saved book or a match). */
+function renderHero(book) {
+  setCoverImage($('detailCover'), book.coverUrl);
+  $('detailTitle').textContent = book.title || 'Untitled';
+  $('detailAuthor').textContent = book.author || 'Unknown author';
+}
+
+/**
+ * Switches the Book page between its modes:
+ *   'view'            - a saved book, with Edit, its status button and actions
+ *   'edit'            - a saved book's fields, with Cancel/Done
+ *   'preview'         - an unsaved match, read-only, with ‹ Matches / Add (or Apply)
+ *   'refresh-matches' - the picker from Refresh from Online Sources
  */
 function setDetailMode(mode) {
-  document.getElementById('viewNavRow').style.display = mode === 'view' ? 'flex' : 'none';
-  document.getElementById('editNavRow').style.display = mode === 'edit' ? 'flex' : 'none';
-  document.getElementById('previewNavRow').style.display = mode === 'preview' ? 'flex' : 'none';
-  document.getElementById('refreshMatchesNavRow').style.display = mode === 'refresh-matches' ? 'flex' : 'none';
-  document.getElementById('viewMode').style.display = (mode === 'view' || mode === 'preview') ? 'block' : 'none';
-  document.getElementById('editModeBlock').style.display = mode === 'edit' ? 'block' : 'none';
-  document.getElementById('refreshMatchesList').style.display = mode === 'refresh-matches' ? 'block' : 'none';
-  document.getElementById('detailNotesGroup').style.display = mode === 'view' ? 'block' : 'none'; // hidden in preview (unsaved book) and refresh-matches/edit (viewMode itself is hidden anyway)
-  document.getElementById('detailActionsGroup').style.display = mode === 'view' ? 'block' : 'none';
+  const show = (id, on, display) => { $(id).style.display = on ? (display || 'block') : 'none'; };
+  show('viewNavRow', mode === 'view', 'flex');
+  show('editNavRow', mode === 'edit', 'flex');
+  show('previewNavRow', mode === 'preview', 'flex');
+  show('refreshMatchesNavRow', mode === 'refresh-matches', 'flex');
+  show('viewMode', mode === 'view' || mode === 'preview');
+  show('editModeBlock', mode === 'edit');
+  show('refreshMatchesList', mode === 'refresh-matches');
+  // Status, notes and the actions don't apply to an unsaved match.
+  show('detailBookActions', mode === 'view', 'flex');
+  if (mode !== 'view') $('detailProgress').hidden = true;
+  show('detailStatusBadge', mode === 'view', 'inline');
+  show('detailNotesGroup', mode === 'view');
+  show('detailActionsGroup', mode === 'view');
+  window.scrollTo(0, 0);
 }
 
 async function enterEditMode() {
   const book = await db.getBook(state.currentDetailId);
   if (!book) return;
+  const allBooks = await db.getAllBooks();
 
   setDetailMode('edit');
 
   state.editCoverValue = book.coverUrl || '';
   updateEditCoverPreview();
-  document.getElementById('editTitle').value = book.title || '';
-  document.getElementById('editAuthor').value = book.author || '';
-  document.getElementById('editSeries').value = book.series || '';
-  document.getElementById('editSeriesNumber').value = book.seriesNumber || '';
-  document.getElementById('editSynopsis').value = book.synopsis || '';
-  document.getElementById('editNotes').value = book.notes || '';
+  $('editTitle').value = book.title || '';
+  $('editAuthor').value = book.author || '';
+  $('editSeries').value = book.series || '';
+  $('editSeriesNumber').value = book.seriesNumber || '';
+  $('editSynopsis').value = book.synopsis || '';
+  $('editNotes').value = book.notes || '';
+  state.editOriginalFinished = book.finished || '';
+  $('editFinished').value = state.editOriginalFinished;
 
-  buildCategorySelect(book.category);
+  Object.keys(LIST_FIELDS).forEach((field) => {
+    state.editValueLists[field] = logic.buildValueList(allBooks, field, LIST_FIELDS[field].seeds).map((v) => v.name);
+    buildValueSelect(field, book[field] || '');
+  });
   buildSelect('editStatus', STATUS_OPTIONS, book.status, false);
   buildSelect('editRating', RATING_OPTIONS, book.rating, true, '—', plainStarsLabel);
-  buildSourceSelect(book.source);
 }
 
 function buildSelect(elementId, options, selectedValue, allowBlank, blankLabel, labelFn) {
-  const select = document.getElementById(elementId);
-  select.innerHTML = '';
-  if (allowBlank) {
-    const opt = document.createElement('option');
-    opt.value = '';
-    opt.textContent = blankLabel || '—';
-    select.appendChild(opt);
-  }
-  options.forEach((val) => {
-    const opt = document.createElement('option');
-    opt.value = val;
-    opt.textContent = labelFn ? labelFn(val) : val;
-    if (val === selectedValue) opt.selected = true;
-    select.appendChild(opt);
-  });
+  const opts = [];
+  if (allowBlank) opts.push(el('option', { value: '', text: blankLabel || '—' }));
+  options.forEach((val) => opts.push(el('option', { value: String(val), text: labelFn ? labelFn(val) : String(val), selected: val === selectedValue })));
+  fill($(elementId), opts);
 }
 
-/** Plain-text (uncolored) star glyphs for use inside a <select> option label. */
+/** Plain-text (uncoloured) star glyphs for a <select> option label. */
 function plainStarsLabel(n) {
-  return '★'.repeat(n) + '☆'.repeat(5 - n);
+  return rating.starGlyphs(n);
 }
 
 /**
- * Builds the Edit screen's category <select>: a blank option, every entry
- * in categoryList (kept sorted by addCategoryIfNew), then a trailing
- * "+ Add new category..." sentinel option handled by
- * handleCategorySelectChange.
+ * Edit's Category or Source select: a blank option, every value the books
+ * use (plus the seeds, and any value added during this edit), then
+ * "+ Add new…".
  */
-function buildCategorySelect(selectedValue) {
-  buildSelect('editCategory', categoryList, selectedValue, true);
-  const addOpt = document.createElement('option');
-  addOpt.value = ADD_NEW_CATEGORY_VALUE;
-  addOpt.textContent = '+ Add new category…';
-  document.getElementById('editCategory').appendChild(addOpt);
+function buildValueSelect(field, selectedValue) {
+  const values = state.editValueLists[field];
+  if (selectedValue && !values.includes(selectedValue)) values.push(selectedValue);
+  values.sort((a, b) => a.localeCompare(b));
+  buildSelect(LIST_FIELDS[field].selectId, values, selectedValue, true);
+  $(LIST_FIELDS[field].selectId).appendChild(el('option', { value: ADD_NEW_VALUE[field], text: LIST_FIELDS[field].addLabel }));
 }
 
 /**
- * Handles selecting "+ Add new category..." in the Edit screen's category
- * dropdown: prompts for a name, adds it to the persisted category list (or
- * reuses a case-insensitive match), and rebuilds the select with it chosen.
- * Cancelling, or entering blank text, reverts the select to its blank
- * option rather than leaving the sentinel selected.
+ * "+ Add new…" in Edit's Category or Source select: asks for a name, reuses
+ * an existing value that matches it case-insensitively, and selects it. The
+ * value becomes part of the list once the book is saved with it. Cancelling
+ * or entering nothing selects the blank option.
  */
-function handleCategorySelectChange(event) {
-  if (event.target.value !== ADD_NEW_CATEGORY_VALUE) return;
-  const name = prompt('New category name:');
-  const added = addCategoryIfNew(name);
-  buildCategorySelect(added); // added === '' when cancelled/blank -> reselects the blank option
+function handleValueSelectChange(field, event) {
+  if (event.target.value !== ADD_NEW_VALUE[field]) return;
+  const typed = prompt(LIST_FIELDS[field].prompt);
+  const name = logic.canonicalValue(state.editValueLists[field], typed);
+  buildValueSelect(field, name);
 }
 
 /**
- * Builds the Edit screen's source <select> - identical pattern to
- * buildCategorySelect(): a blank option, every entry in sourceList, then a
- * trailing "+ Add new source..." sentinel. Single-select, unlike the old
- * chip-based multi-select this replaced (see CLAUDE_CONTEXT.md for why -
- * the chip popover was clipped to invisibility on iPhone by an ancestor's
- * overflow:hidden, and a single value covers the common case anyway).
- */
-function buildSourceSelect(selectedValue) {
-  buildSelect('editSource', sourceList, selectedValue, true);
-  const addOpt = document.createElement('option');
-  addOpt.value = ADD_NEW_SOURCE_VALUE;
-  addOpt.textContent = '+ Add new source…';
-  document.getElementById('editSource').appendChild(addOpt);
-}
-
-/** Handles "+ Add new source..." - same prompt/add/reselect flow as handleCategorySelectChange(). */
-function handleSourceSelectChange(event) {
-  if (event.target.value !== ADD_NEW_SOURCE_VALUE) return;
-  const name = prompt('New source name:');
-  const added = addSourceIfNew(name);
-  buildSourceSelect(added);
-}
-
-/**
- * Cover image editing (Edit Book view). A cover can be set two ways -
- * clicking the thumbnail and pasting (Cmd/Ctrl+V) a copied image, or
- * choosing a file via the Upload Photo button - both funnel through
- * resizeImageToDataUrl() and land in state.editCoverValue, the single
- * working copy saveEdit() persists from. There's no separate "remove"
- * control: clearing state.editCoverValue isn't exposed in the UI, so once
- * a cover is set it can only be replaced, not cleared, in this version.
+ * Cover image editing (Edit Book). A cover can be set by clicking the
+ * thumbnail and pasting (Cmd/Ctrl+V) a copied image, or with Upload Photo;
+ * both go through resizeImageToDataUrl() into state.editCoverValue, which
+ * saveEdit() stores. There's deliberately no way to clear a cover.
  */
 const MAX_COVER_DIMENSION = 600; // long-edge cap, in pixels, for uploaded/pasted covers
 
 function updateEditCoverPreview() {
-  const el = document.getElementById('editCover');
-  el.style.backgroundImage = state.editCoverValue ? `url('${state.editCoverValue}')` : '';
-  el.classList.toggle('no-cover', !state.editCoverValue);
+  const node = $('editCover');
+  setCoverImage(node, state.editCoverValue);
+  node.classList.toggle('no-cover', !state.editCoverValue);
 }
 
 /**
@@ -679,52 +696,59 @@ async function handleCoverPaste(event) {
   updateEditCoverPreview();
 }
 
-
+/**
+ * Done on Edit Book. Finished is saved only when the user changed it, so a
+ * Status that becomes Read with Finished untouched gets today
+ * (records.applyChanges).
+ */
 async function saveEdit() {
-  const seriesNumberRaw = document.getElementById('editSeriesNumber').value;
+  const seriesNumberRaw = $('editSeriesNumber').value;
   const changes = {
-    title: document.getElementById('editTitle').value.trim(),
-    author: document.getElementById('editAuthor').value.trim(),
+    title: $('editTitle').value.trim(),
+    author: $('editAuthor').value.trim(),
     coverUrl: state.editCoverValue,
-    series: document.getElementById('editSeries').value.trim(),
+    series: $('editSeries').value.trim(),
     seriesNumber: seriesNumberRaw ? Number(seriesNumberRaw) : null,
-    category: document.getElementById('editCategory').value,
-    status: document.getElementById('editStatus').value,
-    rating: rating.normalizeRating(document.getElementById('editRating').value),
-    source: document.getElementById('editSource').value,
-    synopsis: document.getElementById('editSynopsis').value,
-    notes: document.getElementById('editNotes').value,
+    category: $('editCategory').value,
+    status: $('editStatus').value,
+    rating: rating.normalizeRating($('editRating').value),
+    source: $('editSource').value,
+    synopsis: $('editSynopsis').value,
+    notes: $('editNotes').value,
   };
+  const finished = $('editFinished').value;
+  if (finished !== state.editOriginalFinished) changes.finished = finished;
   await db.updateBook(state.currentDetailId, changes);
   await renderDetailView();
 }
 
 async function deleteCurrentBook() {
-  if (!confirm('Delete this book permanently? This cannot be undone.')) return;
+  if (!confirm('Delete this book? This can\'t be undone.')) return;
   await db.deleteBook(state.currentDetailId);
   state.currentDetailId = null;
-  showView('listView');
-  renderListView();
+  await goToLibrary();
 }
 
-async function markCurrentBookRead() {
-  await db.updateBook(state.currentDetailId, { status: 'Read' });
-  renderDetailView();
+/** One match from Open Library, as a tappable row (Add Book and Refresh). */
+function buildMatchItem(match, onClick) {
+  const cover = el('div', { class: 'cover' });
+  setCoverImage(cover, match.coverUrl);
+  return el('button', { class: 'match-item', onclick: onClick }, [
+    cover,
+    el('span', { class: 'match-text' }, [
+      el('span', { class: 'match-title', text: match.title || 'Untitled' }),
+      el('span', { class: 'match-author', text: match.author || 'Unknown author' }),
+      el('span', { class: 'match-source-tag', text: (match.year ? `${match.year} · ` : '') + 'via Open Library' }),
+    ]),
+    el('span', { class: 'chev-right', text: '›', 'aria-hidden': 'true' }),
+  ]);
 }
 
 /**
- * "Refresh from Online Sources" - searches for this book and, if there are
- * any matches, shows them as a picker (via the same match-card styling as
- * Add Book) rather than silently taking the top result. This always shows
- * the picker even for a single match, for consistency with Add Book's own
- * always-preview behavior.
- *
- * api.findMatches now throws (rather than resolving to []) when the search
- * itself fails to complete - a network error or a non-2xx response from
- * Open Library (e.g. a 503 while it's overloaded) - as opposed to a
- * genuine zero-result search, which still resolves to []. The two need
- * different messaging: a failed search shouldn't look identical to "no
- * matches," or a transient outage reads as "this app is broken."
+ * Refresh from Online Sources: searches for this book and shows the matches
+ * as a picker, even for a single match. A failed search (network or HTTP
+ * error, thrown by api.findMatches) reads differently from no matches, so an
+ * outage doesn't look like a broken app.
  */
 async function refreshCurrentBookFromOnline() {
   const book = await db.getBook(state.currentDetailId);
@@ -740,51 +764,27 @@ async function refreshCurrentBookFromOnline() {
     return;
   }
   state.refreshMatches = matches;
-  renderRefreshMatchesList(matches);
+  fill($('refreshMatchesList'), matches.map((match, idx) => buildMatchItem(match, () => openRefreshPreview(idx))));
   setDetailMode('refresh-matches');
 }
 
-function renderRefreshMatchesList(matches) {
-  const container = document.getElementById('refreshMatchesList');
-  container.innerHTML = '';
-  matches.forEach((match, idx) => {
-    const item = document.createElement('div');
-    item.className = 'match-item';
-    item.innerHTML = `
-      <div class="cover"></div>
-      <div class="match-text">
-        <div class="match-title">${escapeHtml(match.title)}</div>
-        <div class="match-author">${escapeHtml(match.author)}</div>
-        <div class="match-source-tag">via Open Library</div>
-      </div>
-    `;
-    setCoverImage(item.querySelector('.cover'), match.coverUrl);
-    item.addEventListener('click', () => openRefreshPreview(idx));
-    container.appendChild(item);
-  });
-}
-
-/** Opens the shared preview screen for a candidate picked from the refresh matches list. */
+/** Opens the preview for a candidate picked from the Refresh matches. */
 async function openRefreshPreview(idx) {
-  const rawMatch = state.refreshMatches[idx];
-  const enriched = await api.enrichMatchSynopsis(rawMatch);
+  const enriched = await api.enrichMatchSynopsis(state.refreshMatches[idx]);
   state.previewMatch = enriched;
   state.previewContext = 'refresh';
   renderMatchPreview(enriched);
-  setDetailMode('preview');
 }
 
-/** "Cancel" from the refresh matches list - discards the search and returns to the saved book. */
+/** Cancel on the Refresh picker: discards the search and shows the saved book. */
 function cancelRefreshMatches() {
   state.refreshMatches = [];
   renderDetailView();
 }
 
 /**
- * "Apply" (preview screen, refresh context) - fills only this book's
- * currently-empty fields from the previewed match, same rule
- * api.fillEmptyFields always uses: never overwrites a field the user has
- * already filled in themselves.
+ * Apply (preview, Refresh): fills only this book's empty fields from the
+ * previewed match (api.fillEmptyFields); never overwrites what's there.
  */
 async function applyRefreshMatch() {
   const match = state.previewMatch;
@@ -794,76 +794,48 @@ async function applyRefreshMatch() {
   if (Object.keys(changes).length === 0) {
     alert('No new information to fill in from this match (all fields already filled).');
   } else {
-    if (changes.category) addCategoryIfNew(changes.category); // same reason as addBookFromPreview - a filled-in category needs to land in categoryList too
     await db.updateBook(state.currentDetailId, changes);
   }
   state.previewMatch = null;
   state.previewContext = null;
   state.refreshMatches = [];
-  await renderDetailView(); // back to the real book, in view mode
+  await renderDetailView();
 }
 
-// ---------- Add Book view ----------
+// ---------- Add Book ----------
 
-/**
- * api.findMatches now throws (rather than resolving to []) when the search
- * itself fails to complete, as opposed to a genuine zero-result search,
- * which still resolves to [] - see the comment on
- * refreshCurrentBookFromOnline above for why these need different
- * messaging. The catch block here shows the failure inline in the results
- * area (rather than an alert) so it reads the same way a "no matches"
- * result would, just with a distinguishable reason.
- */
+function showMatchNote(text) {
+  fill($('addMatchResults'), [el('div', { class: 'match-note', text })]);
+}
+
+/** Search for Matches: shows the matches, no matches, or why the search failed. */
 async function searchAddMatches() {
-  const title = document.getElementById('addSearchTitle').value.trim();
-  const author = document.getElementById('addSearchAuthor').value.trim();
+  const title = $('addSearchTitle').value.trim();
+  const author = $('addSearchAuthor').value.trim();
   if (!title && !author) {
     alert('Enter a title and/or author to search.');
     return;
   }
-  const resultsEl = document.getElementById('addMatchResults');
-  resultsEl.innerHTML = '<div class="section-note">Searching…</div>';
+  showMatchNote('Searching…');
 
   let matches;
   try {
     matches = await api.findMatches(title, author);
   } catch (e) {
-    resultsEl.innerHTML = `<div class="section-note">Couldn't search Open Library: ${escapeHtml(e.message)} You can still add this book manually below.</div>`;
+    showMatchNote(`Couldn't search Open Library: ${e.message} You can still add this book without a match below.`);
     return;
   }
   state.addMatches = matches;
-
   if (matches.length === 0) {
-    resultsEl.innerHTML = '<div class="section-note">No matches found. You can add this book manually below.</div>';
+    showMatchNote('No matches found. You can add this book without a match below.');
     return;
   }
-
-  resultsEl.innerHTML = '';
-  matches.forEach((match, idx) => {
-    const item = document.createElement('div');
-    item.className = 'match-item';
-    item.innerHTML = `
-      <div class="cover"></div>
-      <div class="match-text">
-        <div class="match-title">${escapeHtml(match.title)}</div>
-        <div class="match-author">${escapeHtml(match.author)}</div>
-        <div class="match-source-tag">via Open Library</div>
-      </div>
-    `;
-    setCoverImage(item.querySelector('.cover'), match.coverUrl);
-    item.addEventListener('click', () => openMatchPreview(idx));
-    resultsEl.appendChild(item);
-  });
+  fill($('addMatchResults'), matches.map((match, idx) => buildMatchItem(match, () => openMatchPreview(idx))));
 }
 
-/**
- * Shows a match candidate in the Detail view's read-only "preview" mode so
- * the user can review it (cover, title, author, category, synopsis) before
- * deciding whether to add it. Nothing is persisted until Add is tapped.
- */
+/** Shows a match read-only before it's added; nothing is saved until Add. */
 async function openMatchPreview(idx) {
-  const rawMatch = state.addMatches[idx];
-  const enriched = await api.enrichMatchSynopsis(rawMatch);
+  const enriched = await api.enrichMatchSynopsis(state.addMatches[idx]);
   state.previewMatch = enriched;
   state.previewContext = 'add';
   renderMatchPreview(enriched);
@@ -871,46 +843,30 @@ async function openMatchPreview(idx) {
 }
 
 /**
- * Renders a match candidate into the Detail view's read-only preview
- * fields. Shared by both flows that reach this screen (Add Book and
- * Refresh from Online Sources) - state.previewContext ('add' | 'refresh')
- * determines what the right-hand nav button says and does; see
- * confirmMatchPreview().
+ * Renders a match in the Book page's preview mode. Shared by Add Book and
+ * Refresh; state.previewContext decides whether the button says Add or Apply.
  */
 function renderMatchPreview(match) {
-  document.getElementById('detailHero').innerHTML = `
-    <div class="detail-cover"></div>
-    <div class="detail-title">${escapeHtml(match.title || 'Untitled')}</div>
-    <div class="detail-author">${escapeHtml(match.author || 'Unknown author')}</div>
-  `;
-  setCoverImage(document.querySelector('#detailHero .detail-cover'), match.coverUrl);
-
-  document.getElementById('detailFields').innerHTML = `
-    <div class="field-row"><span class="field-label">Category</span><span class="field-value">${match.category ? escapeHtml(match.category) : '—'}</span></div>
-  `;
-
-  document.getElementById('detailSynopsis').textContent = match.synopsis || 'No synopsis available.';
-  document.getElementById('previewAddBtn').textContent = state.previewContext === 'refresh' ? 'Apply' : 'Add';
-
   setDetailMode('preview');
+  renderHero(match);
+  fill($('detailBookActions'), []);
+  fill($('detailFields'), [fieldRow('Category', match.category || '—')]);
+  $('detailSynopsis').textContent = match.synopsis || 'No synopsis available.';
+  $('previewAddBtn').textContent = state.previewContext === 'refresh' ? 'Apply' : 'Add';
 }
 
-/**
- * "‹ Matches" - discards the preview without persisting anything. Where it
- * returns to depends on which flow opened the preview: the Add Book match
- * list (still populated as-is) or the Refresh from Online Sources picker.
- */
+/** ‹ Matches: discards the preview and returns to the list it came from. */
 function cancelMatchPreview() {
   state.previewMatch = null;
   if (state.previewContext === 'refresh') {
-    setDetailMode('refresh-matches'); // refreshMatchesList is still populated from before
+    setDetailMode('refresh-matches');
   } else {
     showView('addView');
   }
   state.previewContext = null;
 }
 
-/** Dispatches the preview screen's right-hand nav button to the right flow. */
+/** The preview's right-hand button: Add (Add Book) or Apply (Refresh). */
 async function confirmMatchPreview() {
   if (state.previewContext === 'refresh') {
     await applyRefreshMatch();
@@ -919,155 +875,432 @@ async function confirmMatchPreview() {
   }
 }
 
-/** "Add" - persists the previewed match as a new book, then returns to the Library. */
+function clearAddForm() {
+  $('addSearchTitle').value = '';
+  $('addSearchAuthor').value = '';
+  fill($('addMatchResults'), []);
+  state.addMatches = [];
+}
+
+/** Add: saves the previewed match as a new (Unread) book, then shows the Library. */
 async function addBookFromPreview() {
   const match = state.previewMatch;
   if (!match) return;
-
-  const newBook = Object.assign(db.emptyBook(), {
+  await db.addBook(Object.assign(db.emptyBook(), {
     title: match.title,
     author: match.author,
     synopsis: match.synopsis || '',
     category: match.category || '',
     coverUrl: match.coverUrl || '',
-  });
-  addCategoryIfNew(newBook.category); // a category from Open Library still needs to land in categoryList, not just on the book, or the Categories view will never show it (same fix as CSV import/Restore)
-  await db.addBook(newBook);
-
+  }));
   state.previewMatch = null;
   state.previewContext = null;
-  state.addMatches = [];
-  document.getElementById('addSearchTitle').value = '';
-  document.getElementById('addSearchAuthor').value = '';
-  document.getElementById('addMatchResults').innerHTML = '';
-
-  showView('listView');
-  await renderListView();
+  clearAddForm();
+  await goToLibrary();
 }
 
+/** Add Without a Match: saves a book with the typed title and author, and opens Edit. */
 async function addBookBlank() {
-  const title = document.getElementById('addSearchTitle').value.trim();
-  const author = document.getElementById('addSearchAuthor').value.trim();
-  const newBook = Object.assign(db.emptyBook(), { title, author });
-  await addBookAndGoToDetail(newBook);
-}
-
-async function addBookAndGoToDetail(newBook) {
-  const id = await db.addBook(newBook);
-  document.getElementById('addSearchTitle').value = '';
-  document.getElementById('addSearchAuthor').value = '';
-  document.getElementById('addMatchResults').innerHTML = '';
+  const title = $('addSearchTitle').value.trim();
+  const author = $('addSearchAuthor').value.trim();
+  const id = await db.addBook(Object.assign(db.emptyBook(), { title, author }));
+  clearAddForm();
   await openDetail(id);
   await enterEditMode();
   return id;
 }
 
-// ---------- Import (CSV) view ----------
+// ---------- Add from EPUB ----------
+
+/** Add from EPUB… on Add Book: one file. */
+async function handleAddFromEpub(event) {
+  const file = event.target.files[0];
+  event.target.value = '';
+  if (!file) return;
+  const picked = await readPickedEpub(file);
+  if (picked) await addFromEpub(picked.bytes, picked.info);
+}
+
+/**
+ * The file's title, author, synopsis and cover (epubfile.js); a file whose
+ * details can't be read gets its file name as the title and nothing else.
+ */
+async function readEpubDetailsSafely(bytes, info) {
+  try {
+    return await epubfile.readEpubDetails(new Blob([bytes], { type: EPUB_TYPE }), info.name);
+  } catch (e) {
+    console.warn('Couldn\'t read the EPUB\'s details:', e);
+    return Object.assign(epubs.bookDetailsFromEpub(null, info.name), { cover: null });
+  }
+}
+
+/**
+ * Adds a book from an EPUB (Add Book, and Add… in Match EPUBs). A book that
+ * links this file, or has the same title and author, gets the EPUB attached
+ * (asking first when it links a different file) and says so; otherwise a
+ * new Unread book with Source blank is made from the file's details, with
+ * the EPUB kept on this device, and opens in Edit.
+ * `done` runs once a book has the EPUB (Match EPUBs updates its list).
+ */
+async function addFromEpub(bytes, info, done) {
+  const details = await readEpubDetailsSafely(bytes, info);
+  const existing = epubs.findBookForEpub(await db.getAllBooks(), info.hash, details.title, details.author, db.makeDedupeKey);
+  if (existing) {
+    confirmLinkedFile(existing, info, async () => {
+      if (!(await keepEpub(existing, bytes, info))) return;
+      if (done) done();
+      showAttachedSheet(existing);
+    });
+    return;
+  }
+  const coverUrl = details.cover ? await resizeImageToDataUrl(details.cover) : '';
+  let id;
+  try {
+    id = await db.addBookWithEpub(Object.assign(db.emptyBook(), {
+      title: details.title, author: details.author, synopsis: details.synopsis, coverUrl, source: '',
+    }), bytes, info);
+  } catch (e) {
+    showKeepFailedSheet(e, details.title, info.size);
+    return;
+  }
+  if (done) done();
+  clearAddForm();
+  await openDetail(id);
+  await enterEditMode();
+}
+
+/** "EPUB added to …": the book was already in the library, so the EPUB went to it. */
+function showAttachedSheet(book) {
+  const who = book.author ? `${book.title || 'This book'} by ${book.author}` : (book.title || 'This book');
+  showSheet({
+    title: `EPUB added to ${book.title || 'this book'}`,
+    body: [el('p', { text: `${who} is already in your library, so this EPUB was attached to it. Nothing else about the book changed.` })],
+    buttons: [{ label: 'Open Book', onClick: () => openDetail(book.id) }, { label: 'Done', secondary: true }],
+  });
+}
+
+// ---------- Settings ----------
+
+async function openSettings() {
+  const allBooks = await db.getAllBooks();
+  $('sourcesCount').textContent = String(logic.buildValueList(allBooks, 'source', SOURCE_SEEDS).length);
+  $('categoriesCount').textContent = String(logic.buildValueList(allBooks, 'category', []).length);
+  const space = epubs.copiesOnDevice(allBooks, await db.getEpubIndex());
+  $('deviceSummary').textContent = space.count ? `${space.count} · ${epubs.formatSize(space.bytes)}` : 'None';
+  showView('settingsView');
+}
+
+// Rows a Match EPUBs group or the On this device list shows before "+ N more".
+const ROWS_SHOWN = 3;
+
+/** A row of the EPUB screens: a title, a line under it, and an optional button. */
+function epubListRow(title, detail, button) {
+  return el('div', { class: 'list-row' }, [
+    el('span', { class: 'list-row-text' }, [
+      el('span', { class: 'list-row-title', text: title }),
+      detail ? el('span', { class: 'list-row-detail', text: detail }) : null,
+    ]),
+    button || null,
+  ]);
+}
+
+/**
+ * Rows, the first ROWS_SHOWN of them and a "+ N more" row that shows the
+ * rest when tapped (`expanded` says it was).
+ */
+function rowsWithMore(rows, expanded, onExpand) {
+  if (expanded || rows.length <= ROWS_SHOWN) return rows;
+  return rows.slice(0, ROWS_SHOWN).concat(el('button', { class: 'list-row more-row', onclick: onExpand }, [
+    el('span', { class: 'list-row-title', text: `+ ${rows.length - ROWS_SHOWN} more` }),
+    el('span', { class: 'chev-right', text: '›', 'aria-hidden': 'true' }),
+  ]));
+}
+
+// ---------- Settings › Match EPUBs ----------
+
+const match = {
+  files: [],        // the picked files that are EPUBs: { file, name, size, hash, author }
+  notEpubs: 0,      // picked files that aren't EPUBs
+  kept: new Map(),  // bookId -> 'kept' | 'here' | 'no-room': Matched files and this device
+  done: new Set(),  // hashes acted on here (Use New, Add…)
+  expanded: {},     // group -> shows every row
+};
+
+/**
+ * Match EPUBs…: checks each picked file in turn (an EPUB, its fingerprint),
+ * keeps on this device the ones a book links but this device lacks, then
+ * lists every file and linked book as Matched, Changed, No book yet or
+ * Missing (epubs.matchEpubs).
+ */
+async function handleMatchFiles(event) {
+  const files = Array.from(event.target.files || []);
+  event.target.value = '';
+  if (!files.length) return;
+  Object.assign(match, { files: [], notEpubs: 0, kept: new Map(), done: new Set(), expanded: {} });
+  fill($('matchContent'), []);
+  showView('matchView');
+  const index = await db.getEpubIndex();
+  for (let i = 0; i < files.length; i++) {
+    $('matchSummary').textContent = `Checking ${i + 1} of ${files.length}…`;
+    const picked = await readPickedEpub(files[i], true);
+    if (!picked) { match.notEpubs++; continue; }
+    const entry = Object.assign({ file: files[i], author: '' }, picked.info);
+    const book = (await db.getAllBooks()).find((b) => b.epubHash === entry.hash);
+    if (book && !match.kept.has(book.id)) {
+      if (epubs.epubState(book, index.get(book.id)) === 'here') {
+        match.kept.set(book.id, 'here');
+      } else {
+        try {
+          await db.attachEpub(book.id, picked.bytes, picked.info);
+          match.kept.set(book.id, 'kept');
+        } catch (e) {
+          match.kept.set(book.id, 'no-room');
+        }
+      }
+    } else if (!book) {
+      entry.author = (await readEpubDetailsSafely(picked.bytes, picked.info)).author;
+    }
+    match.files.push(entry);
+  }
+  await renderMatchView();
+}
+
+/** The Match EPUBs list, from the files checked and the library as it is now. */
+async function renderMatchView() {
+  const books = await db.getAllBooks();
+  const result = epubs.matchEpubs(books, await db.getEpubIndex(), match.files);
+  const checked = match.files.length + match.notEpubs;
+  $('matchSummary').textContent = `${plural(checked, 'file')} checked.`
+    + (match.notEpubs ? ` ${match.notEpubs === 1 ? 'One wasn’t an EPUB' : `${match.notEpubs} weren’t EPUBs`}.` : '');
+  const keptText = { here: 'on this device', kept: 'now on this device', 'no-room': 'no room on this device' };
+  const groups = [
+    ['matched', 'Matched', result.matched.map(({ book, file }) => epubListRow(book.title || 'Untitled', `${file.name} · ${keptText[match.kept.get(book.id)] || 'on this device'}`))],
+    ['changed', 'Changed', result.changed.map(({ book, file }) => epubListRow(book.title || 'Untitled', 'file differs from the one linked',
+      el('button', { class: 'inline-btn', text: 'Use New', onclick: () => useNewFile(book, file) })))],
+    ['noBook', 'No book yet', result.noBook.map(({ file }) => epubListRow(file.name, match.done.has(file.hash) ? 'added' : file.author,
+      match.done.has(file.hash) ? null : el('button', { class: 'inline-btn', text: 'Add…', onclick: () => addMatchFile(file) })))],
+    ['missing', 'Missing', result.missing.map(({ book }) => epubListRow(book.title || 'Untitled', 'linked file wasn’t among those picked'))],
+  ];
+  fill($('matchContent'), groups.filter(([, , rows]) => rows.length).flatMap(([key, label, rows]) => [
+    el('div', { class: 'group-label', 'data-group': key, text: `${label} · ${rows.length}` }),
+    el('div', { class: 'field-group' }, rowsWithMore(rows, match.expanded[key], () => { match.expanded[key] = true; renderMatchView(); })),
+  ]));
+}
+
+/** Reads a listed file again: its bytes and info, checked to be the file that was checked. */
+async function rereadMatchFile(entry) {
+  const picked = await readPickedEpub(entry.file);
+  if (picked && picked.info.hash !== entry.hash) {
+    showSheet({ title: 'This file has changed', body: [el('p', { text: `${entry.name} changed since it was checked. Run Match EPUBs again.` })], buttons: [{ label: 'OK' }] });
+    return null;
+  }
+  return picked;
+}
+
+/** Use New (Changed): links the book to the new file and keeps it here. */
+async function useNewFile(book, entry) {
+  const picked = await rereadMatchFile(entry);
+  if (!picked) return;
+  if (await keepEpub(book, picked.bytes, picked.info)) {
+    match.kept.set(book.id, 'kept');
+    await renderMatchView();
+  }
+}
+
+/** Add… (No book yet): Add from EPUB for this file. */
+async function addMatchFile(entry) {
+  const picked = await rereadMatchFile(entry);
+  if (!picked) return;
+  await addFromEpub(picked.bytes, picked.info, () => { match.done.add(entry.hash); renderMatchView(); });
+}
+
+// ---------- Settings › On this device ----------
+
+let deviceExpanded = false;
+
+async function openDeviceView() {
+  deviceExpanded = false;
+  await renderDeviceView();
+  showView('deviceView');
+}
+
+/** Every EPUB kept on this device: how many and how much space, and each with Remove. */
+async function renderDeviceView() {
+  const space = epubs.copiesOnDevice(await db.getAllBooks(), await db.getEpubIndex());
+  $('deviceTotal').textContent = `${plural(space.count, 'EPUB')} · ${epubs.formatSize(space.bytes)} on this device`;
+  const rows = space.copies.map((copy) => epubListRow(copy.title,
+    epubs.formatSize(copy.size) + (copy.percent === null ? '' : ` · ${copy.percent}%`),
+    el('button', { class: 'inline-btn destructive', text: 'Remove', 'data-book-id': String(copy.bookId), onclick: () => confirmRemoveCopy(copy) })));
+  fill($('deviceContent'), rows.length
+    ? rowsWithMore(rows, deviceExpanded, () => { deviceExpanded = true; renderDeviceView(); })
+    : [el('div', { class: 'match-note', text: 'No EPUBs are kept on this device.' })]);
+}
+
+/** Remove: asks, then removes the copy; the book and its reading position stay. */
+function confirmRemoveCopy(copy) {
+  showSheet({
+    title: 'Remove this copy?',
+    body: [el('p', { text: `The EPUB of ${copy.title} leaves this device. The book and its reading position stay.` })],
+    buttons: [
+      { label: 'Remove', onClick: async () => { await db.removeEpubCopy(copy.bookId); await renderDeviceView(); } },
+      { label: 'Cancel', secondary: true },
+    ],
+  });
+}
+
+/** Settings › Sources or Categories: every value with its book count. */
+async function openListsView(field) {
+  state.listsField = field;
+  await renderListsView();
+  showView('listsView');
+}
+
+async function renderListsView() {
+  const config = LIST_FIELDS[state.listsField];
+  const values = logic.buildValueList(await db.getAllBooks(), state.listsField, config.seeds);
+  $('listsTitle').textContent = config.title;
+  $('listsNote').textContent = config.note;
+  fill($('listsContent'), values.length
+    ? values.map(({ name, count }) => el('button', {
+      class: 'settings-row',
+      'data-value': name,
+      onclick: () => openRenameSheet(state.listsField, name, count, values.map((v) => v.name)),
+    }, [
+      el('span', { class: 'settings-label', text: name }),
+      el('span', { class: 'settings-value', text: plural(count, 'book') }),
+      el('span', { class: 'chev-right', text: '›', 'aria-hidden': 'true' }),
+    ]))
+    : [el('div', { class: 'match-note', text: 'None yet. Choose one for a book on its Edit screen.' })]);
+}
+
+/**
+ * Rename a source or category on every book that uses it. Renaming to a name
+ * already in the list (any letter case) joins the two.
+ */
+function openRenameSheet(field, name, count, allNames) {
+  const input = el('input', { class: 'sheet-input', type: 'text', value: name, 'aria-label': 'New name' });
+  showSheet({
+    title: `Rename “${name}”`,
+    body: [
+      input,
+      el('p', { text: `Changes it on ${plural(count, 'book')}.` }),
+      el('p', { class: 'sheet-note', text: `Renaming to a name already in the list joins the two: its books and ${count === 1 ? 'this one' : `these ${count}`} then share it.` }),
+    ],
+    buttons: [
+      {
+        label: 'Rename',
+        onClick: async () => {
+          const target = logic.canonicalValue(allNames.filter((n) => n !== name), input.value);
+          if (!target || target === name) return;
+          await db.renameValue(field, name, target);
+          await renderListsView();
+        },
+      },
+      { label: 'Cancel', secondary: true },
+    ],
+  });
+}
+
+// ---------- Import (CSV) ----------
 
 async function handleCsvImport(event) {
   const file = event.target.files[0];
   if (!file) return;
   const text = await file.text();
-  const parsedBooks = csv.csvToBooks(text);
-  parsedBooks.forEach((book) => { addCategoryIfNew(book.category); addSourceIfNew(book.source); });
-  const result = await db.bulkAddBooks(parsedBooks);
-
-  const recap = document.getElementById('importRecap');
-  let html = `<div class="recap-line"><strong>${result.added} book(s) added.</strong></div>`;
-  if (result.skipped.length > 0) {
-    html += `<div class="recap-line">${result.skipped.length} skipped as duplicates:</div>`;
-    result.skipped.forEach((s) => {
-      html += `<div class="recap-line recap-skip">${escapeHtml(s.title)} — ${escapeHtml(s.author)}</div>`;
-    });
-  }
-  recap.innerHTML = html;
   event.target.value = ''; // allow re-selecting the same file later
+  const result = await db.bulkAddBooks(csv.csvToBooks(text));
+
+  const body = [el('p', { text: `${plural(result.added, 'book')} added.` })];
+  if (result.skipped.length > 0) {
+    body.push(el('p', { text: `${result.skipped.length} skipped, already in your library:` }));
+    body.push(el('ul', { class: 'sheet-list' }, result.skipped.map((s) => el('li', { text: `${s.title} — ${s.author}` }))));
+  }
+  showSheet({ title: 'Import complete', body, buttons: [{ label: 'Done' }] });
   renderListView();
 }
 
-// ---------- Backup / Restore view ----------
+// ---------- Backup and Restore ----------
 
-async function handleBackupNow() {
-  const books = await db.getAllBooks();
-  const json = JSON.stringify(books, null, 2);
-  const blob = new Blob([json], { type: 'application/json' });
+/** Downloads a value as a JSON file. */
+function downloadJson(value, fileName) {
+  const blob = new Blob([JSON.stringify(value, null, 2)], { type: 'application/json' });
   const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  const dateStr = new Date().toISOString().slice(0, 10);
-  a.href = url;
-  a.download = `book-library-backup-${dateStr}.json`;
+  const a = el('a', { href: url, download: fileName });
   document.body.appendChild(a);
   a.click();
   document.body.removeChild(a);
-  URL.revokeObjectURL(url);
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+async function handleBackupNow() {
+  const backup = records.buildBackup(await db.getAllRecords(), new Date().toISOString());
+  downloadJson(backup, records.backupFileName(new Date()));
 }
 
 /**
- * Wipes local book data and replaces it wholesale with the given array,
- * rebuilding categoryList/sourceList from scratch to match. Used by
- * Restore from Backup File - see CLAUDE_CONTEXT.md's "Restore is the one
- * place the category list gets reset" section for why this resets rather
- * than merges.
+ * Restore from Backup…: checks the whole file first (refused with the book
+ * and field named, nothing changed), then merges it book by book in one
+ * transaction and shows what changed.
  */
-async function replaceAllBooksWithBackup(books) {
-  await db.clearAllBooks();
-  categoryList = [];
-  saveCategoryList(categoryList);
-  sourceList = [];
-  saveSourceList(sourceList);
-  for (const book of books) {
-    const { id, ...rest } = book; // let IndexedDB assign fresh ids
-    await db.addBook(Object.assign(db.emptyBook(), rest));
-    addCategoryIfNew(rest.category);
-    addSourceIfNew(rest.source);
-  }
-}
-
 async function handleRestoreFile(event) {
   const file = event.target.files[0];
   if (!file) return;
-  if (!confirm('Restoring will replace all current book data with the contents of this backup. Continue?')) {
-    event.target.value = '';
-    return;
-  }
   const text = await file.text();
-  let books;
+  event.target.value = '';
+
+  let parsed;
   try {
-    books = JSON.parse(text);
-    if (!Array.isArray(books)) throw new Error('Backup file is not a valid book list.');
+    parsed = records.parseBackup(text);
   } catch (e) {
-    alert('Could not read this backup file: ' + e.message);
-    event.target.value = '';
+    showSheet({
+      title: 'This file can\'t be restored',
+      body: [el('p', { text: e.message }), el('p', { text: 'Nothing in your library was changed.' })],
+      buttons: [{ label: 'OK' }],
+    });
     return;
   }
-  await replaceAllBooksWithBackup(books);
-  event.target.value = '';
-  alert(`Restored ${books.length} book(s).`);
+
+  const { puts, counts } = records.mergeBackup(await db.getAllRecords(), parsed, new Date().toISOString(), () => records.newUid());
+  await db.putRecords(puts);
+  const count = (value, label) => el('div', {}, [
+    el('div', { class: 'sheet-count-value', text: String(value) }),
+    el('div', { class: 'sheet-count-label', text: label }),
+  ]);
+  showSheet({
+    title: 'Restore complete',
+    body: [
+      el('div', { class: 'sheet-counts' }, [
+        count(counts.added, 'Added'), count(counts.updated, 'Updated'),
+        count(counts.removed, 'Removed'), count(counts.unchanged, 'Unchanged'),
+      ]),
+      el('p', { class: 'sheet-note', text: 'Newer changes win; a book deleted on this device stays deleted.' }),
+    ],
+    buttons: [{ label: 'Done' }],
+  });
   renderListView();
 }
 
 // ---------- Wiring ----------
 
 function wireEvents() {
-  // Tab bar navigation
-  document.getElementById('tabLibrary').addEventListener('click', () => {
-    state.listMode = 'status';
-    showView('listView');
-    renderListView();
-  });
-  document.getElementById('tabAdd').addEventListener('click', () => { showView('addView'); });
-  document.getElementById('tabImport').addEventListener('click', () => showView('importView'));
-  document.getElementById('tabBackup').addEventListener('click', () => showView('backupView'));
+  $('navAdd').addEventListener('click', () => showView('addView'));
+  $('navSettings').addEventListener('click', openSettings);
+  $('addBackBtn').addEventListener('click', goToLibrary);
+  $('settingsBackBtn').addEventListener('click', goToLibrary);
+  $('listsBackBtn').addEventListener('click', openSettings);
+  $('csvHelpBackBtn').addEventListener('click', openSettings);
+  $('matchBackBtn').addEventListener('click', openSettings);
+  $('deviceBackBtn').addEventListener('click', openSettings);
 
-  document.getElementById('announcementDismiss').addEventListener('click', dismissAnnouncement);
+  $('announcementDismiss').addEventListener('click', dismissAnnouncement);
 
-  // Search
-  document.getElementById('searchInput').addEventListener('input', (e) => {
+  // Find: every view
+  $('searchInput').addEventListener('input', (e) => {
     state.searchQuery = e.target.value;
     renderListView();
   });
 
-  // Status / Authors / Categories / Series segmented control
+  // All / Author / Category / Series
   document.querySelectorAll('#librarySegmented .segment').forEach((seg) => {
     seg.addEventListener('click', () => {
       state.listMode = seg.dataset.mode;
@@ -1075,19 +1308,17 @@ function wireEvents() {
     });
   });
 
-  // Drill-down back button: return to whichever index (authors/categories/series) led here
-  document.getElementById('libraryDrilldownBackBtn').addEventListener('click', () => {
+  // Drilldown back button: return to the index that led here
+  $('libraryDrilldownBackBtn').addEventListener('click', () => {
     state.listMode = DRILLDOWN_PARENT_MODE[state.drilldownType];
     state.drilldownType = null;
     state.drilldownValue = null;
     renderListView();
   });
 
-  // Delegated click handling for all list rows (book rows + Authors/Categories/Series index rows).
-  // Attached once to the container, which is never replaced - only its children are
-  // rebuilt on each render, so this avoids re-attaching (and any risk of losing) a
-  // listener on every individual row every time the list re-renders.
-  document.getElementById('listContent').addEventListener('click', (e) => {
+  // One delegated handler for every Library row (books and index rows). The
+  // container is never replaced, only its children, so this is attached once.
+  $('listContent').addEventListener('click', (e) => {
     if (e.target.closest('.row-action-btn')) return; // handled by its own listener
     const row = e.target.closest('.row');
     if (!row) return;
@@ -1098,70 +1329,52 @@ function wireEvents() {
     }
   });
 
-  // Detail view nav
-  document.getElementById('detailBackBtn').addEventListener('click', () => { showView('listView'); renderListView(); });
-  document.getElementById('editEnterBtn').addEventListener('click', enterEditMode);
-  document.getElementById('editCancelBtn').addEventListener('click', renderDetailView);
-  document.getElementById('editDoneBtn').addEventListener('click', saveEdit);
-  document.getElementById('markReadBtn').addEventListener('click', markCurrentBookRead);
-  document.getElementById('refreshOnlineBtn').addEventListener('click', refreshCurrentBookFromOnline);
-  document.getElementById('deleteBookBtn').addEventListener('click', deleteCurrentBook);
-  document.getElementById('editCoverFileInput').addEventListener('change', handleCoverFileSelected);
-  document.getElementById('editCover').addEventListener('paste', handleCoverPaste);
-  document.getElementById('editCategory').addEventListener('change', handleCategorySelectChange);
-  document.getElementById('editSource').addEventListener('change', handleSourceSelectChange);
+  // Book page
+  $('detailBackBtn').addEventListener('click', goToLibrary);
+  $('editEnterBtn').addEventListener('click', enterEditMode);
+  $('editCancelBtn').addEventListener('click', renderDetailView);
+  $('editDoneBtn').addEventListener('click', saveEdit);
+  $('refreshOnlineBtn').addEventListener('click', refreshCurrentBookFromOnline);
+  $('deleteBookBtn').addEventListener('click', deleteCurrentBook);
+  $('editCoverFileInput').addEventListener('change', handleCoverFileSelected);
+  $('editCover').addEventListener('paste', handleCoverPaste);
+  $('editCategory').addEventListener('change', (e) => handleValueSelectChange('category', e));
+  $('editSource').addEventListener('change', (e) => handleValueSelectChange('source', e));
+  $('previewBackBtn').addEventListener('click', cancelMatchPreview);
+  $('previewAddBtn').addEventListener('click', confirmMatchPreview);
+  $('refreshMatchesCancelBtn').addEventListener('click', cancelRefreshMatches);
 
-  // Detail view - match preview mode (reached from Add Book or Refresh from Online Sources)
-  document.getElementById('previewBackBtn').addEventListener('click', cancelMatchPreview);
-  document.getElementById('previewAddBtn').addEventListener('click', confirmMatchPreview);
+  // Add Book
+  $('addSearchBtn').addEventListener('click', searchAddMatches);
+  $('addBlankBtn').addEventListener('click', addBookBlank);
+  $('addEpubFileInput').addEventListener('change', handleAddFromEpub);
 
-  // Detail view - refresh matches picker (reached from "Refresh from Online Sources")
-  document.getElementById('refreshMatchesCancelBtn').addEventListener('click', cancelRefreshMatches);
+  // Settings
+  $('backupNowBtn').addEventListener('click', handleBackupNow);
+  $('restoreFileInput').addEventListener('change', handleRestoreFile);
+  $('csvFileInput').addEventListener('change', handleCsvImport);
+  $('epubFileInput').addEventListener('change', handleEpubPicked);
+  $('csvHelpBtn').addEventListener('click', () => showView('csvHelpView'));
+  $('sourcesListBtn').addEventListener('click', () => openListsView('source'));
+  $('categoriesListBtn').addEventListener('click', () => openListsView('category'));
+  $('matchFileInput').addEventListener('change', handleMatchFiles);
+  $('deviceListBtn').addEventListener('click', openDeviceView);
 
-  // Add Book view
-  document.getElementById('addSearchBtn').addEventListener('click', searchAddMatches);
-  document.getElementById('addBlankBtn').addEventListener('click', addBookBlank);
-
-  // Import view
-  document.getElementById('csvFileInput').addEventListener('change', handleCsvImport);
-
-  // Backup view
-  document.getElementById('backupNowBtn').addEventListener('click', handleBackupNow);
-  document.getElementById('restoreFileInput').addEventListener('change', handleRestoreFile);
+  $('updateRestartBtn').addEventListener('click', restartIntoUpdate);
 }
-
-/**
- * One-time-per-book migration for source's old array shape (source used to
- * be a multi-select array, e.g. ['Kindle', 'Personal'], before it became a
- * single-select string). Any book still holding an array gets rewritten to
- * just its first entry - matches the "keep the first one" rule CSV import
- * and Restore already apply going forward (see csv.js/handleRestoreFile).
- * Runs on every startup but is a cheap no-op once every book has already
- * been migrated, since Array.isArray(book.source) is false from then on.
- */
-async function migrateLegacyArraySource() {
-  const books = await db.getAllBooks();
-  for (const book of books) {
-    if (Array.isArray(book.source)) {
-      await db.updateBook(book.id, { source: book.source[0] || '' });
-    }
-  }
-}
-
-let appInitialized = false;
 
 /** Shows the announcement banner unless this browser has dismissed it. */
 function renderAnnouncement() {
-  const banner = document.getElementById('announcement');
+  const banner = $('announcement');
   let dismissedId = null;
   try { dismissedId = localStorage.getItem(ANNOUNCEMENT_DISMISSED_KEY); } catch (e) { /* storage blocked: show it */ }
   if (!logic.shouldShowAnnouncement(ANNOUNCEMENT, dismissedId)) {
     banner.hidden = true;
     return;
   }
-  document.getElementById('announcementTitle').textContent = ANNOUNCEMENT.title;
-  document.getElementById('announcementText').textContent = ANNOUNCEMENT.text;
-  const link = document.getElementById('announcementLink');
+  $('announcementTitle').textContent = ANNOUNCEMENT.title;
+  $('announcementText').textContent = ANNOUNCEMENT.text;
+  const link = $('announcementLink');
   link.textContent = ANNOUNCEMENT.linkText;
   link.href = ANNOUNCEMENT.url;
   banner.hidden = false;
@@ -1169,35 +1382,199 @@ function renderAnnouncement() {
 
 function dismissAnnouncement() {
   try { localStorage.setItem(ANNOUNCEMENT_DISMISSED_KEY, ANNOUNCEMENT.id); } catch (e) { /* hides for this visit only */ }
-  document.getElementById('announcement').hidden = true;
+  $('announcement').hidden = true;
 }
+
+// ---------- Offline: the service worker and the update bar ----------
+
+// How often a running app asks whether a new version is out (also at start
+// and whenever it comes back to the front).
+const UPDATE_CHECK_MS = 60 * 60 * 1000;
+const update = {
+  registration: null,
+  waiting: null,     // the new version's worker, waiting for Restart
+  restarting: false, // this tab tapped Restart
+};
+
+/**
+ * Registers sw.js (see that file), where the browser has service workers,
+ * and offers "Update available · Restart" when a new version is waiting.
+ * The new version never takes over by itself.
+ */
+async function startServiceWorker() {
+  const sw = navigator.serviceWorker;
+  if (!sw) return;
+  const hadController = Boolean(sw.controller);
+  sw.addEventListener('controllerchange', () => {
+    if (update.restarting) { location.reload(); return; }
+    // Another tab restarted into the new version: offer the same here.
+    if (hadController) showUpdateBar(null);
+  });
+  sw.addEventListener('message', (event) => {
+    if (event.data && event.data.type === 'version') $('updateDetail').textContent = `${event.data.version} is ready.`;
+  });
+  try {
+    update.registration = await sw.register('sw.js');
+  } catch (e) {
+    return; // not offered here (private browsing, a blocked worker): My Books runs as before
+  }
+  if (!update.registration) return;
+  watchForUpdate(update.registration);
+  checkForUpdate();
+  setInterval(checkForUpdate, UPDATE_CHECK_MS);
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') checkForUpdate(); });
+}
+
+function checkForUpdate() {
+  if (update.registration) update.registration.update().catch(() => { /* offline: next time */ });
+}
+
+/** Offers a waiting version, now or once one finishes installing. Not on the first install. */
+function watchForUpdate(registration) {
+  const offer = (worker) => { if (worker && navigator.serviceWorker.controller) showUpdateBar(worker); };
+  offer(registration.waiting);
+  registration.addEventListener('updatefound', () => {
+    const worker = registration.installing;
+    if (!worker) return;
+    worker.addEventListener('statechange', () => { if (worker.state === 'installed') offer(worker); });
+  });
+}
+
+/** Shows the update bar; `worker` is the waiting version (null: one already took over). */
+function showUpdateBar(worker) {
+  update.waiting = worker;
+  $('updateDetail').textContent = 'A new version is ready.';
+  $('updateBar').hidden = false;
+  if (worker) worker.postMessage({ type: 'version' });
+}
+
+/** Restart: the waiting version takes over (then the page reloads), or just reload. */
+function restartIntoUpdate() {
+  if (update.waiting) {
+    update.restarting = true;
+    update.waiting.postMessage({ type: 'skip-waiting' });
+  } else {
+    location.reload();
+  }
+}
+
+// ---------- Start-up ----------
+
+/**
+ * Once, before the database moves to version 2: offers to back up the
+ * library as it is. Resolves when the user has chosen (after the download
+ * when they back up).
+ */
+function askForBackupFirst(v1Books) {
+  return new Promise((resolve) => {
+    showSheet({
+      title: 'Back up your library first',
+      body: [el('p', { text: 'My Books is changing how it keeps your library. Your books stay as they are, but a backup lets you restore them if anything goes wrong.' })],
+      buttons: [
+        { label: 'Back Up Now', onClick: () => { downloadJson(v1Books, records.backupFileName(new Date())); resolve(); } },
+        { label: 'Continue Without a Backup', secondary: true, onClick: resolve },
+      ],
+    });
+  });
+}
+
+// How long opening the library may take before the app says another tab
+// may be holding it. An open queued behind another tab's waiting upgrade
+// gets no blocked event, so this wait is the only sign.
+const OPEN_WAIT_MS = 3000;
+let blockedMessageShown = false;
+
+/** An older My Books tab holds the database open, so the upgrade waits. */
+function showBlockedSheet() {
+  blockedMessageShown = true;
+  showSheet({
+    title: 'Close other My Books tabs',
+    body: [el('p', { text: 'My Books is updating how it keeps your library, and another My Books tab or window is still open. Close it, then tap Try Again.' })],
+    buttons: [{ label: 'Try Again', keepOpen: true, onClick: () => location.reload() }],
+  });
+}
+
+/** Takes the "Close other My Books tabs" message away once the library opens. */
+function hideBlockedSheet() {
+  if (!blockedMessageShown) return;
+  blockedMessageShown = false;
+  hideSheet();
+}
+
+/**
+ * Waits for a step that opens the library, showing "Close other My Books
+ * tabs" if it takes longer than OPEN_WAIT_MS, and taking it away when the
+ * step finishes.
+ */
+async function sayBlockedIfSlow(step) {
+  const timer = setTimeout(showBlockedSheet, OPEN_WAIT_MS);
+  try {
+    return await step;
+  } finally {
+    clearTimeout(timer);
+    hideBlockedSheet();
+  }
+}
+
+/** A newer My Books in another tab needed the database, so this tab let go of it. */
+function showUpdatedSheet() {
+  showSheet({
+    title: 'My Books was updated',
+    body: [el('p', { text: 'This tab is running an older version. Reload to keep working with your library.' })],
+    buttons: [{ label: 'Reload', keepOpen: true, onClick: () => location.reload() }],
+  });
+}
+
+/** Asks the browser to keep the library's storage rather than clear it under pressure. */
+async function requestPersistentStorage() {
+  try {
+    if (navigator.storage && navigator.storage.persist && !(await navigator.storage.persisted())) {
+      await navigator.storage.persist();
+    }
+  } catch (e) { /* not offered: the library is stored as before */ }
+}
+
+/**
+ * The reader's ‹ My Books comes back as ./#book=<id>: opens that book's
+ * page, and takes the address back to plain ./ so a reload shows the Library.
+ */
+async function openBookFromAddress() {
+  const match = /^#book=(\d+)$/.exec(location.hash);
+  if (!match) return;
+  history.replaceState(null, '', location.pathname + location.search);
+  if (await db.getBook(Number(match[1]))) await openDetail(Number(match[1]));
+}
+
+let appInitialized = false;
 
 async function init() {
   if (appInitialized) return; // guard against duplicate DOMContentLoaded firings
   appInitialized = true;
 
-  document.getElementById('libraryTitle').textContent = LIBRARY_NAME;
-  document.getElementById('libraryVersion').textContent = APP_VERSION;
+  $('versionLink').textContent = APP_VERSION;
+  $('settingsVersion').textContent = APP_VERSION;
   renderAnnouncement();
   wireEvents();
+  try { OLD_LIST_KEYS.forEach((key) => localStorage.removeItem(key)); } catch (e) { /* nothing to clear */ }
+  db.setEventHandlers({ blocked: showBlockedSheet, unblocked: hideBlockedSheet, versionchange: showUpdatedSheet });
+
   try {
-    await migrateLegacyArraySource();
-    await renderListView();
-    showView('listView');
+    const stored = await sayBlockedIfSlow(db.peekStoredLibrary());
+    if (stored.version === 1 && stored.books.length > 0) await askForBackupFirst(stored.books);
+    await sayBlockedIfSlow(db.openDB());
+    await db.convertBlobCopies(); // EPUBs kept the old way become bytes (see db.js)
+    requestPersistentStorage();
+    await goToLibrary();
+    await openBookFromAddress();
+    startServiceWorker();
   } catch (err) {
-    // Surface startup failures instead of leaving the screen blank.
-    // Most common cause: IndexedDB is unavailable (e.g. the page was opened
-    // directly from disk as a file:// URL, where some browsers block it).
-    document.getElementById('listContent').innerHTML = `
-      <div class="empty-state">
-        <strong>Couldn't start the app.</strong><br><br>
-        ${escapeHtml(err.message || String(err))}<br><br>
-        This usually happens when the page is opened directly from a file
-        (file://) rather than served over http/https - some browsers block
-        local storage in that mode. Try hosting it (e.g. GitHub Pages) or
-        opening it via a local web server.
-      </div>
-    `;
+    // Show start-up failures instead of a blank screen. Most common cause:
+    // IndexedDB unavailable (e.g. the page opened from disk as file://).
+    fill($('listContent'), [el('div', { class: 'empty-state' }, [
+      el('strong', { text: 'Couldn\'t start the app.' }),
+      el('p', { text: err.message || String(err) }),
+      el('p', { text: 'This usually happens when the page is opened directly from a file (file://) rather than served over http/https, where some browsers block storage. Open it from a web address instead.' }),
+    ])]);
     showView('listView');
     console.error('App failed to initialize:', err);
   }

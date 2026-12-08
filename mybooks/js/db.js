@@ -1,184 +1,442 @@
 /**
  * db.js
- * IndexedDB persistence layer for the Book Library app.
- * All functions return Promises. No DOM/UI code lives here.
+ * IndexedDB persistence for My Books. All functions return Promises. No
+ * DOM/UI code lives here; the record rules (ids, change times, Finished,
+ * tombstones, backups) are in records.js.
+ *
+ * Database `book_library`, version 2:
+ * - store `books` (auto-increment `id`): live books and tombstones of
+ *   deleted ones; indexes title, author, category, status, uid (unique).
+ * - store `epubs` (key `bookId`): each EPUB kept on this device, with its
+ *   reading position: { bookId, bytes, name, size, hash, cfi, fraction,
+ *   chapter, positionAt } (see epubs.js). `bytes` is the file as an
+ *   ArrayBuffer, or null when the file isn't kept here. Never in backups.
+ *   Copies once kept the file as a Blob (`blob`); Safari keeps a Blob in a
+ *   separate file beside the database and can lose it, so they are
+ *   converted to bytes (convertBlobCopies).
  */
 
 const DB_NAME = 'book_library';
-const DB_VERSION = 1;
+const DB_VERSION = 2;
 const STORE_NAME = 'books';
+const EPUB_STORE = 'epubs';
 
 let dbPromise = null;
 
+// Set by app.js: told when another tab's older connection holds up the
+// upgrade (blocked, then unblocked once it closes), and when a newer
+// version in another tab needs this connection closed (versionchange).
+const events = { blocked: () => {}, unblocked: () => {}, versionchange: () => {} };
+function setEventHandlers(handlers) {
+  Object.assign(events, handlers);
+}
+
+const nowIso = () => new Date().toISOString();
+
 /**
- * Opens (and lazily initializes) the IndexedDB database.
- * Safe to call repeatedly - the connection is cached.
+ * Upgrades the database from whatever version it is at (0: new; 1: the
+ * original books store) to version 2, in the upgrade's own transaction:
+ * creates what is missing, then brings every version-1 record up to date
+ * (records.migrateV1Record).
+ */
+function upgrade(db, tx, oldVersion) {
+  const store = db.objectStoreNames.contains(STORE_NAME)
+    ? tx.objectStore(STORE_NAME)
+    : db.createObjectStore(STORE_NAME, { keyPath: 'id', autoIncrement: true });
+  ['title', 'author', 'category', 'status'].forEach((name) => {
+    if (!store.indexNames.contains(name)) store.createIndex(name, name, { unique: false });
+  });
+  if (!store.indexNames.contains('uid')) store.createIndex('uid', 'uid', { unique: true });
+  if (!db.objectStoreNames.contains(EPUB_STORE)) db.createObjectStore(EPUB_STORE, { keyPath: 'bookId' });
+
+  if (oldVersion >= 1 && oldVersion < 2) {
+    const stamp = nowIso();
+    store.openCursor().onsuccess = (event) => {
+      const cursor = event.target.result;
+      if (!cursor) return;
+      cursor.update(records.migrateV1Record(cursor.value, stamp, records.newUid()));
+      cursor.continue();
+    };
+  }
+}
+
+/**
+ * Opens (and upgrades if needed) the database. Safe to call repeatedly:
+ * the connection is cached. A failed open is not cached, so it can be
+ * tried again.
  */
 function openDB() {
   if (dbPromise) return dbPromise;
 
   dbPromise = new Promise((resolve, reject) => {
     const request = indexedDB.open(DB_NAME, DB_VERSION);
+    let wasBlocked = false;
 
-    request.onupgradeneeded = (event) => {
+    request.onupgradeneeded = (event) => upgrade(event.target.result, event.target.transaction, event.oldVersion);
+    request.onblocked = () => { wasBlocked = true; events.blocked(); };
+    request.onsuccess = (event) => {
       const db = event.target.result;
-      if (!db.objectStoreNames.contains(STORE_NAME)) {
-        const store = db.createObjectStore(STORE_NAME, {
-          keyPath: 'id',
-          autoIncrement: true,
-        });
-        store.createIndex('title', 'title', { unique: false });
-        store.createIndex('author', 'author', { unique: false });
-        store.createIndex('category', 'category', { unique: false });
-        store.createIndex('status', 'status', { unique: false });
-      }
+      db.onversionchange = () => {
+        db.close();
+        dbPromise = null;
+        events.versionchange();
+      };
+      if (wasBlocked) events.unblocked();
+      resolve(db);
     };
-
-    request.onsuccess = (event) => resolve(event.target.result);
-    request.onerror = (event) => reject(event.target.error);
+    request.onerror = (event) => {
+      dbPromise = null;
+      reject(event.target.error);
+    };
   });
 
   return dbPromise;
 }
 
-/** Returns a fresh, empty book record with all fields defaulted. */
-function emptyBook() {
-  return {
-    title: '',
-    author: '',
-    status: 'To Read',
-    synopsis: '',
-    source: 'Kindle', // single value, one of sourceList (app.js) - not where the data came from, where the book itself lives
-    category: '',
-    series: '',
-    seriesNumber: null,
-    rating: null,      // one of: 'No Good' | 'Read Once' | 'Read Again' | 'Favorite' | null
-    notes: '',
-    coverUrl: '',
-  };
-}
-
-/** Adds a new book record. Returns the new record's id. */
-async function addBook(book) {
-  const db = await openDB();
+/**
+ * Looks at the stored database without upgrading it: its version, and its
+ * books when it is still at version 1 (for the one-time backup before the
+ * upgrade). Resolves { version, books }; version 0 when there is none.
+ */
+function peekStoredLibrary() {
   return new Promise((resolve, reject) => {
-    const tx = db.transaction(STORE_NAME, 'readwrite');
-    const req = tx.objectStore(STORE_NAME).add(book);
-    req.onsuccess = () => resolve(req.result);
-    req.onerror = () => reject(req.error);
-  });
-}
-
-/** Fetches a single book by id. Resolves null if not found. */
-async function getBook(id) {
-  const db = await openDB();
-  return new Promise((resolve, reject) => {
-    const tx = db.transaction(STORE_NAME, 'readonly');
-    const req = tx.objectStore(STORE_NAME).get(id);
-    req.onsuccess = () => resolve(req.result || null);
-    req.onerror = () => reject(req.error);
-  });
-}
-
-/** Fetches every book record. */
-async function getAllBooks() {
-  const db = await openDB();
-  return new Promise((resolve, reject) => {
-    const tx = db.transaction(STORE_NAME, 'readonly');
-    const req = tx.objectStore(STORE_NAME).getAll();
-    req.onsuccess = () => resolve(req.result || []);
-    req.onerror = () => reject(req.error);
-  });
-}
-
-/** Applies a partial update (merge) to an existing book record. */
-async function updateBook(id, changes) {
-  const db = await openDB();
-  return new Promise((resolve, reject) => {
-    const tx = db.transaction(STORE_NAME, 'readwrite');
-    const store = tx.objectStore(STORE_NAME);
-    const getReq = store.get(id);
-    getReq.onsuccess = () => {
-      const existing = getReq.result;
-      if (!existing) {
-        reject(new Error(`Book id ${id} not found`));
+    const request = indexedDB.open(DB_NAME);
+    let created = false;
+    request.onupgradeneeded = () => { created = true; };
+    request.onsuccess = (event) => {
+      const db = event.target.result;
+      const version = created ? 0 : db.version;
+      if (version !== 1 || !db.objectStoreNames.contains(STORE_NAME)) {
+        db.close();
+        resolve({ version, books: [] });
         return;
       }
-      const merged = Object.assign({}, existing, changes, { id });
-      const putReq = store.put(merged);
-      putReq.onsuccess = () => resolve(merged);
-      putReq.onerror = () => reject(putReq.error);
+      const req = db.transaction(STORE_NAME, 'readonly').objectStore(STORE_NAME).getAll();
+      req.onsuccess = () => { db.close(); resolve({ version, books: req.result || [] }); };
+      req.onerror = () => { db.close(); reject(req.error); };
     };
-    getReq.onerror = () => reject(getReq.error);
-  });
-}
-
-/** Permanently deletes a book record. */
-async function deleteBook(id) {
-  const db = await openDB();
-  return new Promise((resolve, reject) => {
-    const tx = db.transaction(STORE_NAME, 'readwrite');
-    const req = tx.objectStore(STORE_NAME).delete(id);
-    req.onsuccess = () => resolve();
-    req.onerror = () => reject(req.error);
-  });
-}
-
-/** Wipes all book records. Used internally by restore-from-backup. */
-async function clearAllBooks() {
-  const db = await openDB();
-  return new Promise((resolve, reject) => {
-    const tx = db.transaction(STORE_NAME, 'readwrite');
-    const req = tx.objectStore(STORE_NAME).clear();
-    req.onsuccess = () => resolve();
-    req.onerror = () => reject(req.error);
+    request.onerror = (event) => reject(event.target.error);
   });
 }
 
 /**
- * Bulk-inserts books (used by CSV import and backup restore), skipping any
- * record whose title+author (case-insensitive, trimmed) already exists.
- * Returns { added: number, skipped: Array<{title, author}> }.
+ * Runs `work(store, done, tx)` in one transaction on `storeName` (default
+ * `books`; an array opens several, and `store` is then the first) and
+ * resolves with the value passed to `done` once the transaction has
+ * committed. `work` uses plain request callbacks (no await), so the
+ * transaction stays open on every browser. A failed transaction rejects
+ * with its error (a QuotaExceededError when the device is out of room).
+ */
+async function inTransaction(mode, work, storeName) {
+  const db = await openDB();
+  const names = storeName ? [].concat(storeName) : [STORE_NAME];
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(names, mode);
+    let result;
+    tx.oncomplete = () => resolve(result);
+    tx.onerror = () => reject(tx.error);
+    tx.onabort = () => reject(tx.error || new Error('Transaction aborted'));
+    work(tx.objectStore(names[0]), (value) => { result = value; }, tx);
+  });
+}
+
+/** Returns a fresh, empty book with every field defaulted. */
+function emptyBook() {
+  return {
+    title: '',
+    author: '',
+    status: 'Unread',
+    synopsis: '',
+    source: 'Kindle', // where the book itself is (a value from the Source list)
+    category: '',
+    series: '',
+    seriesNumber: null,
+    rating: null,      // 1-5 stars, or null
+    notes: '',
+    coverUrl: '',
+    finished: '',      // the date it was finished, YYYY-MM-DD, or ''
+    epubName: '',      // the linked EPUB file (epubs.js): its name,
+    epubSize: null,    // size in bytes
+    epubHash: '',      // and SHA-256
+  };
+}
+
+/** Adds a new book (given a uid and change time). Returns its id. */
+async function addBook(book) {
+  return inTransaction('readwrite', (store, done) => {
+    store.add(records.stampNewBook(book, nowIso(), records.newUid())).onsuccess = (e) => done(e.target.result);
+  });
+}
+
+/** Fetches a single live book by id. Resolves null if not found or deleted. */
+async function getBook(id) {
+  const record = await inTransaction('readonly', (store, done) => {
+    store.get(id).onsuccess = (e) => done(e.target.result);
+  });
+  return record && !records.isTombstone(record) ? record : null;
+}
+
+/** Every record, tombstones included (for backups and Restore). */
+async function getAllRecords() {
+  return inTransaction('readonly', (store, done) => {
+    store.getAll().onsuccess = (e) => done(e.target.result || []);
+  });
+}
+
+/** Every live book. */
+async function getAllBooks() {
+  return (await getAllRecords()).filter((r) => !records.isTombstone(r));
+}
+
+/** Applies a partial update to a book (records.applyChanges: change time, Finished). */
+async function updateBook(id, changes) {
+  return inTransaction('readwrite', (store, done, tx) => {
+    store.get(id).onsuccess = (e) => {
+      const existing = e.target.result;
+      if (!existing || records.isTombstone(existing)) { tx.abort(); return; }
+      const merged = records.applyChanges(existing, changes, nowIso(), records.localDateString());
+      store.put(merged).onsuccess = () => done(merged);
+    };
+  });
+}
+
+/**
+ * Deletes a book, leaving a tombstone so Restore and sync know it was
+ * deleted, and its EPUB copy on this device, in one transaction.
+ */
+async function deleteBook(id) {
+  return inTransaction('readwrite', (store, done, tx) => {
+    store.get(id).onsuccess = (e) => {
+      const existing = e.target.result;
+      if (existing && !records.isTombstone(existing)) store.put(records.makeTombstone(existing, nowIso()));
+    };
+    tx.objectStore(EPUB_STORE).delete(id);
+  }, [STORE_NAME, EPUB_STORE]);
+}
+
+// ---------- EPUB copies on this device ----------
+
+/** The book's EPUB record on this device (file and reading position), or null. */
+async function getEpub(bookId) {
+  const record = await inTransaction('readonly', (store, done) => {
+    store.get(bookId).onsuccess = (e) => done(e.target.result);
+  }, EPUB_STORE);
+  return record || null;
+}
+
+/**
+ * Every EPUB record on this device without its file: a Map of bookId to
+ * { name, size, hash, hasFile, fraction, chapter } for the Library rows and
+ * Book pages.
+ */
+async function getEpubIndex() {
+  const list = await inTransaction('readonly', (store, done) => {
+    store.getAll().onsuccess = (e) => done(e.target.result || []);
+  }, EPUB_STORE);
+  return new Map(list.map((r) => [r.bookId, {
+    name: r.name, size: r.size, hash: r.hash, hasFile: Boolean(r.bytes), fraction: r.fraction, chapter: r.chapter,
+  }]));
+}
+
+/**
+ * Keeps `bytes` (the file, an ArrayBuffer) on this device as the book's EPUB
+ * and links the book to it ({ name, size, hash }), in one transaction. A position saved for the
+ * same book stays. Rejects with QuotaExceededError when there is no room;
+ * nothing changes then.
+ */
+async function attachEpub(bookId, bytes, info) {
+  return inTransaction('readwrite', (store, done, tx) => {
+    store.get(bookId).onsuccess = (e) => {
+      const book = e.target.result;
+      if (!book || records.isTombstone(book)) { tx.abort(); return; }
+      const link = { epubName: info.name, epubSize: info.size, epubHash: info.hash };
+      store.put(records.applyChanges(book, link, nowIso(), records.localDateString()));
+      const epubStore = tx.objectStore(EPUB_STORE);
+      epubStore.get(bookId).onsuccess = (ev) => {
+        const old = ev.target.result || {};
+        const copy = Object.assign({ cfi: '', fraction: null, chapter: '', positionAt: '' }, old,
+          { bookId, bytes, name: info.name, size: info.size, hash: info.hash });
+        delete copy.blob;
+        epubStore.put(copy);
+        done(true);
+      };
+    };
+  }, [STORE_NAME, EPUB_STORE]);
+}
+
+/**
+ * Adds a new book linked to `bytes` (the file, an ArrayBuffer) and keeps the
+ * file on this device, in one transaction: with no room (QuotaExceededError) neither is
+ * saved. Returns the new book's id.
+ */
+async function addBookWithEpub(book, bytes, info) {
+  return inTransaction('readwrite', (store, done, tx) => {
+    const linked = Object.assign({}, book, { epubName: info.name, epubSize: info.size, epubHash: info.hash });
+    store.add(records.stampNewBook(linked, nowIso(), records.newUid())).onsuccess = (e) => {
+      const bookId = e.target.result;
+      tx.objectStore(EPUB_STORE).put({
+        bookId, bytes, name: info.name, size: info.size, hash: info.hash, cfi: '', fraction: null, chapter: '', positionAt: '',
+      });
+      done(bookId);
+    };
+  }, [STORE_NAME, EPUB_STORE]);
+}
+
+/**
+ * Removes a book's EPUB file from this device. The book, its link and its
+ * reading position stay (its Book page then says Not on this device); a
+ * copy whose book is gone is removed entirely.
+ */
+async function removeEpubCopy(bookId) {
+  return inTransaction('readwrite', (store, done, tx) => {
+    const epubStore = tx.objectStore(EPUB_STORE);
+    store.get(bookId).onsuccess = (e) => {
+      const book = e.target.result;
+      epubStore.get(bookId).onsuccess = (ev) => {
+        const copy = ev.target.result;
+        if (!copy) return;
+        if (!book || records.isTombstone(book)) epubStore.delete(bookId);
+        else epubStore.put(withoutFile(copy));
+        done(true);
+      };
+    };
+  }, [STORE_NAME, EPUB_STORE]);
+}
+
+/** A copy record with its file let go (old Blob included); name, fingerprint and position stay. */
+function withoutFile(copy) {
+  const out = Object.assign({}, copy, { bytes: null });
+  delete out.blob;
+  return out;
+}
+
+/**
+ * Converts copies kept the old way (the file as a Blob) to bytes, one at a
+ * time so only one file is in memory. A Blob that can't be read any more
+ * (Safari lost its file: NotFoundError) leaves the copy without its file,
+ * so its book says Not on this device and offers Find…; its position stays.
+ * Returns { converted, lost }. Safe to run on every start: a copy already
+ * converted is skipped.
+ */
+async function convertBlobCopies() {
+  const ids = await inTransaction('readonly', (store, done) => {
+    store.getAll().onsuccess = (e) => done((e.target.result || []).filter((r) => r.blob).map((r) => r.bookId));
+  }, EPUB_STORE);
+  const counts = { converted: 0, lost: 0 };
+  for (const bookId of ids) {
+    const copy = await getEpub(bookId);
+    if (!copy || !copy.blob) continue;
+    let bytes = null;
+    try {
+      bytes = await copy.blob.arrayBuffer();
+    } catch (e) {
+      console.warn(`The EPUB kept for book ${bookId} can't be read any more (${e.name}: ${e.message}); it is now Not on this device.`);
+    }
+    await inTransaction('readwrite', (store) => {
+      store.get(bookId).onsuccess = (ev) => {
+        const current = ev.target.result;
+        if (!current || !current.blob) return; // changed meanwhile (another tab)
+        store.put(bytes ? Object.assign(withoutFile(current), { bytes }) : withoutFile(current));
+      };
+    }, EPUB_STORE);
+    counts[bytes ? 'converted' : 'lost']++;
+  }
+  return counts;
+}
+
+/** Saves where the reader is in a book on this device. */
+async function saveReadingPosition(bookId, position) {
+  return inTransaction('readwrite', (store) => {
+    store.get(bookId).onsuccess = (e) => {
+      const record = e.target.result;
+      if (!record) return;
+      store.put(Object.assign({}, record, {
+        cfi: position.cfi || '', fraction: position.fraction, chapter: position.chapter || '', positionAt: nowIso(),
+      }));
+    };
+  }, EPUB_STORE);
+}
+
+/** Stores records as they are (Restore's merge result), all in one transaction. */
+async function putRecords(list) {
+  if (!list.length) return undefined;
+  return inTransaction('readwrite', (store) => {
+    list.forEach((record) => store.put(record));
+  });
+}
+
+/**
+ * Renames a category or source value on every live book that uses it, in
+ * one transaction. Returns how many books changed.
+ */
+async function renameValue(field, from, to) {
+  return inTransaction('readwrite', (store, done) => {
+    store.getAll().onsuccess = (e) => {
+      const stamp = nowIso();
+      let changed = 0;
+      (e.target.result || []).forEach((book) => {
+        if (records.isTombstone(book) || String(book[field] || '').trim() !== from) return;
+        store.put(Object.assign({}, book, { [field]: to, modifiedAt: stamp }));
+        changed++;
+      });
+      done(changed);
+    };
+  });
+}
+
+/**
+ * Bulk-adds books (CSV import), skipping any whose title+author
+ * (case-insensitive, trimmed) is already in the library or earlier in the
+ * same batch. Returns { added: number, skipped: Array<{title, author}> }.
  */
 async function bulkAddBooks(newBooks) {
   const existing = await getAllBooks();
-  const existingKeys = new Set(
-    existing.map((b) => makeDedupeKey(b.title, b.author))
-  );
+  const existingKeys = new Set(existing.map((b) => makeDedupeKey(b.title, b.author)));
 
-  const added = [];
+  const toAdd = [];
   const skipped = [];
-
   for (const book of newBooks) {
     const key = makeDedupeKey(book.title, book.author);
     if (existingKeys.has(key)) {
       skipped.push({ title: book.title, author: book.author });
       continue;
     }
-    existingKeys.add(key); // guard against duplicates within the same import batch
-    await addBook(Object.assign({}, emptyBook(), book));
-    added.push(book);
+    existingKeys.add(key);
+    toAdd.push(records.stampNewBook(Object.assign(emptyBook(), book), nowIso(), records.newUid()));
   }
-
-  return { added: added.length, skipped };
+  await putRecords(toAdd);
+  return { added: toAdd.length, skipped };
 }
 
-/** Normalizes title+author into a comparable dedupe key. Exported for testing. */
+/** Normalizes title+author into a comparable key (see records.makeDedupeKey). */
 function makeDedupeKey(title, author) {
-  return `${String(title || '').trim().toLowerCase()}|${String(author || '').trim().toLowerCase()}`;
+  return records.makeDedupeKey(title, author);
 }
 
 // Exported as a single namespaced object: `db.openDB()`, `db.addBook()`, etc.
 // In the browser this becomes `window.db`; under Node (tests) it's module.exports.
 const dbExports = {
+  DB_NAME,
+  DB_VERSION,
+  setEventHandlers,
   openDB,
+  peekStoredLibrary,
   emptyBook,
   addBook,
   getBook,
+  getAllRecords,
   getAllBooks,
   updateBook,
   deleteBook,
-  clearAllBooks,
+  getEpub,
+  getEpubIndex,
+  attachEpub,
+  addBookWithEpub,
+  removeEpubCopy,
+  convertBlobCopies,
+  saveReadingPosition,
+  putRecords,
+  renameValue,
   bulkAddBooks,
   makeDedupeKey,
 };

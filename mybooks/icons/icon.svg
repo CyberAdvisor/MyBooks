@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512">
+  <!-- Source of the Home Screen icons (icon-180/192/512.png): the header logo on a full-bleed tile,
+       shrunk so it stays inside the round safe zone of maskable icons. Regenerate with:
+       rsvg-convert -w 512 -h 512 icon.svg -o icon-512.png (and 192, 180). -->
+  <rect width="512" height="512" fill="#2F5DA8"/>
+  <g transform="translate(256 256) scale(0.82) translate(-256 -251)" fill="none" stroke="#FFFFFF" stroke-width="32" stroke-linejoin="round" stroke-linecap="round">
+    <path d="M96 150 Q176 118 256 160 Q336 118 416 150 V372 Q336 342 256 384 Q176 342 96 372 Z"/>
+    <path d="M256 160 V384"/>
+  </g>
+</svg>

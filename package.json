@@ -7,12 +7,15 @@
     "node": ">=22"
   },
   "scripts": {
-    "test": "node mybooks/logic.test.js && node mybooks/app.test.js",
-    "build": "node scripts/build-site.mjs",
-    "deploy:draft": "npm test && npm run build && npx --yes netlify-cli@27.23.1 deploy --dir=_site",
+    "test": "npm run test:unit && npm run test:e2e",
+    "test:unit": "node mybooks/logic.test.js && node mybooks/app.test.js",
+    "test:e2e": "playwright test",
+    "build": "bash scripts/build-site.sh",
+    "deploy:draft": "npm test && npm run build && npx --yes netlify-cli@27.23.1 deploy --alias=draft --dir=_site",
     "deploy:live": "npm test && npm run build && npx --yes netlify-cli@27.23.1 deploy --prod --dir=_site"
   },
   "devDependencies": {
+    "@playwright/test": "1.65.2",
     "fake-indexeddb": "6.2.9",
     "jsdom": "31.0.1"
   }

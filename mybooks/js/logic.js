@@ -1,45 +1,44 @@
 /**
  * logic.js
- * Pure, DOM-free helper functions used by the UI layer (render.js).
+ * Pure, DOM-free helper functions used by the UI layer (app.js).
  * Kept separate so they can be unit-tested directly under Node.
  */
 
-const STATUS_ORDER = ['Reading', 'To Read', 'Waiting', 'Read', 'Wanted', 'Shelved'];
+const STATUS_ORDER = ['Reading', 'Next Up', 'Read', 'Unread', 'Wanted'];
 
 /**
- * The quick-action button shown on a book's row in the Status list view -
- * what it says and what status tapping it sets. Read, Wanted, and Shelved
- * don't get one (nothing further to advance them to from the list view).
+ * Status names from before the redesign, and what each becomes. Used by the
+ * database upgrade, CSV import and version-1 backups.
  */
-const STATUS_QUICK_ACTIONS = {
-  'Reading': { label: 'Mark Read', nextStatus: 'Read' },
-  'To Read': { label: 'Read Now', nextStatus: 'Reading' },
-  'Waiting': { label: 'To Read', nextStatus: 'To Read' },
+const LEGACY_STATUS_MAP = {
+  'to read': 'Next Up',
+  'waiting': 'Next Up',
+  'shelved': 'Unread',
 };
 
-/** Returns the quick-action { label, nextStatus } for a status, or null if it doesn't get one. */
-function getStatusQuickAction(status) {
-  return STATUS_QUICK_ACTIONS[status] || null;
+/**
+ * The status a stored or imported value stands for: a current name (any
+ * letter case) or an old one mapped, blank becomes Unread. Returns null for
+ * anything else, so callers can refuse it or fall back as they need.
+ */
+function normalizeStatus(value) {
+  const key = String(value == null ? '' : value).trim().toLowerCase();
+  if (!key) return 'Unread';
+  const current = STATUS_ORDER.find((s) => s.toLowerCase() === key);
+  if (current) return current;
+  return LEGACY_STATUS_MAP[key] || null;
 }
 
+const FIND_FIELDS = ['title', 'author', 'series', 'category', 'source', 'synopsis', 'notes'];
+
 /**
- * Filters books by a free-text query against title, author, category,
- * source, synopsis, or notes (case-insensitive substring match). Empty/
- * blank query returns all books.
+ * Find: keeps the books where any of FIND_FIELDS contains the query
+ * (case-insensitive). A blank query keeps every book.
  */
 function filterBooks(books, query) {
   const q = (query || '').trim().toLowerCase();
   if (!q) return books;
-  return books.filter((b) => {
-    return (
-      (b.title || '').toLowerCase().includes(q) ||
-      (b.author || '').toLowerCase().includes(q) ||
-      (b.category || '').toLowerCase().includes(q) ||
-      (b.source || '').toLowerCase().includes(q) ||
-      (b.synopsis || '').toLowerCase().includes(q) ||
-      (b.notes || '').toLowerCase().includes(q)
-    );
-  });
+  return books.filter((b) => FIND_FIELDS.some((f) => String(b[f] == null ? '' : b[f]).toLowerCase().includes(q)));
 }
 
 /**
@@ -53,7 +52,7 @@ function groupBooksByStatus(books) {
   STATUS_ORDER.forEach((status) => { groups[status] = []; });
 
   books.forEach((book) => {
-    const status = STATUS_ORDER.includes(book.status) ? book.status : 'To Read';
+    const status = STATUS_ORDER.includes(book.status) ? book.status : 'Unread';
     groups[status].push(book);
   });
 
@@ -102,19 +101,42 @@ function buildAuthorsIndex(books) {
 }
 
 /**
- * Builds the Categories index from the fixed category list, in the given
- * (fixed) order, with a book count per category. Categories with zero
- * matching books are still included, at count 0. An "Uncategorized" entry
- * is always appended last, counting books with no category set - without
- * it those books would have nowhere to show up in this view.
+ * Every distinct value of a field (category or source) across the books,
+ * with its book count, sorted alphabetically; `seeds` are always listed,
+ * at 0 when no book uses them. Blank values are left out. The pick lists
+ * and Settings › Lists are built from this, so they follow the books.
  */
-function buildCategoriesIndex(books, categoryList) {
-  const named = categoryList.map((name) => ({
-    name,
-    count: books.filter((b) => b.category === name).length,
-  }));
-  const uncategorizedCount = books.filter((b) => !b.category).length;
-  return [...named, { name: 'Uncategorized', count: uncategorizedCount }];
+function buildValueList(books, field, seeds) {
+  const counts = new Map((seeds || []).map((name) => [name, 0]));
+  books.forEach((book) => {
+    const name = String(book[field] || '').trim();
+    if (name) counts.set(name, (counts.get(name) || 0) + 1);
+  });
+  return Array.from(counts.entries())
+    .map(([name, count]) => ({ name, count }))
+    .sort((a, b) => a.name.localeCompare(b.name));
+}
+
+/**
+ * The Categories index: each category with its book count, then a virtual
+ * "Uncategorized" entry for books with none, when there are any.
+ */
+function buildCategoriesIndex(books) {
+  const index = buildValueList(books, 'category', []);
+  const uncategorizedCount = books.filter((b) => !String(b.category || '').trim()).length;
+  if (uncategorizedCount) index.push({ name: 'Uncategorized', count: uncategorizedCount });
+  return index;
+}
+
+/**
+ * The spelling to store for a typed value: an existing value that matches
+ * it case-insensitively (so a rename to an existing name joins the two),
+ * else the trimmed input.
+ */
+function canonicalValue(existingNames, input) {
+  const trimmed = String(input || '').trim();
+  const match = existingNames.find((n) => n.toLowerCase() === trimmed.toLowerCase());
+  return match || trimmed;
 }
 
 /**
@@ -204,8 +226,8 @@ function booksBySeries(books, seriesName) {
  */
 function booksByCategory(books, categoryName) {
   const matchesCategory = categoryName === 'Uncategorized'
-    ? (b) => !b.category
-    : (b) => b.category === categoryName;
+    ? (b) => !String(b.category || '').trim()
+    : (b) => String(b.category || '').trim() === categoryName;
   return books.filter(matchesCategory).sort((a, b) => (a.title || '').localeCompare(b.title || ''));
 }
 
@@ -231,11 +253,21 @@ function shouldShowAnnouncement(announcement, dismissedId) {
   return Boolean(announcement && announcement.id && announcement.id !== dismissedId);
 }
 
+/**
+ * True when My Books runs as a Home Screen web app rather than in a browser
+ * tab. On iPhone and iPad such an app keeps a library of its own, apart from
+ * Safari's, so the empty Library says how to bring one across.
+ */
+function isHomeScreenApp(win) {
+  if (win.navigator && win.navigator.standalone === true) return true;
+  return Boolean(typeof win.matchMedia === 'function' && win.matchMedia('(display-mode: standalone)').matches);
+}
+
 const logicExports = {
-  STATUS_ORDER, filterBooks, groupBooksByStatus,
-  buildAuthorsIndex, buildCategoriesIndex, buildSeriesIndex,
+  STATUS_ORDER, normalizeStatus, filterBooks, groupBooksByStatus,
+  buildValueList, buildAuthorsIndex, buildCategoriesIndex, buildSeriesIndex, canonicalValue,
   booksByAuthor, booksByCategory, booksBySeries,
-  getStatusQuickAction, isFramed, shouldShowAnnouncement,
+  isFramed, shouldShowAnnouncement, isHomeScreenApp,
 };
 
 if (typeof module !== 'undefined' && module.exports) {

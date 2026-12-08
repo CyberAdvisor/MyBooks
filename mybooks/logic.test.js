@@ -1,7 +1,7 @@
 /**
  * logic.test.js
  * Plain Node unit tests for the pure, DOM/fetch-free modules: logic.js,
- * csv.js, rating.js, and the parsing/selection functions in api.js (the
+ * records.js, epubs.js (its page clean-up needs a DOM: app.test.js), csv.js, rating.js, the service worker's rules (sw.js), and the parsing/selection functions in api.js (the
  * functions in api.js that hit the network are exercised separately, as
  * part of the user flows in app.test.js, with fetch mocked out).
  *
@@ -13,6 +13,9 @@ const logic = require('./js/logic.js');
 const csv = require('./js/csv.js');
 const rating = require('./js/rating.js');
 const api = require('./js/api.js');
+const records = require('./js/records.js');
+const epubs = require('./js/epubs.js');
+const sw = require('./sw.js');
 
 let pass = 0, fail = 0;
 function test(label, fn) {
@@ -35,9 +38,9 @@ test('filterBooks: empty query returns everything unchanged', () => {
   assert.deepStrictEqual(logic.filterBooks(books, '   '), books);
 });
 
-test('filterBooks: matches title, author, category, source, synopsis, or notes, case-insensitively', () => {
+test('filterBooks: matches title, author, series, category, source, synopsis, or notes, case-insensitively', () => {
   const books = [
-    { title: 'Dune', author: 'Frank Herbert', category: 'Science Fiction', source: 'Kindle', synopsis: 'A desert planet epic.', notes: 'Reread often.' },
+    { title: 'Dune', author: 'Frank Herbert', series: 'Arrakis Saga', category: 'Science Fiction', source: 'Kindle', synopsis: 'A desert planet epic.', notes: 'Reread often.' },
     { title: 'Emma', author: 'Jane Austen', category: 'Fiction', source: 'Library', synopsis: 'A meddling matchmaker.', notes: 'Loaned to a friend.' },
   ];
   assert.strictEqual(logic.filterBooks(books, 'dune').length, 1);
@@ -46,6 +49,7 @@ test('filterBooks: matches title, author, category, source, synopsis, or notes, 
   assert.strictEqual(logic.filterBooks(books, 'kindle').length, 1);
   assert.strictEqual(logic.filterBooks(books, 'matchmaker').length, 1);
   assert.strictEqual(logic.filterBooks(books, 'loaned').length, 1);
+  assert.strictEqual(logic.filterBooks(books, 'arrakis').length, 1);
   assert.strictEqual(logic.filterBooks(books, 'nonexistent').length, 0);
 });
 
@@ -61,12 +65,23 @@ test('groupBooksByStatus: includes every status even with zero books, sorted by 
   const reading = grouped.find((g) => g.status === 'Reading');
   // Apple (5) first, then Mango/Zebra tied at 3 (alphabetical), unrated Kiwi last.
   assert.deepStrictEqual(reading.books.map((b) => b.title), ['Apple', 'Mango', 'Zebra', 'Kiwi']);
-  assert.strictEqual(grouped.find((g) => g.status === 'Shelved').books.length, 0);
+  assert.strictEqual(grouped.find((g) => g.status === 'Wanted').books.length, 0);
 });
 
-test('groupBooksByStatus: an unrecognized status falls back to "To Read"', () => {
+test('groupBooksByStatus: an unrecognized status falls back to "Unread"', () => {
   const grouped = logic.groupBooksByStatus([{ title: 'X', status: 'Not A Real Status' }]);
-  assert.strictEqual(grouped.find((g) => g.status === 'To Read').books.length, 1);
+  assert.strictEqual(grouped.find((g) => g.status === 'Unread').books.length, 1);
+});
+
+test('normalizeStatus: current names in any case, old names mapped, blank is Unread, anything else null', () => {
+  assert.strictEqual(logic.normalizeStatus('next up'), 'Next Up');
+  assert.strictEqual(logic.normalizeStatus('Reading'), 'Reading');
+  assert.strictEqual(logic.normalizeStatus('To Read'), 'Next Up');
+  assert.strictEqual(logic.normalizeStatus('waiting'), 'Next Up');
+  assert.strictEqual(logic.normalizeStatus('Shelved'), 'Unread');
+  assert.strictEqual(logic.normalizeStatus(' '), 'Unread');
+  assert.strictEqual(logic.normalizeStatus(undefined), 'Unread');
+  assert.strictEqual(logic.normalizeStatus('Done'), null);
 });
 
 test('buildAuthorsIndex: groups by first letter, excludes blank authors, counts correctly', () => {
@@ -80,17 +95,29 @@ test('buildAuthorsIndex: groups by first letter, excludes blank authors, counts 
   assert.deepStrictEqual(groups.find((g) => g.letter === 'I').authors, [{ name: 'Isaac Asimov', count: 2 }]);
 });
 
-test('buildCategoriesIndex: fixed list order preserved, zero-count categories included, Uncategorized appended last', () => {
+test('buildCategoriesIndex: built from the books, alphabetical, Uncategorized last and only when some book has none', () => {
   const books = [
-    { title: 'B1', category: 'Fiction' }, { title: 'B2', category: 'Fiction' },
-    { title: 'B3', category: '' }, { title: 'B4' }, { title: 'B5', category: 'Science Fiction' },
+    { title: 'B1', category: 'Science Fiction' }, { title: 'B2', category: 'Fiction' }, { title: 'B3', category: 'Fiction' },
+    { title: 'B4', category: '' }, { title: 'B5' },
   ];
-  const list = ['Fiction', 'Non-Fiction', 'Science Fiction'];
-  const index = logic.buildCategoriesIndex(books, list);
-  assert.deepStrictEqual(index.map((c) => c.name), ['Fiction', 'Non-Fiction', 'Science Fiction', 'Uncategorized']);
-  assert.strictEqual(index.find((c) => c.name === 'Fiction').count, 2);
-  assert.strictEqual(index.find((c) => c.name === 'Non-Fiction').count, 0);
-  assert.strictEqual(index.find((c) => c.name === 'Uncategorized').count, 2);
+  const index = logic.buildCategoriesIndex(books);
+  assert.deepStrictEqual(index, [
+    { name: 'Fiction', count: 2 }, { name: 'Science Fiction', count: 1 }, { name: 'Uncategorized', count: 2 },
+  ]);
+  assert.deepStrictEqual(logic.buildCategoriesIndex([{ category: 'Fiction' }]).map((c) => c.name), ['Fiction']);
+});
+
+test('buildValueList: values the books use plus the seeds (at 0), alphabetical, blanks left out', () => {
+  const books = [{ source: 'Kindle' }, { source: 'Paper' }, { source: 'Kindle' }, { source: '' }];
+  assert.deepStrictEqual(logic.buildValueList(books, 'source', ['Library', 'Kindle']), [
+    { name: 'Kindle', count: 2 }, { name: 'Library', count: 0 }, { name: 'Paper', count: 1 },
+  ]);
+});
+
+test('canonicalValue: an existing value matching case-insensitively wins, else the trimmed input', () => {
+  assert.strictEqual(logic.canonicalValue(['Kindle', 'Paper'], ' kindle '), 'Kindle');
+  assert.strictEqual(logic.canonicalValue(['Kindle'], ' Print '), 'Print');
+  assert.strictEqual(logic.canonicalValue(['Kindle'], null), '');
 });
 
 test('buildSeriesIndex: groups by first letter, excludes blank series, counts correctly', () => {
@@ -154,57 +181,162 @@ test('booksByCategory: "Uncategorized" is a virtual bucket, not a literal string
   assert.deepStrictEqual(result.map((b) => b.title), ['Apple', 'Zebra']);
 });
 
-test('getStatusQuickAction: Reading advances to Read, To Read advances to Reading, Waiting advances to To Read', () => {
-  assert.deepStrictEqual(logic.getStatusQuickAction('Reading'), { label: 'Mark Read', nextStatus: 'Read' });
-  assert.deepStrictEqual(logic.getStatusQuickAction('To Read'), { label: 'Read Now', nextStatus: 'Reading' });
-  assert.deepStrictEqual(logic.getStatusQuickAction('Waiting'), { label: 'To Read', nextStatus: 'To Read' });
-});
-
-test('getStatusQuickAction: Read, Wanted, Shelved, and unrecognized statuses get no quick action', () => {
-  assert.strictEqual(logic.getStatusQuickAction('Read'), null);
-  assert.strictEqual(logic.getStatusQuickAction('Wanted'), null);
-  assert.strictEqual(logic.getStatusQuickAction('Shelved'), null);
-  assert.strictEqual(logic.getStatusQuickAction('Not A Real Status'), null);
-});
-
-test('STATUS_ORDER: Wanted sits directly above Shelved, at the end of the list', () => {
-  assert.deepStrictEqual(logic.STATUS_ORDER, ['Reading', 'To Read', 'Waiting', 'Read', 'Wanted', 'Shelved']);
+test('STATUS_ORDER: Reading, Next Up, Read, Unread, Wanted', () => {
+  assert.deepStrictEqual(logic.STATUS_ORDER, ['Reading', 'Next Up', 'Read', 'Unread', 'Wanted']);
 });
 
 // ---------- csv.js ----------
 
-test('csv: round-trips a book through booksToCsv -> csvToBooks, source single-value, legacy semicolon cells keep just the first', () => {
-  const original = [{
-    title: 'Dune', author: 'Frank Herbert', status: 'Read',
-    synopsis: 'A desert, a prophecy, and House Atreides.',
-    source: 'Kindle', category: 'Science Fiction',
-    series: 'Dune', seriesNumber: 1, rating: 5, notes: 'Reread often.',
-  }];
-  const roundTripped = csv.csvToBooks(csv.booksToCsv(original));
-  assert.strictEqual(roundTripped[0].source, 'Kindle');
-  assert.strictEqual(roundTripped[0].seriesNumber, 1);
-  assert.strictEqual(roundTripped[0].rating, 5);
-
-  const [legacy] = csv.csvToBooks('title,author,source\nEmma,Jane Austen,Kindle;Personal');
-  assert.strictEqual(legacy.source, 'Kindle');
+test('csv: source keeps one value (a legacy semicolon cell keeps its first), numbers parse', () => {
+  const [book] = csv.csvToBooks('title,author,source,seriesNumber,rating\nEmma,Jane Austen,Kindle;Personal,2,5');
+  assert.strictEqual(book.source, 'Kindle');
+  assert.strictEqual(book.seriesNumber, 2);
+  assert.strictEqual(book.rating, 5);
 });
 
-test('csv: fields with commas and quotes are handled', () => {
-  const original = [{
-    title: 'Thinking, Fast and Slow', author: 'Daniel "The Nobel Laureate" Kahneman',
-    status: 'To Read', synopsis: '', source: 'Library', category: '', series: '', seriesNumber: null, rating: null, notes: '',
-  }];
-  const roundTripped = csv.csvToBooks(csv.booksToCsv(original));
-  assert.strictEqual(roundTripped[0].title, 'Thinking, Fast and Slow');
-  assert.strictEqual(roundTripped[0].author, 'Daniel "The Nobel Laureate" Kahneman');
+test('csv: quoted fields keep their commas and doubled quotes', () => {
+  const [book] = csv.csvToBooks('title,author\n"Thinking, Fast and Slow","Daniel ""The Nobel Laureate"" Kahneman"');
+  assert.strictEqual(book.title, 'Thinking, Fast and Slow');
+  assert.strictEqual(book.author, 'Daniel "The Nobel Laureate" Kahneman');
 });
 
-test('csv: missing optional columns default sensibly', () => {
+test('csv: missing optional columns default sensibly (blank status is Unread)', () => {
   const [book] = csv.csvToBooks('title,author\nEmma,Jane Austen');
-  assert.strictEqual(book.status, 'To Read');
+  assert.strictEqual(book.status, 'Unread');
   assert.strictEqual(book.source, '');
   assert.strictEqual(book.seriesNumber, null);
   assert.strictEqual(book.rating, null);
+  assert.strictEqual(book.finished, '');
+});
+
+test('csv: old status names map, a finished column is read, a bad date or rating is left blank', () => {
+  const books = csv.csvToBooks('title,status,finished,rating\nA,To Read,,\nB,Waiting,,\nC,Shelved,,\nD,Read,2026-11-30,4\nE,Read,2026-02-31,9\nF,Done,,');
+  assert.deepStrictEqual(books.map((b) => b.status), ['Next Up', 'Next Up', 'Unread', 'Read', 'Read', 'Unread']);
+  assert.strictEqual(books[3].finished, '2026-11-30');
+  assert.strictEqual(books[4].finished, '', 'Feb 31 is not a date');
+  assert.strictEqual(books[4].rating, null, '9 is not 1 to 5');
+});
+
+// ---------- records.js ----------
+
+const NOW = '2026-12-07T18:00:00.000Z';
+const v2Book = (over) => Object.assign({
+  uid: 'u1', title: 'Dune', author: 'Frank Herbert', status: 'Read', synopsis: '', source: 'Kindle', category: '',
+  series: '', seriesNumber: null, rating: null, notes: '', coverUrl: '', finished: '', modifiedAt: '2026-12-01T00:00:00.000Z',
+}, over);
+const v2File = (books, deleted) => JSON.stringify({ format: 'mybooks-backup', version: 2, exportedAt: NOW, books, deleted: deleted || [] });
+let uidCounter = 0;
+const makeUid = () => `new-${++uidCounter}`;
+
+test('records: migrateV1Record maps the status, cuts an array source, adds uid, change time and Finished', () => {
+  const out = records.migrateV1Record({ id: 3, title: 'T', status: 'To Read', source: ['Kobo', 'Paper'], rating: 4 }, NOW, 'uid-1');
+  assert.deepStrictEqual(out, { id: 3, title: 'T', status: 'Next Up', source: 'Kobo', rating: 4, uid: 'uid-1', modifiedAt: NOW, finished: '' });
+  assert.strictEqual(records.migrateV1Record({ status: 'Shelved' }, NOW, 'x').status, 'Unread');
+  assert.strictEqual(records.migrateV1Record({ status: 'Waiting' }, NOW, 'x').status, 'Next Up');
+  assert.strictEqual(records.migrateV1Record({ status: 'Wanted' }, NOW, 'x').status, 'Wanted');
+});
+
+test('records: applyChanges sets Finished to today when Status becomes Read, keeps it when Status leaves Read', () => {
+  const book = { id: 1, uid: 'u', status: 'Reading', finished: '', modifiedAt: 'old' };
+  const read = records.applyChanges(book, { status: 'Read' }, NOW, '2026-12-07');
+  assert.strictEqual(read.finished, '2026-12-07');
+  assert.strictEqual(read.modifiedAt, NOW);
+  assert.strictEqual(records.applyChanges(read, { status: 'Reading' }, NOW, '2026-12-08').finished, '2026-12-07');
+  assert.strictEqual(records.applyChanges(book, { status: 'Read', finished: '2026-11-30' }, NOW, '2026-12-07').finished, '2026-11-30');
+  assert.strictEqual(records.applyChanges(read, { status: 'Read', notes: 'x' }, NOW, '2026-12-09').finished, '2026-12-07', 'already Read: unchanged');
+});
+
+test('records: buildBackup holds live books (no device id) and deletions, marked with format and version', () => {
+  const backup = records.buildBackup([
+    Object.assign({ id: 7 }, v2Book()),
+    { id: 8, uid: 'gone', deleted: true, deletedAt: NOW, modifiedAt: NOW },
+  ], NOW);
+  assert.strictEqual(backup.format, 'mybooks-backup');
+  assert.strictEqual(backup.version, 2);
+  assert.strictEqual(backup.books.length, 1);
+  assert.strictEqual(backup.books[0].id, undefined);
+  assert.strictEqual(backup.books[0].uid, 'u1');
+  assert.deepStrictEqual(backup.deleted, [{ uid: 'gone', deletedAt: NOW, modifiedAt: NOW }]);
+  assert.strictEqual(records.backupFileName(new Date(2026, 11, 7)), 'mybooks-backup-2026-12-07.json');
+});
+
+test('records: parseBackup reads a version-2 file and a version-1 bare array (old statuses mapped)', () => {
+  const v2 = records.parseBackup(v2File([v2Book()]));
+  assert.strictEqual(v2.version, 2);
+  assert.strictEqual(v2.books[0].modifiedAt, Date.parse('2026-12-01T00:00:00.000Z'));
+  const v1 = records.parseBackup(JSON.stringify([{ id: 1, title: 'Dune', author: 'Frank Herbert', status: 'To Read', source: ['Kobo'], rating: '4' }]));
+  assert.strictEqual(v1.version, 1);
+  assert.deepStrictEqual([v1.books[0].status, v1.books[0].source, v1.books[0].rating, v1.books[0].modifiedAt], ['Next Up', 'Kobo', 4, 0]);
+});
+
+test('records: parseBackup refuses a bad field, naming the book and the field', () => {
+  const refused = (text, pattern) => assert.throws(() => records.parseBackup(text), (e) => e instanceof records.BackupError && pattern.test(e.message));
+  refused(v2File([v2Book(), v2Book({ uid: 'u2', status: 'Done' })]), /^Book 2, “Dune”: Status “Done” isn't one of My Books' statuses\.$/);
+  refused(v2File([v2Book({ rating: 7 })]), /Rating/);
+  refused(v2File([v2Book({ coverUrl: 'javascript:alert(1)' })]), /Cover/);
+  refused(v2File([v2Book({ finished: '2026-02-30' })]), /Finished/);
+  refused(v2File([v2Book({ uid: '' })]), /id is missing/);
+  refused(v2File([v2Book(), v2Book()]), /used twice/);
+  refused(v2File([v2Book({ modifiedAt: 'soon' })]), /change time/);
+  refused(JSON.stringify({ format: 'mybooks-backup', version: 3, books: [] }), /newer version/);
+  refused('not json', /isn't a My Books backup/);
+  refused(JSON.stringify({ hello: 1 }), /isn't a My Books backup/);
+  refused(JSON.stringify([{ title: 'X', status: 'Done' }]), /Status “Done”/);
+});
+
+test('records: mergeBackup adds, updates (newer wins), leaves unchanged, and counts each', () => {
+  const local = [
+    Object.assign({ id: 1 }, v2Book({ uid: 'a', title: 'Same', modifiedAt: '2026-12-01T00:00:00.000Z' })),
+    Object.assign({ id: 2 }, v2Book({ uid: 'b', title: 'Older here', notes: 'old', modifiedAt: '2026-11-01T00:00:00.000Z' })),
+    Object.assign({ id: 3 }, v2Book({ uid: 'c', title: 'Newer here', notes: 'new', modifiedAt: '2026-12-05T00:00:00.000Z' })),
+  ];
+  const parsed = records.parseBackup(v2File([
+    v2Book({ uid: 'a', title: 'Same', modifiedAt: '2026-12-03T00:00:00.000Z' }),
+    v2Book({ uid: 'b', title: 'Older here', notes: 'from file', modifiedAt: '2026-12-02T00:00:00.000Z' }),
+    v2Book({ uid: 'c', title: 'Newer here', notes: 'stale', modifiedAt: '2026-12-02T00:00:00.000Z' }),
+    v2Book({ uid: 'd', title: 'Only in file' }),
+  ]));
+  const { puts, counts } = records.mergeBackup(local, parsed, NOW, makeUid);
+  assert.deepStrictEqual(counts, { added: 1, updated: 1, removed: 0, unchanged: 2 });
+  const updated = puts.find((r) => r.uid === 'b');
+  assert.strictEqual(updated.id, 2, 'keeps the device id');
+  assert.strictEqual(updated.notes, 'from file');
+  assert.ok(puts.find((r) => r.uid === 'd' && r.id === undefined), 'a new book gets a new id from the database');
+});
+
+test('records: mergeBackup: a deletion beats an edit, either way round', () => {
+  const local = [
+    Object.assign({ id: 1 }, v2Book({ uid: 'kept-here', modifiedAt: '2026-12-06T00:00:00.000Z' })),
+    { id: 2, uid: 'deleted-here', deleted: true, deletedAt: '2026-11-01T00:00:00.000Z', modifiedAt: '2026-11-01T00:00:00.000Z' },
+  ];
+  const parsed = records.parseBackup(v2File(
+    [v2Book({ uid: 'deleted-here', title: 'Edited later elsewhere', modifiedAt: '2026-12-06T00:00:00.000Z' })],
+    [{ uid: 'kept-here', deletedAt: '2026-12-01T00:00:00.000Z', modifiedAt: '2026-12-01T00:00:00.000Z' }],
+  ));
+  const { puts, counts } = records.mergeBackup(local, parsed, NOW, makeUid);
+  assert.deepStrictEqual(counts, { added: 0, updated: 0, removed: 1, unchanged: 1 });
+  assert.deepStrictEqual(puts, [{ id: 1, uid: 'kept-here', deleted: true, deletedAt: '2026-12-01T00:00:00.000Z', modifiedAt: '2026-12-01T00:00:00.000Z' }]);
+});
+
+test('records: mergeBackup: a future time counts as now; a version-1 book matches by title+author and never overwrites', () => {
+  const local = [Object.assign({ id: 1 }, v2Book({ uid: 'a', notes: 'mine', modifiedAt: '2026-12-01T00:00:00.000Z' }))];
+  const future = records.mergeBackup(local, records.parseBackup(v2File([v2Book({ uid: 'a', notes: 'future', modifiedAt: '2099-01-01T00:00:00.000Z' })])), NOW, makeUid);
+  assert.strictEqual(future.puts[0].modifiedAt, NOW);
+  const v1 = records.mergeBackup(local, records.parseBackup(JSON.stringify([
+    { title: ' dune ', author: 'FRANK HERBERT', status: 'To Read', notes: 'from v1' },
+    { title: 'Emma', author: 'Jane Austen', status: 'Shelved' },
+  ])), NOW, makeUid);
+  assert.deepStrictEqual(v1.counts, { added: 1, updated: 0, removed: 0, unchanged: 1 });
+  assert.strictEqual(v1.puts[0].title, 'Emma');
+  assert.strictEqual(v1.puts[0].status, 'Unread');
+});
+
+test('records: mergeBackup matches a book with another uid by title+author, so copies from two devices do not double up', () => {
+  const local = [Object.assign({ id: 1 }, v2Book({ uid: 'phone', modifiedAt: '2026-12-01T00:00:00.000Z' }))];
+  const parsed = records.parseBackup(v2File([v2Book({ uid: 'mac', rating: 5, modifiedAt: '2026-12-02T00:00:00.000Z' })]));
+  const { puts, counts } = records.mergeBackup(local, parsed, NOW, makeUid);
+  assert.deepStrictEqual(counts, { added: 0, updated: 1, removed: 0, unchanged: 0 });
+  assert.deepStrictEqual([puts[0].id, puts[0].uid, puts[0].rating], [1, 'mac', 5]);
 });
 
 // ---------- rating.js ----------
@@ -228,12 +360,9 @@ test('rating: normalizeRating clamps to [1,5] and rounds, or returns null', () =
   assert.strictEqual(rating.normalizeRating('not a number'), null);
 });
 
-test('rating: buildStarsHtml renders filled/empty stars and empty string for no rating', () => {
-  assert.strictEqual(rating.buildStarsHtml(0), '');
-  const html = rating.buildStarsHtml(3);
-  assert.ok(html.includes('stars-yellow'));
-  assert.strictEqual((html.match(/★/g) || []).length, 3); // 3 filled stars
-  assert.strictEqual((html.match(/☆/g) || []).length, 2); // 2 empty stars
+test('rating: starGlyphs renders filled/empty stars and empty string for no rating', () => {
+  assert.strictEqual(rating.starGlyphs(0), '');
+  assert.strictEqual(rating.starGlyphs(3), '★★★☆☆');
 });
 
 // ---------- api.js (pure parsing/selection only - no network) ----------
@@ -255,6 +384,8 @@ test('api: parseOpenLibraryResults normalizes docs into match candidates, capped
   assert.strictEqual(results[0].author, 'Author One, Author Two');
   assert.strictEqual(results[0].category, 'Sci-Fi');
   assert.ok(results[0].coverUrl.includes('covers.openlibrary.org'));
+  assert.strictEqual(results[0].year, null);
+  assert.strictEqual(api.parseOpenLibraryResults([{ title: 'X', first_publish_year: 1969 }])[0].year, 1969);
 });
 
 test('api: isProbablyEnglish distinguishes English text from non-English/gibberish', () => {
@@ -295,6 +426,211 @@ test('logic: shouldShowAnnouncement hides only the announcement that was dismiss
   assert.strictEqual(logic.shouldShowAnnouncement(a, '2026-12-whats-coming'), false);
   assert.strictEqual(logic.shouldShowAnnouncement(a, 'an-older-one'), true);
   assert.strictEqual(logic.shouldShowAnnouncement(null, null), false);
+});
+
+test('logic: isHomeScreenApp is true from the Home Screen (iOS standalone or display-mode standalone), false in a tab', () => {
+  const media = (standalone) => (q) => ({ matches: standalone && q === '(display-mode: standalone)' });
+  assert.strictEqual(logic.isHomeScreenApp({ navigator: { standalone: true } }), true);
+  assert.strictEqual(logic.isHomeScreenApp({ navigator: {}, matchMedia: media(true) }), true);
+  assert.strictEqual(logic.isHomeScreenApp({ navigator: { standalone: false }, matchMedia: media(false) }), false);
+  assert.strictEqual(logic.isHomeScreenApp({ navigator: {} }), false, 'no matchMedia: a tab');
+});
+
+// ---------- sw.js (the service worker's rules) ----------
+
+test('sw: appFiles lists the page, styles, every script, manifest, icons and the CSV example, with the version\'s ?v=', () => {
+  const files = sw.appFiles('v1.7.2');
+  assert.strictEqual(files[0], './');
+  assert.ok(files.includes('style.css?v=1.7.2'));
+  ['logic', 'records', 'epubs', 'db', 'api', 'csv', 'rating', 'app', 'reader'].forEach((n) => assert.ok(files.includes(`js/${n}.js?v=1.7.2`), n));
+  assert.ok(files.includes('reader.html'));
+  ['view', 'epub', 'epubcfi', 'paginator', 'vendor/zip'].forEach((n) => assert.ok(files.includes(`js/foliate/${n}.js`), n + ', without ?v= as the modules import it'));
+  ['manifest.webmanifest', 'sample-import.csv', 'icons/icon-180.png', 'icons/icon-192.png', 'icons/icon-512.png'].forEach((f) => assert.ok(files.includes(f), f));
+});
+
+test('sw: cachesToDelete drops older versions\' caches, keeps this version, the covers and other sites\' caches', () => {
+  assert.deepStrictEqual(
+    sw.cachesToDelete(['mybooks-v1.7.1', 'mybooks-v1.7.2', 'mybooks-covers', 'something-else'], 'v1.7.2'),
+    ['mybooks-v1.7.1']
+  );
+});
+
+test('sw: routeFor: opening the app, its files, covers from other https sites, everything else to the network', () => {
+  const scope = 'https://example.github.io/mybooks-next/mybooks/';
+  const req = (url, extra) => Object.assign({ url, method: 'GET', mode: 'no-cors', destination: '' }, extra);
+  assert.strictEqual(sw.routeFor(req(scope + '?x=1', { mode: 'navigate' }), scope), 'page');
+  assert.strictEqual(sw.routeFor(req('https://example.github.io/mybooks-next/', { mode: 'navigate' }), scope), 'network', 'the landing page is not the app');
+  assert.strictEqual(sw.routeFor(req(scope + 'js/app.js?v=1.7.2', { destination: 'script' }), scope), 'app');
+  assert.strictEqual(sw.routeFor(req('https://covers.openlibrary.org/b/id/1-L.jpg', { destination: 'image' }), scope), 'cover');
+  assert.strictEqual(sw.routeFor(req('http://covers.example/1.jpg', { destination: 'image' }), scope), 'network', 'not https');
+  assert.strictEqual(sw.routeFor(req('https://openlibrary.org/search.json?title=Dune', { mode: 'cors' }), scope), 'network');
+  assert.strictEqual(sw.routeFor(req(scope + 'js/app.js', { method: 'POST' }), scope), 'network');
+  assert.strictEqual(sw.routeFor(req(scope + 'reader.html?book=3', { mode: 'navigate' }), scope), 'page');
+});
+
+test('sw: pageFor: the reader is answered with the reader page, anything else with the Library', () => {
+  const scope = 'https://example.github.io/mybooks-next/mybooks/';
+  assert.strictEqual(sw.pageFor(scope + 'reader.html?book=3'), 'reader.html');
+  assert.strictEqual(sw.pageFor(scope + '#book=3'), './');
+  assert.strictEqual(sw.pageFor(scope + 'index.html'), './');
+});
+
+// ---------- epubs.js ----------
+
+const HASH = 'a'.repeat(64);
+
+test('epubs: epubState is here only when this device holds the linked file', () => {
+  const book = { epubName: 'd.epub', epubSize: 1, epubHash: HASH };
+  assert.strictEqual(epubs.epubState(book, { bytes: new ArrayBuffer(4), hash: HASH }), 'here');
+  assert.strictEqual(epubs.epubState(book, { hasFile: true, hash: HASH }), 'here', 'an index entry (no file loaded) counts');
+  assert.strictEqual(epubs.epubState(book, { bytes: new ArrayBuffer(4), hash: 'b'.repeat(64) }), 'away', 'another file is not the linked one');
+  assert.strictEqual(epubs.epubState(book, { bytes: null, hash: HASH }), 'away', 'a position without its file');
+  assert.strictEqual(epubs.epubState(book, { blob: {}, hash: HASH }), 'away', 'a copy still holding a Blob is not counted until it is read');
+  assert.strictEqual(epubs.epubState(book, null), 'away');
+  assert.strictEqual(epubs.epubState({ epubHash: '' }, { bytes: new ArrayBuffer(4), hash: HASH }), 'none');
+});
+
+test('epubs: bookActions: Read Now opens the reader only with the EPUB here; Reading gets both on its page', () => {
+  const labels = (list) => list.map((a) => `${a.label}>${a.nextStatus || '-'}${a.opens ? ' opens' : ''}`);
+  assert.deepStrictEqual(labels(epubs.bookActions('Reading', true, 'page')), ['Read Now>- opens', 'Mark Read>Read']);
+  assert.deepStrictEqual(labels(epubs.bookActions('Reading', true, 'row')), ['Read Now>- opens']);
+  assert.deepStrictEqual(labels(epubs.bookActions('Reading', false, 'page')), ['Mark Read>Read']);
+  assert.deepStrictEqual(labels(epubs.bookActions('Next Up', true, 'row')), ['Read Now>Reading opens']);
+  assert.deepStrictEqual(labels(epubs.bookActions('Next Up', false, 'row')), ['Read Now>Reading']);
+  assert.deepStrictEqual(labels(epubs.bookActions('Unread', true, 'page')), ['Next Up>Next Up']);
+  ['Read', 'Wanted', 'To Read'].forEach((s) => assert.deepStrictEqual(epubs.bookActions(s, true, 'page'), [], s));
+});
+
+test('epubs: progress and foot lines, sizes', () => {
+  assert.strictEqual(epubs.progressLabel({ fraction: 0.423, chapter: 'Chapter 12' }), '42% · Chapter 12');
+  assert.strictEqual(epubs.progressLabel({ fraction: 1, chapter: '' }), '100%');
+  assert.strictEqual(epubs.progressLabel({ fraction: null }), '');
+  assert.strictEqual(epubs.progressLabel(null), '');
+  assert.strictEqual(epubs.footLabel('Chapter 1', 0.03), 'Chapter 1 · 3%');
+  assert.strictEqual(epubs.footLabel('', 0.5), '50%');
+  assert.deepStrictEqual([epubs.formatSize(740000), epubs.formatSize(8100000), epubs.formatSize(10)], ['740 KB', '8.1 MB', '1 KB']);
+});
+
+test('epubs: looksLikeEpub wants a zip whose first entry says application/epub+zip', () => {
+  const bytes = (text) => Uint8Array.from(Buffer.from(text, 'latin1'));
+  const epub = 'PK\u0003\u0004' + '\u0000'.repeat(26) + 'mimetypeapplication/epub+zip' + 'rest of the book';
+  assert.strictEqual(epubs.looksLikeEpub(bytes(epub)), true);
+  assert.strictEqual(epubs.looksLikeEpub(bytes(epub).buffer), true, 'an ArrayBuffer too');
+  assert.strictEqual(epubs.looksLikeEpub(bytes('PK\u0003\u0004' + '\u0000'.repeat(26) + 'mimetypeapplication/zip' + 'x'.repeat(30))), false, 'another kind of zip');
+  assert.strictEqual(epubs.looksLikeEpub(bytes('%PDF-1.7' + 'x'.repeat(80))), false);
+  assert.strictEqual(epubs.isLinkedFile({ epubHash: HASH }, HASH), true);
+  assert.strictEqual(epubs.isLinkedFile({ epubHash: '' }, ''), false);
+});
+
+test('epubs: reader settings: unknown values become defaults; font size steps stay in range', () => {
+  assert.deepStrictEqual(epubs.normalizeReaderSettings(null), epubs.READER_DEFAULTS);
+  const s = epubs.normalizeReaderSettings({ theme: 'dark', fontSize: 99, font: 'comic', columns: 'one' });
+  assert.deepStrictEqual([s.theme, s.fontSize, s.font, s.columns], ['dark', 18, 'book', 'one']);
+  assert.strictEqual(epubs.stepFontSize(18, 1), 20);
+  assert.strictEqual(epubs.stepFontSize(32, 1), 32);
+  assert.strictEqual(epubs.stepFontSize(14, -1), 14);
+});
+
+test('epubs: readerCss and readerLayout follow each setting', () => {
+  const css = (over) => epubs.readerCss(Object.assign({}, epubs.READER_DEFAULTS, over))[1];
+  assert.match(css({}), /font-size: 18px/);
+  assert.match(css({}), /background: #FBFAF7/);
+  assert.doesNotMatch(css({}), /font-family/, 'Book keeps the book\'s own fonts');
+  assert.match(css({ theme: 'dark' }), /background: #000000/);
+  assert.match(css({ font: 'sans' }), /font-family: -apple-system/);
+  assert.match(css({ spacing: 'loose' }), /line-height: 1.75/);
+  assert.match(css({ paragraphs: 'indented' }), /text-indent: 1.5em/);
+  assert.match(css({ paragraphs: 'spaced' }), /margin-bottom: 0.9em/);
+  assert.doesNotMatch(css({}), /text-indent/, 'Book\'s own paragraphs are left alone');
+  assert.match(css({ justify: 'off' }), /text-align: start/);
+  assert.match(epubs.readerCss({ theme: 'dark' })[0], /color-scheme: dark/);
+  assert.deepStrictEqual(epubs.readerLayout({ margins: 'wide', columns: 'one' }), { margin: '64px', gap: '10%', 'max-column-count': '1' });
+  assert.strictEqual(epubs.readerLayout({})['max-column-count'], '2');
+});
+
+test('records: the EPUB link is checked in backups and restored; a version-2 file without it still restores', () => {
+  const linked = v2Book({ epubName: 'dune.epub', epubSize: 1234, epubHash: HASH });
+  const parsed = records.parseBackup(v2File([linked]));
+  assert.deepStrictEqual([parsed.books[0].epubName, parsed.books[0].epubSize, parsed.books[0].epubHash], ['dune.epub', 1234, HASH]);
+  const plain = records.parseBackup(v2File([v2Book()]));
+  assert.deepStrictEqual([plain.books[0].epubName, plain.books[0].epubSize, plain.books[0].epubHash], ['', null, '']);
+  const refused = (book, pattern) => assert.throws(() => records.parseBackup(v2File([book])), (e) => e instanceof records.BackupError && pattern.test(e.message));
+  refused(v2Book({ epubName: 'd.epub', epubSize: 1, epubHash: 'nope' }), /EPUB fingerprint/);
+  refused(v2Book({ epubName: 'd.epub', epubSize: -1, epubHash: HASH }), /EPUB size/);
+  refused(v2Book({ epubName: '', epubSize: 1, epubHash: HASH }), /EPUB link is incomplete/);
+
+  const local = [Object.assign({ id: 1 }, v2Book({ modifiedAt: '2026-11-01T00:00:00.000Z' }))];
+  const { puts, counts } = records.mergeBackup(local, parsed, NOW, makeUid);
+  assert.strictEqual(counts.updated, 1, 'a link added on another device is a change');
+  assert.strictEqual(puts[0].epubHash, HASH);
+  assert.ok(records.sameContent(v2Book(), Object.assign(v2Book(), { epubName: '', epubSize: null, epubHash: '' })), 'a book stored before the link fields equals one with them empty');
+});
+
+// ---------- EPUB details, Match EPUBs, On this device, the reader's bar ----------
+
+test('epubs: bookDetailsFromEpub reads title, authors and description; a file without a title uses its name', () => {
+  const details = epubs.bookDetailsFromEpub({
+    title: { en: ' Pride and Prejudice ' },
+    author: [{ name: 'Jane Austen' }, { name: { fr: 'Anon' } }],
+    description: 'A novel  of manners.',
+  }, 'pg1342.epub');
+  assert.deepStrictEqual(details, { title: 'Pride and Prejudice', author: 'Jane Austen, Anon', synopsis: 'A novel of manners.' });
+  // foliate-js gives a single author as the contributor itself, not a list
+  assert.strictEqual(epubs.bookDetailsFromEpub({ title: 'Dune', author: { name: 'Frank Herbert' } }, 'd.epub').author, 'Frank Herbert');
+  assert.deepStrictEqual(epubs.bookDetailsFromEpub(null, 'Some Book.EPUB'), { title: 'Some Book', author: '', synopsis: '' });
+});
+
+test('epubs: findBookForEpub finds the book linking the file first, else the same title and author', () => {
+  const books = [
+    { id: 1, title: 'Dune', author: 'Frank Herbert', epubHash: '' },
+    { id: 2, title: 'Other', author: 'X', epubHash: 'abc' },
+  ];
+  assert.strictEqual(epubs.findBookForEpub(books, 'abc', 'Dune', 'Frank Herbert', records.makeDedupeKey).id, 2);
+  assert.strictEqual(epubs.findBookForEpub(books, 'zzz', ' dune ', 'FRANK HERBERT', records.makeDedupeKey).id, 1);
+  assert.strictEqual(epubs.findBookForEpub(books, 'zzz', 'Emma', 'Jane Austen', records.makeDedupeKey), null);
+});
+
+test('epubs: matchEpubs sorts files into Matched, Changed, No book yet and Missing', () => {
+  const book = (id, title, epubName, epubHash) => ({ id, title, epubName, epubSize: 1, epubHash });
+  const books = [
+    book(1, 'Dune', 'dune.epub', 'h-dune'),
+    book(2, 'Children of Time', 'cot.epub', 'h-cot-old'),
+    book(3, 'Neuromancer', 'neuro.epub', 'h-neuro'),
+    book(4, 'Foundation', 'found.epub', 'h-found'),
+    { id: 5, title: 'Paper', epubHash: '' },
+  ];
+  const index = new Map([[4, { hasFile: true, hash: 'h-found' }]]); // Foundation is here; Neuromancer isn't
+  const files = [
+    { name: 'dune-renamed.epub', hash: 'h-dune' },
+    { name: 'dune-copy.epub', hash: 'h-dune' }, // picked twice: counts once
+    { name: 'cot.epub', hash: 'h-cot-new' },
+    { name: 'accelerando.epub', hash: 'h-acc' },
+  ];
+  const r = epubs.matchEpubs(books, index, files);
+  assert.deepStrictEqual(r.matched.map((m) => [m.book.id, m.file.name]), [[1, 'dune-renamed.epub']], 'matched by fingerprint, not name');
+  assert.deepStrictEqual(r.changed.map((m) => [m.book.id, m.file.name]), [[2, 'cot.epub']]);
+  assert.deepStrictEqual(r.noBook.map((m) => m.file.name), ['accelerando.epub']);
+  assert.deepStrictEqual(r.missing.map((m) => m.book.id), [3], 'a copy already here isn\'t missing; a book with no link isn\'t either');
+});
+
+test('epubs: copiesOnDevice counts files kept here (not removed ones), sorted by title, with size and %', () => {
+  const books = [{ id: 1, title: 'Dune' }, { id: 2, title: 'Austen' }];
+  const index = new Map([
+    [1, { hasFile: true, size: 2400000, fraction: 1, name: 'dune.epub' }],
+    [2, { hasFile: true, size: 700000, fraction: null, name: 'pp.epub' }],
+    [3, { hasFile: false, size: 9, name: 'removed.epub' }],
+    [9, { hasFile: true, size: 100, name: 'orphan.epub' }],
+  ]);
+  const space = epubs.copiesOnDevice(books, index);
+  assert.strictEqual(space.count, 3);
+  assert.strictEqual(space.bytes, 3100100);
+  assert.deepStrictEqual(space.copies.map((c) => [c.title, c.percent]), [['Austen', null], ['Dune', 100], ['orphan.epub', null]]);
+});
+
+test('epubs: readerBarColour is the reader page\'s background for the theme', () => {
+  assert.strictEqual(epubs.readerBarColour({ theme: 'light' }), '#FBFAF7');
+  assert.strictEqual(epubs.readerBarColour({ theme: 'dark' }), '#000000');
+  assert.strictEqual(epubs.readerBarColour({}), '#FBFAF7', 'unset: the default theme');
 });
 
 console.log(`\n${pass} passed, ${fail} failed`);

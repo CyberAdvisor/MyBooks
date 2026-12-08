@@ -2,6 +2,9 @@
 node_modules/
 _site/
 .netlify/
+test-results/
+playwright-report/
+__pycache__/
 # Claude working files stay on the owner's Mac
 CLAUDE.md
 CLAUDE.local.md
