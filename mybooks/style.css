@@ -139,6 +139,11 @@ body {
 .row-title { font-size: 16px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .row-author { font-size: 13px; color: var(--secondary-label); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .row-meta { font-size: 12px; color: var(--muted-label); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* EPUB tag on a row's source line: filled when the file is here, outlined when linked but not here. */
+.epub-tag { display: inline-block; font-size: 11px; font-weight: 600; line-height: 16px; border-radius: 5px; padding: 0 5px; border: 1px solid transparent; }
+.row-source + .epub-tag { margin-left: 6px; }
+.epub-tag.here { color: var(--blue); background: var(--blue-tint); }
+.epub-tag.away { color: var(--secondary-label); border-color: #636366; }
 .row-action-btn {
   background: var(--blue-tint); color: var(--blue); border: none; border-radius: 14px;
   font-family: inherit; font-size: 13px; font-weight: 600; padding: 0 12px; height: 28px;

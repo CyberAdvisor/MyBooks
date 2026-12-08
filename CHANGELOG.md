@@ -1,5 +1,8 @@
 # Changelog
 
+## 1.10.19
+- Library rows show an **EPUB** tag on the source line when the book is linked to an EPUB file: filled blue when the file is on this device, outlined grey when it is linked but not here yet. Books with no EPUB have no tag.
+
 ## 1.10.18
 - A book whose EPUB is linked but not on this device now has **Read Now**, on its row and its page, as it does when the file is here. Read Now opens the file picker; pick the book's file and it is kept on this device and opens in the reader where you left off. Before, a Reading book in that state showed only Mark Read, and Read Now on a Next Up book moved it to Reading without opening anything.
 - A book with no EPUB is unchanged: Reading shows Mark Read.

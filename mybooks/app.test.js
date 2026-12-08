@@ -805,6 +805,31 @@ await test('Library rows: Reading with its EPUB here gets Read Now (opens the re
   assert.strictEqual((await window.db.getBook(withEpub)).status, 'Reading');
 });
 
+await test('rows: the EPUB tag is filled when the file is here, outlined when linked but not here, absent without an EPUB', async () => {
+  const window = await createApp();
+  const d = window.document;
+  const file = epubFile('pride.epub', 'linked');
+  const bytes = await file.arrayBuffer();
+  const hash = await window.epubs.fingerprint(bytes);
+  const linked = (title, source) => window.db.addBook(Object.assign(window.db.emptyBook(), {
+    title, author: 'Jane Austen', status: 'Unread', source, epubName: 'pride.epub', epubSize: file.size, epubHash: hash,
+  }));
+  const away = await linked('Away', 'Kindle');
+  const noSource = await linked('No source', '');
+  const plain = await window.db.addBook(Object.assign(window.db.emptyBook(), { title: 'Plain', author: 'A', status: 'Unread', source: 'Kindle' }));
+  await window.renderListView();
+  const meta = (id) => d.querySelector(`.row[data-book-id="${id}"] .row-meta`);
+  const tag = (id) => { const t = meta(id) && meta(id).querySelector('.epub-tag'); return t && `${t.className}|${t.textContent}`; };
+  assert.strictEqual(tag(away), 'epub-tag away|EPUB');
+  assert.strictEqual(meta(away).querySelector('.row-source').textContent, 'Kindle');
+  assert.strictEqual(tag(noSource), 'epub-tag away|EPUB', 'a linked book without a source gets the tag on a line of its own');
+  assert.strictEqual(meta(noSource).querySelector('.row-source'), null);
+  assert.strictEqual(tag(plain), null);
+  await window.db.attachEpub(away, bytes, { name: 'pride.epub', size: file.size, hash });
+  await window.renderListView();
+  assert.strictEqual(tag(away), 'epub-tag here|EPUB');
+});
+
 await test('linked but not on this device: Find… with the linked file brings it back; another file asks first', async () => {
   const window = await createApp();
   const d = window.document;
@@ -1040,6 +1065,7 @@ await test('rows: series and source lines only when set, stars when rated, and e
   assert.strictEqual(row('Next Up').querySelector('.row-series').textContent, 'Dune · #1');
   assert.strictEqual(row('Read').querySelector('.stars').textContent, '★★★★★');
   assert.deepStrictEqual(Array.from(d.querySelectorAll('.section-header .label')).map((x) => x.textContent), ['Reading', 'Next Up', 'Unread', 'Read', 'Wanted']);
+  assert.strictEqual(row('Reading').querySelector('.epub-tag'), null, 'no EPUB: no tag');
 
   row('Unread').querySelector('.row-action-btn').click();
   await wait();

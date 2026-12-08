@@ -21,7 +21,7 @@ if (logic.isFramed(window)) {
 
 // App version, shown in the bottom bar and in Settings › About. Bump it,
 // every ?v= in index.html and CHANGELOG.md together on every release.
-const APP_VERSION = 'v1.10.18';
+const APP_VERSION = 'v1.10.19';
 
 // The announcement shown at the top of the Library until dismissed. Give a
 // new announcement a new id so it shows again for people who dismissed the
@@ -332,9 +332,13 @@ function buildIndexRow(name, count, indexType, subtitle) {
   ]);
 }
 
+const EPUB_TAG_TITLE = { here: 'EPUB on this device', away: 'EPUB linked, not on this device' };
+
 /**
  * A book's Library row: cover, title, author, then series and source lines
- * only when set, its stars, its status action, and a chevron.
+ * only when set (the source line also carries the EPUB tag: filled when the
+ * file is here, outlined when it is linked but not here), its stars, its
+ * status action, and a chevron.
  */
 function buildBookRow(book) {
   const cover = el('div', { class: 'cover' });
@@ -347,7 +351,10 @@ function buildBookRow(book) {
       el('div', { class: 'row-title', text: book.title || 'Untitled' }),
       el('div', { class: 'row-author', text: book.author || 'Unknown author' }),
       book.series ? el('div', { class: 'row-meta row-series', text: book.series + (book.seriesNumber ? ` · #${book.seriesNumber}` : '') }) : null,
-      book.source ? el('div', { class: 'row-meta row-source', text: book.source }) : null,
+      book.source || where !== 'none' ? el('div', { class: 'row-meta' }, [
+        book.source ? el('span', { class: 'row-source', text: book.source }) : null,
+        where !== 'none' ? el('span', { class: `epub-tag ${where}`, text: 'EPUB', title: EPUB_TAG_TITLE[where] }) : null,
+      ]) : null,
     ]),
     book.rating ? starsElement(book.rating) : null,
     action ? el('button', {
