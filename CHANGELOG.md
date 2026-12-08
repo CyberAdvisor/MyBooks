@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.10.17
+- Settings › Sources and Categories: tap a value, then **Delete…** to remove it. Its books move to None or to another value you pick, and nothing else about them changes.
+- Sources have no built-in values any more: like categories, the list holds the sources your books use, and you add your own on a book's Edit screen. A new book starts with no source (it was Kindle).
+
 ## 1.10.16
 - Sync and Restore now merge each book field by field: when two devices change different fields of the same book (say, the status on one and the EPUB link on the other), both changes stay. Before, the device that changed the book last won the whole book, and the other change was lost. When both change the same field, the later change still wins.
 - Backups and the sync file now carry when each field changed (version 3). Older backups still restore, and an older synced library is read and upgraded. A device still on an older My Books asks to be updated before it syncs again.

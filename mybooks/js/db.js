@@ -154,7 +154,7 @@ function emptyBook() {
     author: '',
     status: 'Unread',
     synopsis: '',
-    source: 'Kindle', // where the book itself is (a value from the Source list)
+    source: '', // where the book itself is (a value from the Source list; none until chosen)
     category: '',
     series: '',
     seriesNumber: null,

@@ -4,7 +4,7 @@
  * without a connection, and keeps each cover image once it has been shown.
  *
  * - The app's files live in a cache named after the version
- *   (`mybooks-v1.10.16`); a new version fills its own cache, then waits until
+ *   (`mybooks-v1.10.17`); a new version fills its own cache, then waits until
  *   the app says "go" (Restart on the update bar). It never takes over by
  *   itself. Older version caches are deleted when it takes over.
  * - Covers (images from other https sites) live in `mybooks-covers`, which
@@ -26,7 +26,7 @@
  * The rules below are plain functions, exported for the Node tests.
  */
 
-const VERSION = 'v1.10.16';
+const VERSION = 'v1.10.17';
 const CACHE_PREFIX = 'mybooks-';
 const COVERS_CACHE = CACHE_PREFIX + 'covers';
 const SCRIPTS = ['logic', 'records', 'epubs', 'db', 'api', 'csv', 'rating', 'epubfile', 'sync', 'gist', 'syncrun', 'app', 'readertheme', 'reader', 'counting', 'goatcounter/count'];

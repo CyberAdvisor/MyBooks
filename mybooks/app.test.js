@@ -559,7 +559,7 @@ await test('editing and saving persists every field, including a pasted cover im
   let resizeCalls = 0;
   window.resizeImageToDataUrl = async () => { resizeCalls++; return `data:image/jpeg;base64,FAKE${resizeCalls}`; };
 
-  await window.db.addBook(Object.assign(window.db.emptyBook(), { title: 'Other', author: 'X', category: 'Fantasy' }));
+  await window.db.addBook(Object.assign(window.db.emptyBook(), { title: 'Other', author: 'X', category: 'Fantasy', source: 'Kobo' }));
   const id = await window.db.addBook(Object.assign(window.db.emptyBook(), { title: 'Draft', author: 'Someone' }));
   await window.openDetail(id);
   await window.enterEditMode();
@@ -660,7 +660,7 @@ await test('a cover address with quotes in it is quoted safely in every place it
   assert.strictEqual(d.getElementById('editCover').style.backgroundImage, expected);
 });
 
-await test('Source select: seeds plus the values books use, then "+ Add new source…", which adds and selects a value', async () => {
+await test('Source select: the values books use (no built-ins), then "+ Add new source…", which adds and selects a value', async () => {
   const window = await createApp();
   const d = window.document;
   await window.db.addBook(Object.assign(window.db.emptyBook(), { title: 'P', author: 'B', source: 'Paper' }));
@@ -668,7 +668,7 @@ await test('Source select: seeds plus the values books use, then "+ Add new sour
   await window.openDetail(id);
   await window.enterEditMode();
   const options = () => Array.from(d.getElementById('editSource').options).map((o) => o.textContent);
-  assert.deepStrictEqual(options(), ['—', 'Kindle', 'Kobo', 'Library', 'Paper', 'Yomu', '+ Add new source…']);
+  assert.deepStrictEqual(options(), ['—', 'Paper', '+ Add new source…']);
 
   window.prompt = () => 'audible';
   d.getElementById('editSource').value = '__add_new_source__';
@@ -1091,19 +1091,19 @@ await test('Settings: CSV import adds new books, skips ones already in the libra
   assert.ok(d.getElementById('sheetBody').textContent.includes('Dune — Frank Herbert'));
 });
 
-await test('Settings › Sources: seeds always listed, counts per value, and a rename to an existing name joins the two', async () => {
+await test('Settings › Sources: only the values books use, counts per value, a rename to an existing name joins the two, and Delete moves the books to None or another value', async () => {
   const window = await createApp();
   const d = window.document;
   await window.db.addBook(Object.assign(window.db.emptyBook(), { title: 'A', author: 'X', source: 'Paper' }));
   await window.db.addBook(Object.assign(window.db.emptyBook(), { title: 'B', author: 'Y', source: 'Paper' }));
   await window.db.addBook(Object.assign(window.db.emptyBook(), { title: 'C', author: 'Z', source: 'Kindle' }));
   await window.openSettings();
-  assert.strictEqual(d.getElementById('sourcesCount').textContent, '5');
+  assert.strictEqual(d.getElementById('sourcesCount').textContent, '2');
   assert.strictEqual(d.getElementById('categoriesCount').textContent, '0');
   d.getElementById('sourcesListBtn').click();
   await wait();
   const rows = () => Array.from(d.querySelectorAll('#listsContent .settings-row')).map((r) => r.textContent.replace('›', '').trim());
-  assert.deepStrictEqual(rows(), ['Kindle1 book', 'Kobo0 books', 'Library0 books', 'Paper2 books', 'Yomu0 books']);
+  assert.deepStrictEqual(rows(), ['Kindle1 book', 'Paper2 books']);
 
   d.querySelector('#listsContent .settings-row[data-value="Paper"]').click();
   assert.strictEqual(d.getElementById('sheetTitle').textContent, 'Rename “Paper”');
@@ -1112,7 +1112,28 @@ await test('Settings › Sources: seeds always listed, counts per value, and a r
   clickSheetButton(window, 'Rename');
   await wait(30);
   assert.deepStrictEqual((await window.db.getAllBooks()).map((b) => b.source), ['Kindle', 'Kindle', 'Kindle']);
-  assert.deepStrictEqual(rows(), ['Kindle3 books', 'Kobo0 books', 'Library0 books', 'Yomu0 books'], 'Paper is gone: no book uses it');
+  assert.deepStrictEqual(rows(), ['Kindle3 books'], 'Paper is gone: no book uses it');
+
+  // Delete… moves the books to another value, or to None.
+  await window.db.addBook(Object.assign(window.db.emptyBook(), { title: 'D', author: 'W', source: 'Kobo' }));
+  await window.renderListsView();
+  d.querySelector('#listsContent .settings-row[data-value="Kindle"]').click();
+  clickSheetButton(window, 'Delete…');
+  assert.strictEqual(d.getElementById('sheetTitle').textContent, 'Delete “Kindle”?');
+  const choices = () => Array.from(d.querySelectorAll('#sheetBody .choice-row')).map((r) => r.textContent.replace('✓', '').trim());
+  assert.deepStrictEqual(choices(), ['None', 'Kobo']);
+  d.querySelector('#sheetBody .choice-row[data-value="Kobo"]').click();
+  clickSheetButton(window, 'Delete and Move 3 Books');
+  await wait(30);
+  assert.deepStrictEqual((await window.db.getAllBooks()).map((b) => b.source).sort(), ['Kobo', 'Kobo', 'Kobo', 'Kobo']);
+  assert.deepStrictEqual(rows(), ['Kobo4 books']);
+  d.querySelector('#listsContent .settings-row[data-value="Kobo"]').click();
+  clickSheetButton(window, 'Delete…');
+  assert.deepStrictEqual(choices(), ['None']);
+  clickSheetButton(window, 'Delete and Move 4 Books');
+  await wait(30);
+  assert.deepStrictEqual((await window.db.getAllBooks()).map((b) => b.source), ['', '', '', '']);
+  assert.strictEqual(d.querySelector('#listsContent .match-note').textContent, 'None yet. Choose one for a book on its Edit screen.');
 });
 
 await test('Settings › Categories: a category no book uses disappears; rename changes every book', async () => {

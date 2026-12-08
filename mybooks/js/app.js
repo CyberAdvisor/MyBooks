@@ -21,7 +21,7 @@ if (logic.isFramed(window)) {
 
 // App version, shown in the bottom bar and in Settings › About. Bump it,
 // every ?v= in index.html and CHANGELOG.md together on every release.
-const APP_VERSION = 'v1.10.16';
+const APP_VERSION = 'v1.10.17';
 
 // The announcement shown at the top of the Library until dismissed. Give a
 // new announcement a new id so it shows again for people who dismissed the
@@ -46,14 +46,13 @@ const HOME_SCREEN_HINT = 'Have a library in Safari? The Home Screen app keeps it
 const RATING_OPTIONS = [1, 2, 3, 4, 5];
 const STATUS_OPTIONS = logic.STATUS_ORDER;
 // Sources always offered and listed, whether or not a book uses them.
-const SOURCE_SEEDS = ['Library', 'Kobo', 'Kindle', 'Yomu'];
 // Sentinel option values for "+ Add new…" in the Edit screen's selects -
 // never a real name, so they can't collide.
 const ADD_NEW_VALUE = { category: '__add_new_category__', source: '__add_new_source__' };
 const LIST_FIELDS = {
   source: {
-    title: 'Sources', seeds: SOURCE_SEEDS, selectId: 'editSource', prompt: 'New source name:', addLabel: '+ Add new source…',
-    note: 'Library, Kobo, Kindle and Yomu are always listed. A source you add stays while any book uses it.',
+    title: 'Sources', seeds: [], selectId: 'editSource', prompt: 'New source name:', addLabel: '+ Add new source…',
+    note: 'A source stays while any book uses it.',
   },
   category: {
     title: 'Categories', seeds: [], selectId: 'editCategory', prompt: 'New category name:', addLabel: '+ Add new category…',
@@ -985,7 +984,7 @@ function showAttachedSheet(book) {
 
 async function openSettings() {
   const allBooks = await db.getAllBooks();
-  $('sourcesCount').textContent = String(logic.buildValueList(allBooks, 'source', SOURCE_SEEDS).length);
+  $('sourcesCount').textContent = String(logic.buildValueList(allBooks, 'source', []).length);
   $('categoriesCount').textContent = String(logic.buildValueList(allBooks, 'category', []).length);
   const space = epubs.copiesOnDevice(allBooks, await db.getEpubIndex());
   $('deviceSummary').textContent = space.count ? `${space.count} · ${epubs.formatSize(space.bytes)}` : 'None';
@@ -1312,6 +1311,48 @@ function openRenameSheet(field, name, count, allNames) {
         onClick: async () => {
           const target = logic.canonicalValue(allNames.filter((n) => n !== name), input.value);
           if (!target || target === name) return;
+          await db.renameValue(field, name, target);
+          await renderListsView();
+        },
+      },
+      { label: 'Delete…', destructive: true, onClick: () => openDeleteValueSheet(field, name, count, allNames) },
+      { label: 'Cancel', secondary: true },
+    ],
+  });
+}
+
+/**
+ * Delete a source or category: its books move to None (the field left
+ * empty) or to another value in the list, and the value leaves the list.
+ */
+function openDeleteValueSheet(field, name, count, allNames) {
+  let target = '';
+  const options = [''].concat(allNames.filter((n) => n !== name));
+  const rows = options.map((value) => el('button', {
+    class: 'settings-row choice-row', 'data-value': value,
+    onclick: () => { target = value; mark(); },
+  }, [
+    el('span', { class: 'settings-label', text: value || 'None' }),
+    el('span', { class: 'choice-check', text: '✓', 'aria-hidden': 'true' }),
+  ]));
+  const mark = () => rows.forEach((r) => {
+    const on = r.dataset.value === target;
+    r.classList.toggle('chosen', on);
+    r.setAttribute('aria-pressed', String(on));
+  });
+  mark();
+  showSheet({
+    title: `Delete “${name}”?`,
+    body: [
+      el('p', { text: `Move its ${plural(count, 'book')} to:` }),
+      el('div', { class: 'field-group choice-group' }, rows),
+      el('p', { class: 'sheet-note', text: `“${name}” leaves the list. The books stay; only their ${field === 'source' ? 'source' : 'category'} changes.` }),
+    ],
+    buttons: [
+      {
+        label: `Delete and Move ${plural(count, 'Book')}`,
+        destructive: true,
+        onClick: async () => {
           await db.renameValue(field, name, target);
           await renderListsView();
         },
