@@ -1,7 +1,7 @@
 /**
  * logic.test.js
  * Plain Node unit tests for the pure, DOM/fetch-free modules: logic.js,
- * records.js, epubs.js (its page clean-up needs a DOM: app.test.js), csv.js, rating.js, the service worker's rules (sw.js), and the parsing/selection functions in api.js (the
+ * records.js, epubs.js (its page clean-up needs a DOM: app.test.js), csv.js, rating.js, sync.js (with Node's Web Crypto), the service worker's rules (sw.js), and the parsing/selection functions in api.js (the
  * functions in api.js that hit the network are exercised separately, as
  * part of the user flows in app.test.js, with fetch mocked out).
  *
@@ -16,6 +16,7 @@ const api = require('./js/api.js');
 const records = require('./js/records.js');
 const epubs = require('./js/epubs.js');
 const sw = require('./sw.js');
+const sync = require('./js/sync.js');
 
 let pass = 0, fail = 0;
 function test(label, fn) {
@@ -28,6 +29,13 @@ function test(label, fn) {
     console.log('FAIL -', label);
     console.log('      ', e.message);
   }
+}
+
+// Tests of async rules run one after another, after the plain ones.
+let chain = Promise.resolve();
+function testAsync(label, fn) {
+  chain = chain.then(() => fn()).then(() => { pass++; console.log('PASS -', label); },
+    (e) => { fail++; console.log('FAIL -', label); console.log('      ', e.message); });
 }
 
 // ---------- logic.js ----------
@@ -339,6 +347,113 @@ test('records: mergeBackup matches a book with another uid by title+author, so c
   assert.deepStrictEqual([puts[0].id, puts[0].uid, puts[0].rating], [1, 'mac', 5]);
 });
 
+test('records: mergeBackup: the same book under two uids settles on the smaller one, whichever side is newer', () => {
+  const local = [Object.assign({ id: 1 }, v2Book({ uid: 'b-phone', notes: 'newer here', modifiedAt: '2026-12-05T00:00:00.000Z' }))];
+  const older = records.mergeBackup(local, records.parseBackup(v2File([v2Book({ uid: 'a-mac', modifiedAt: '2026-12-01T00:00:00.000Z' })])), NOW, makeUid);
+  assert.deepStrictEqual(older.counts, { added: 0, updated: 0, removed: 0, unchanged: 1 });
+  assert.deepStrictEqual([older.puts[0].id, older.puts[0].uid, older.puts[0].notes], [1, 'a-mac', 'newer here'], 'the content stays, the uid becomes the smaller');
+  const keep = records.mergeBackup([Object.assign({ id: 1 }, v2Book({ uid: 'a-mac' }))], records.parseBackup(v2File([v2Book({ uid: 'b-phone' })])), NOW, makeUid);
+  assert.deepStrictEqual(keep.puts, [], 'already the smaller uid: nothing to store');
+});
+
+test('records: mergeBackup: two changes at the same time settle on the same one on both sides', () => {
+  const t = '2026-12-04T00:00:00.000Z';
+  const a = v2Book({ uid: 'x', notes: 'from A', modifiedAt: t });
+  const b = v2Book({ uid: 'x', notes: 'from B', modifiedAt: t });
+  const onA = records.mergeBackup([Object.assign({ id: 1 }, a)], records.parseBackup(v2File([b])), NOW, makeUid);
+  const onB = records.mergeBackup([Object.assign({ id: 1 }, b)], records.parseBackup(v2File([a])), NOW, makeUid);
+  const notesA = onA.puts.length ? onA.puts[0].notes : a.notes;
+  const notesB = onB.puts.length ? onB.puts[0].notes : b.notes;
+  assert.strictEqual(notesA, notesB);
+});
+
+test('records: mergeBackup: the same content keeps the later change time; a book deleted on both sides keeps the later deletion', () => {
+  const local = [
+    Object.assign({ id: 1 }, v2Book({ uid: 's', modifiedAt: '2026-12-01T00:00:00.000Z' })),
+    { id: 2, uid: 'gone', deleted: true, deletedAt: '2026-12-01T00:00:00.000Z', modifiedAt: '2026-12-01T00:00:00.000Z' },
+  ];
+  const parsed = records.parseBackup(v2File([v2Book({ uid: 's', modifiedAt: '2026-12-03T00:00:00.000Z' })],
+    [{ uid: 'gone', deletedAt: '2026-12-02T00:00:00.000Z', modifiedAt: '2026-12-02T00:00:00.000Z' }]));
+  const { puts, counts } = records.mergeBackup(local, parsed, NOW, makeUid);
+  assert.deepStrictEqual(counts, { added: 0, updated: 0, removed: 0, unchanged: 1 });
+  assert.strictEqual(puts.find((r) => r.uid === 's').modifiedAt, '2026-12-03T00:00:00.000Z');
+  assert.deepStrictEqual(puts.find((r) => r.uid === 'gone'), { id: 2, uid: 'gone', deleted: true, deletedAt: '2026-12-02T00:00:00.000Z', modifiedAt: '2026-12-02T00:00:00.000Z' });
+});
+
+// ---------- sync.js ----------
+
+const syncLibrary = [
+  Object.assign({ id: 1 }, v2Book({ uid: 'u1', title: 'Dune', author: 'Frank Herbert', rating: 5 })),
+  { id: 2, uid: 'u2', deleted: true, deletedAt: '2026-12-02T00:00:00.000Z', modifiedAt: '2026-12-02T00:00:00.000Z' },
+];
+
+testAsync('sync: the file round trip: encrypted with the passphrase\'s key, opened and checked; the library key matches', async () => {
+  const salt = sync.newSalt();
+  const key = await sync.deriveKey('correct horse battery', salt);
+  const content = sync.buildContent(syncLibrary, NOW);
+  const text = await sync.seal(content, key, salt);
+  const env = JSON.parse(text);
+  assert.deepStrictEqual([env.format, env.v, env.kdf.iterations], ['mybooks-sync', 1, 600000]);
+  assert.ok(!text.includes('Dune'), 'nothing readable in the gist');
+  assert.deepStrictEqual(Array.from(sync.readEnvelope(text).salt), Array.from(salt));
+  const opened = await sync.openFile(text, key);
+  assert.strictEqual(opened.parsed.books[0].title, 'Dune');
+  assert.strictEqual(opened.parsed.deleted[0].uid, 'u2');
+  assert.strictEqual(opened.key, sync.libraryKey(content.books, content.deleted));
+  assert.notStrictEqual(JSON.parse(await sync.seal(content, key, salt)).iv, env.iv, 'a fresh IV for every write');
+});
+
+testAsync('sync: a wrong passphrase or a changed file doesn\'t open; a newer file is refused; a bad field names the book', async () => {
+  const salt = sync.newSalt();
+  const key = await sync.deriveKey('correct horse battery', salt);
+  const text = await sync.seal(sync.buildContent(syncLibrary, NOW), key, salt);
+  const kind = async (p) => { try { await p; return 'opened'; } catch (e) { return e.kind; } };
+  assert.strictEqual(await kind(sync.openFile(text, await sync.deriveKey('wrong passphrase', salt))), 'locked');
+  const env = JSON.parse(text);
+  const data = sync.fromBase64(env.data); data[5] ^= 1;
+  assert.strictEqual(await kind(sync.openFile(JSON.stringify(Object.assign({}, env, { data: sync.toBase64(data) })), key)), 'locked');
+  assert.strictEqual(await kind(sync.openFile(JSON.stringify(Object.assign({}, env, { v: 2 })), key)), 'newer');
+  assert.strictEqual(await kind(sync.openFile('{"hello":1}', key)), 'bad');
+  assert.throws(() => sync.parseContent({ version: 2, books: [], deleted: [] }), (e) => e.kind === 'newer');
+  assert.throws(() => sync.parseContent({ version: 1, books: [v2Book({ uid: 'q', title: 'Dune', rating: 7 })], deleted: [] }),
+    (e) => e.kind === 'bad' && /Book 1, “Dune”: Rating “7”/.test(e.message));
+});
+
+test('sync: libraryKey ignores order and sees any change', () => {
+  const c = sync.buildContent(syncLibrary, NOW);
+  assert.strictEqual(sync.libraryKey(c.books, c.deleted), sync.libraryKey(c.books.slice().reverse(), c.deleted.slice().reverse()));
+  const edited = c.books.map((b) => Object.assign({}, b, { notes: 'x' }));
+  assert.notStrictEqual(sync.libraryKey(c.books, c.deleted), sync.libraryKey(edited, c.deleted));
+});
+
+test('sync: cleanToken takes the token out of whatever was pasted', () => {
+  assert.strictEqual(sync.cleanToken('- ghp_AbC123xyz'), 'ghp_AbC123xyz', 'a list dash from Notes');
+  assert.strictEqual(sync.cleanToken('  ghp_AbC123xyz\n'), 'ghp_AbC123xyz');
+  assert.strictEqual(sync.cleanToken('token: github_pat_11AB_cd34'), 'github_pat_11AB_cd34');
+  assert.strictEqual(sync.cleanToken(' not a token '), 'not a token');
+});
+
+test('sync: passphrase rules, rate-limit waits, and the sync line for each state', () => {
+  assert.match(sync.passphraseProblem('short', 'short'), /at least 8/);
+  assert.match(sync.passphraseProblem('long enough', 'long enougH'), /don’t match/);
+  assert.strictEqual(sync.passphraseProblem('long enough', 'long enough'), '');
+  const h = (o) => new Headers(o);
+  const now = Date.parse(NOW);
+  assert.ok(sync.isRateLimited(429, h({})));
+  assert.ok(sync.isRateLimited(403, h({ 'x-ratelimit-remaining': '0' })));
+  assert.ok(!sync.isRateLimited(403, h({ 'x-ratelimit-remaining': '12' })), 'a plain 403 is a refusal, not a wait');
+  assert.strictEqual(sync.retryAt(h({ 'retry-after': '30' }), now), now + 30000);
+  assert.strictEqual(sync.retryAt(h({ 'x-ratelimit-remaining': '0', 'x-ratelimit-reset': String(now / 1000 + 600) }), now), now + 600000);
+  assert.strictEqual(sync.retryAt(h({}), now), now + 60000);
+  const line = (s) => sync.statusLine(Object.assign({ on: true, online: true, pausedUntil: 0 }, s), now);
+  assert.deepStrictEqual(sync.statusLine({ on: false }, now), { text: 'Sync off', tone: '', tap: 'setup', word: 'Off' });
+  assert.match(line({ lastSynced: NOW }).text, /^Synced /);
+  assert.strictEqual(line({ syncing: true }).text, 'Syncing…');
+  assert.strictEqual(line({ online: false }).text, 'Offline · will sync');
+  assert.match(line({ pausedUntil: now + 60000 }).text, /^Paused until /);
+  assert.deepStrictEqual([line({ problem: {} }).text, line({ problem: {} }).tone, line({ problem: {} }).tap], ['Sync stopped', 'error', 'open']);
+});
+
 // ---------- rating.js ----------
 
 test('rating: color tiers are 1-2 red, 3 yellow, 4-5 green, none for falsy', () => {
@@ -633,5 +748,7 @@ test('epubs: readerBarColour is the reader page\'s background for the theme', ()
   assert.strictEqual(epubs.readerBarColour({}), '#FBFAF7', 'unset: the default theme');
 });
 
-console.log(`\n${pass} passed, ${fail} failed`);
-process.exit(fail === 0 ? 0 : 1);
+chain.then(() => {
+  console.log(`\n${pass} passed, ${fail} failed`);
+  process.exit(fail === 0 ? 0 : 1);
+});

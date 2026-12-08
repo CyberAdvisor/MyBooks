@@ -14,6 +14,9 @@
  *   Copies once kept the file as a Blob (`blob`); Safari keeps a Blob in a
  *   separate file beside the database and can lose it, so they are
  *   converted to bytes (convertBlobCopies).
+ *
+ * Sync's settings live in a database of their own, `mybooks_sync` (see
+ * getSyncSettings below).
  */
 
 const DB_NAME = 'book_library';
@@ -24,9 +27,10 @@ const EPUB_STORE = 'epubs';
 let dbPromise = null;
 
 // Set by app.js: told when another tab's older connection holds up the
-// upgrade (blocked, then unblocked once it closes), and when a newer
-// version in another tab needs this connection closed (versionchange).
-const events = { blocked: () => {}, unblocked: () => {}, versionchange: () => {} };
+// upgrade (blocked, then unblocked once it closes), when a newer version in
+// another tab needs this connection closed (versionchange), and after every
+// change to the books (changed: sync then writes the change to the gist).
+const events = { blocked: () => {}, unblocked: () => {}, versionchange: () => {}, changed: () => {} };
 function setEventHandlers(handlers) {
   Object.assign(events, handlers);
 }
@@ -133,7 +137,10 @@ async function inTransaction(mode, work, storeName) {
   return new Promise((resolve, reject) => {
     const tx = db.transaction(names, mode);
     let result;
-    tx.oncomplete = () => resolve(result);
+    tx.oncomplete = () => {
+      resolve(result);
+      if (mode === 'readwrite' && names.includes(STORE_NAME)) events.changed();
+    };
     tx.onerror = () => reject(tx.error);
     tx.onabort = () => reject(tx.error || new Error('Transaction aborted'));
     work(tx.objectStore(names[0]), (value) => { result = value; }, tx);
@@ -357,12 +364,76 @@ async function saveReadingPosition(bookId, position) {
   }, EPUB_STORE);
 }
 
-/** Stores records as they are (Restore's merge result), all in one transaction. */
+/**
+ * Stores records as they are (Restore's and sync's merge result), all in
+ * one transaction. A book that becomes a tombstone loses its EPUB copy on
+ * this device, as when it is deleted here.
+ */
 async function putRecords(list) {
   if (!list.length) return undefined;
-  return inTransaction('readwrite', (store) => {
-    list.forEach((record) => store.put(record));
+  return inTransaction('readwrite', (store, done, tx) => {
+    list.forEach((record) => {
+      store.put(record);
+      if (records.isTombstone(record) && record.id !== undefined) tx.objectStore(EPUB_STORE).delete(record.id);
+    });
+  }, [STORE_NAME, EPUB_STORE]);
+}
+
+// ---------- Sync settings on this device ----------
+
+// A database of its own, so turning sync on changes nothing in the
+// library's database (no upgrade). It holds one record: the token, the
+// gist's id, its salt, the key (a non-extractable CryptoKey), the gist
+// version and library last seen, and when this device last synced. Never
+// in backups or in the sync file.
+const SYNC_DB = 'mybooks_sync';
+const SYNC_STORE = 'settings';
+const SYNC_KEY = 'sync';
+let syncDbPromise = null;
+
+function openSyncDB() {
+  if (syncDbPromise) return syncDbPromise;
+  syncDbPromise = new Promise((resolve, reject) => {
+    const request = indexedDB.open(SYNC_DB, 1);
+    request.onupgradeneeded = (e) => {
+      const sdb = e.target.result;
+      if (!sdb.objectStoreNames.contains(SYNC_STORE)) sdb.createObjectStore(SYNC_STORE);
+    };
+    request.onsuccess = (e) => {
+      const sdb = e.target.result;
+      sdb.onversionchange = () => { sdb.close(); syncDbPromise = null; };
+      resolve(sdb);
+    };
+    request.onerror = (e) => { syncDbPromise = null; reject(e.target.error); };
   });
+  return syncDbPromise;
+}
+
+async function syncRequest(mode, act) {
+  const sdb = await openSyncDB();
+  return new Promise((resolve, reject) => {
+    const tx = sdb.transaction(SYNC_STORE, mode);
+    let result;
+    tx.oncomplete = () => resolve(result);
+    tx.onerror = () => reject(tx.error);
+    tx.onabort = () => reject(tx.error || new Error('Transaction aborted'));
+    const req = act(tx.objectStore(SYNC_STORE));
+    req.onsuccess = () => { result = req.result; };
+  });
+}
+
+/** This device's sync settings, or null when sync is off here. */
+async function getSyncSettings() {
+  return (await syncRequest('readonly', (store) => store.get(SYNC_KEY))) || null;
+}
+
+async function saveSyncSettings(settings) {
+  await syncRequest('readwrite', (store) => store.put(settings, SYNC_KEY));
+}
+
+/** Turns sync off on this device: the token, key and gist id are forgotten. */
+async function clearSyncSettings() {
+  await syncRequest('readwrite', (store) => store.delete(SYNC_KEY));
 }
 
 /**
@@ -436,6 +507,9 @@ const dbExports = {
   convertBlobCopies,
   saveReadingPosition,
   putRecords,
+  getSyncSettings,
+  saveSyncSettings,
+  clearSyncSettings,
   renameValue,
   bulkAddBooks,
   makeDedupeKey,

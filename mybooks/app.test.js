@@ -18,7 +18,7 @@ const { IDBFactory, IDBKeyRange } = require('fake-indexeddb');
 
 const APP_DIR = __dirname;
 const HTML = fs.readFileSync(path.join(APP_DIR, 'index.html'), 'utf8');
-const JS_FILES = ['js/logic.js', 'js/records.js', 'js/epubs.js', 'js/db.js', 'js/api.js', 'js/csv.js', 'js/rating.js', 'js/epubfile.js', 'js/app.js'];
+const JS_FILES = ['js/logic.js', 'js/records.js', 'js/epubs.js', 'js/db.js', 'js/api.js', 'js/csv.js', 'js/rating.js', 'js/epubfile.js', 'js/sync.js', 'js/gist.js', 'js/app.js'];
 
 let pass = 0, fail = 0;
 const failures = [];
@@ -41,7 +41,13 @@ async function createApp(options = {}) {
   const { window } = dom;
   window.indexedDB = options.factory || new IDBFactory();
   window.IDBKeyRange = IDBKeyRange;
-  window.fetch = async (url) => { throw new Error('unexpected real fetch: ' + url); };
+  window.fetch = options.fetch || (async (url) => { throw new Error('unexpected real fetch: ' + url); });
+  // Node's Web Crypto and compression streams (sync encrypts and gzips its file).
+  Object.defineProperty(window, 'crypto', { value: require('crypto').webcrypto, configurable: true });
+  window.CompressionStream = CompressionStream;
+  window.DecompressionStream = DecompressionStream;
+  window.TextEncoder = TextEncoder;
+  window.TextDecoder = TextDecoder;
   // Node's Blob and File, which fake-indexeddb can store (jsdom's can't be cloned).
   window.Blob = Blob;
   window.File = File;
@@ -255,7 +261,7 @@ await test('pages carry a Content Security Policy and load nothing inline or fro
     assert.doesNotMatch(html, /\s(src|href)="https?:\/\/(?!openlibrary\.org|github\.com|ko-fi\.com|mybooks\.fyi)/, name + ': resource from another site');
   }
   const appCsp = HTML.match(/<meta http-equiv="Content-Security-Policy" content="([^"]+)"/)[1];
-  assert.match(appCsp, /connect-src 'self' https:\/\/openlibrary\.org;/, 'connect-src: the site and Open Library only');
+  assert.match(appCsp, /connect-src 'self' https:\/\/openlibrary\.org https:\/\/api\.github\.com https:\/\/gist\.githubusercontent\.com;/, 'connect-src: the site, Open Library and GitHub (sync) only');
   assert.doesNotMatch(HTML, /maximum-scale/, 'pinch-zoom stays on');
   assert.doesNotMatch(HTML, /(fill|stroke)="#/, 'colours come from style.css, not the markup');
   const appJs = fs.readFileSync(path.join(APP_DIR, 'js', 'app.js'), 'utf8');
@@ -1451,6 +1457,256 @@ await test('epubs.descriptionText turns an EPUB\'s HTML description into plain p
   const window = await createApp();
   const text = window.epubs.descriptionText('<p>First  <i>part</i>.</p><p>Second<br/>line &amp; more.</p>', window.DOMParser);
   assert.strictEqual(text, 'First part.\n\nSecond\nline & more.');
+});
+
+// ---------- Sync (Milestone 3) ----------
+
+const { fakeGitHub } = require('../e2e/fake-github.js');
+const PASS = 'correct horse battery';
+
+/** Waits until `cond()` is true (polling), or fails after `ms`. */
+async function waitFor(cond, ms = 4000) {
+  const end = Date.now() + ms;
+  while (!(await cond())) {
+    if (Date.now() > end) throw new Error('timed out waiting');
+    await wait(15);
+  }
+}
+
+/** A "device": the app with its own library, talking to the shared fake GitHub; changes sync after 20 ms. */
+async function device(gh) {
+  const window = await createApp({ fetch: gh.fetch });
+  window.syncTiming.delayMs = 20;
+  return window;
+}
+
+const addBook = (window, title, author) => window.db.addBook(Object.assign(window.db.emptyBook(), { title, author }));
+const titles = async (window) => (await window.db.getAllBooks()).map((b) => b.title).sort();
+const syncLine = (window) => window.document.getElementById('syncLineText').textContent;
+const isActive = (window, id) => window.document.getElementById(id).classList.contains('active');
+
+/** Settings › Set Up Sync…, fills the form and taps Turn On Sync; waits until it's done. */
+async function setUpSync(window, token, pass, again) {
+  const d = window.document;
+  d.getElementById('navSettings').click();
+  await wait();
+  d.getElementById('syncSetupRow').click();
+  d.getElementById('syncTokenInput').value = token;
+  d.getElementById('syncPassInput').value = pass;
+  d.getElementById('syncPassAgainInput').value = again === undefined ? pass : again;
+  d.getElementById('syncTurnOnBtn').click();
+  await wait(5);
+  await waitFor(() => !d.getElementById('syncTurnOnBtn').disabled);
+  await wait(30);
+}
+
+/** Sync Now (the Sync screen's button), then waits for it to finish. */
+async function syncNow(window) {
+  window.document.getElementById('syncNowBtn').click();
+  await wait(5);
+  await waitFor(() => syncLine(window) !== 'Syncing…');
+  await wait(20);
+}
+
+await test('sync off: the bottom bar says Sync off and opens Set Up Sync; Settings offers Set Up Sync…', async () => {
+  const window = await device(fakeGitHub());
+  const d = window.document;
+  assert.strictEqual(syncLine(window), 'Sync off');
+  d.getElementById('syncLine').click();
+  assert.ok(isActive(window, 'syncSetupView'));
+  d.getElementById('navSettings').click();
+  await wait();
+  assert.strictEqual(d.getElementById('syncSetupRow').hidden, false);
+  assert.strictEqual(d.getElementById('syncOpenRow').hidden, true);
+});
+
+await test('Set Up Sync checks the form: a token, a passphrase of 8 characters typed twice the same, a token with the gist scope', async () => {
+  const gh = fakeGitHub();
+  const window = await device(gh);
+  const error = () => window.document.getElementById('syncSetupError');
+  const field = window.document.getElementById('syncTokenInput');
+  assert.strictEqual(field.type, 'text', 'not a password field: Safari fills saved passwords into those');
+  assert.deepStrictEqual([field.autocomplete, field.getAttribute('autocapitalize'), field.getAttribute('autocorrect')], ['off', 'off', 'off']);
+  assert.ok(field.hasAttribute('data-1p-ignore') && field.getAttribute('data-lpignore') === 'true', 'password managers are asked to leave it alone');
+  await setUpSync(window, '', PASS);
+  assert.strictEqual(error().textContent, 'Enter your GitHub token.');
+  await setUpSync(window, gh.token, 'short');
+  assert.match(error().textContent, /at least 8 characters/);
+  await setUpSync(window, gh.token, PASS, PASS + '!');
+  assert.match(error().textContent, /don’t match/);
+  gh.scopes = 'repo';
+  await setUpSync(window, gh.token, PASS);
+  assert.match(error().textContent, /doesn’t have the gist scope/);
+  gh.scopes = 'gist';
+  await setUpSync(window, 'ghp_wrong', PASS);
+  assert.match(error().textContent, /didn’t accept the token/);
+  assert.strictEqual(gh.gists.size, 0, 'no gist made');
+  assert.strictEqual(syncLine(window), 'Sync off');
+});
+
+await test('the first device makes one secret gist holding its library, encrypted; the bottom bar then says Synced', async () => {
+  const gh = fakeGitHub();
+  const window = await device(gh);
+  await addBook(window, 'Dune', 'Frank Herbert');
+  await setUpSync(window, '- ' + gh.token + '\n', PASS); // pasted from a list in Notes
+  assert.strictEqual(gh.gists.size, 1);
+  const g = Array.from(gh.gists.values())[0];
+  assert.deepStrictEqual([g.name, g.public, g.description], ['mybooks-sync.json', false, 'My Books sync (encrypted)']);
+  assert.ok(!g.content.includes('Dune'), 'the gist holds nothing readable');
+  assert.ok(isActive(window, 'syncView'), 'the Sync screen opens');
+  assert.match(syncLine(window), /^Synced /);
+  assert.strictEqual(window.document.getElementById('syncStatusValue').textContent, 'On');
+  const stored = await window.db.getSyncSettings();
+  assert.strictEqual(stored.key.extractable, false, 'the key can\'t be read back out');
+  assert.ok(!('passphrase' in stored), 'the passphrase itself isn\'t kept');
+});
+
+await test('a second device finds the gist, says what changed, and both end up with both libraries', async () => {
+  const gh = fakeGitHub();
+  const a = await device(gh);
+  await addBook(a, 'Dune', 'Frank Herbert');
+  await addBook(a, 'Emma', 'Jane Austen');
+  await setUpSync(a, gh.token, PASS);
+  const b = await device(gh);
+  await addBook(b, 'Emma', 'Jane Austen'); // the same book, added on both
+  await addBook(b, 'Hyperion', 'Dan Simmons');
+  await setUpSync(b, gh.token, PASS);
+  assert.strictEqual(gh.gists.size, 1, 'no second gist');
+  const d = b.document;
+  assert.strictEqual(d.getElementById('sheetTitle').textContent, 'Sync is on');
+  assert.deepStrictEqual(Array.from(d.querySelectorAll('.sheet-count-value')).map((n) => n.textContent), ['1', '0', '0', '1']);
+  assert.deepStrictEqual(await titles(b), ['Dune', 'Emma', 'Hyperion']);
+  await syncNow(a);
+  assert.deepStrictEqual(await titles(a), ['Dune', 'Emma', 'Hyperion']);
+  const uids = async (w) => (await w.db.getAllBooks()).map((x) => x.uid).sort().join();
+  assert.strictEqual(await uids(a), await uids(b), 'the same book has one id on both devices');
+  const writes = gh.calls.filter((c) => c.startsWith('PATCH')).length;
+  await syncNow(a);
+  await syncNow(b);
+  assert.strictEqual(gh.calls.filter((c) => c.startsWith('PATCH')).length, writes, 'nothing to write once they match');
+});
+
+await test('a wrong passphrase on the second device says so and changes nothing', async () => {
+  const gh = fakeGitHub();
+  const a = await device(gh);
+  await addBook(a, 'Dune', 'Frank Herbert');
+  await setUpSync(a, gh.token, PASS);
+  const b = await device(gh);
+  await addBook(b, 'Emma', 'Jane Austen');
+  await setUpSync(b, gh.token, 'another passphrase');
+  assert.strictEqual(b.document.getElementById('sheetTitle').textContent, 'This passphrase doesn’t open your library');
+  assert.deepStrictEqual(await titles(b), ['Emma']);
+  assert.strictEqual(await b.db.getSyncSettings(), null);
+  assert.strictEqual(syncLine(b), 'Sync off');
+});
+
+await test('a change syncs on its own; a deletion on one device removes the book and its EPUB copy on the other', async () => {
+  const gh = fakeGitHub();
+  const a = await device(gh);
+  await setUpSync(a, gh.token, PASS);
+  const b = await device(gh);
+  await setUpSync(b, gh.token, PASS);
+  const id = await addBook(a, 'Dune', 'Frank Herbert');
+  await waitFor(async () => (await syncNow(b), (await titles(b)).includes('Dune')));
+  const onB = (await b.db.getAllBooks()).find((x) => x.title === 'Dune');
+  await b.db.attachEpub(onB.id, new Uint8Array([1, 2, 3]).buffer, { name: 'dune.epub', size: 3, hash: 'a'.repeat(64) });
+  await waitFor(async () => (await syncNow(a), Boolean((await a.db.getBook(id)).epubName)));
+  await a.db.deleteBook(id);
+  await waitFor(async () => (await syncNow(b), !(await titles(b)).includes('Dune')));
+  assert.strictEqual(await b.db.getEpub(onB.id), null, 'the EPUB copy went with the book');
+});
+
+await test('offline: changes wait, the bottom bar says so, and they sync once GitHub can be reached', async () => {
+  const gh = fakeGitHub();
+  const a = await device(gh);
+  await setUpSync(a, gh.token, PASS);
+  gh.down = true;
+  await addBook(a, 'Dune', 'Frank Herbert');
+  await waitFor(() => syncLine(a) === 'Offline · will sync');
+  gh.down = false;
+  a.dispatchEvent(new a.Event('online'));
+  await waitFor(() => /^Synced /.test(syncLine(a)));
+  const b = await device(gh);
+  await setUpSync(b, gh.token, PASS);
+  assert.deepStrictEqual(await titles(b), ['Dune']);
+});
+
+await test('a refused token stops sync with "GitHub didn’t accept the token"; Replace Token… with a good one carries on', async () => {
+  const gh = fakeGitHub();
+  const a = await device(gh);
+  await setUpSync(a, gh.token, PASS);
+  gh.token = 'ghp_new';
+  await syncNow(a);
+  const d = a.document;
+  assert.strictEqual(d.getElementById('sheetTitle').textContent, 'GitHub didn’t accept the token');
+  assert.strictEqual(syncLine(a), 'Sync stopped');
+  assert.ok(d.getElementById('syncLine').classList.contains('error'));
+  clickSheetButton(a, 'Replace Token…');
+  d.querySelector('#sheetBody input').value = 'ghp_new';
+  clickSheetButton(a, 'Replace');
+  await waitFor(() => /^Synced /.test(syncLine(a)));
+  assert.strictEqual((await a.db.getSyncSettings()).token, 'ghp_new');
+});
+
+await test('a synced file that fails the checks is never applied or written over; one from a newer My Books asks to update', async () => {
+  const gh = fakeGitHub();
+  const a = await device(gh);
+  await addBook(a, 'Dune', 'Frank Herbert');
+  await setUpSync(a, gh.token, PASS);
+  const g = Array.from(gh.gists.values())[0];
+  const s = await a.db.getSyncSettings();
+  const put = async (content) => {
+    g.content = await a.sync.seal(content, s.key, a.sync.fromBase64(s.salt));
+    g.version = 'v-other-' + Math.random();
+  };
+  const book = { uid: 'z', title: 'Dune', author: 'Frank Herbert', status: 'Read', rating: 7, modifiedAt: '2026-12-08T00:00:00.000Z' };
+  await put({ version: 1, savedAt: '2026-12-08T00:00:00.000Z', books: [book], deleted: [] });
+  const badText = g.content;
+  await syncNow(a);
+  assert.strictEqual(a.document.getElementById('sheetTitle').textContent, 'Your synced library can’t be read');
+  assert.match(a.document.getElementById('sheetBody').textContent, /Book 1, “Dune”: Rating “7” isn't 1 to 5 stars/);
+  assert.strictEqual(g.content, badText, 'the file wasn\'t written over');
+  assert.strictEqual((await a.db.getAllBooks())[0].status, 'Unread', 'nothing on the device changed');
+  assert.strictEqual(syncLine(a), 'Sync stopped');
+  await put({ version: 2, savedAt: '2026-12-08T00:00:00.000Z', books: [], deleted: [] });
+  await syncNow(a);
+  assert.strictEqual(a.document.getElementById('sheetTitle').textContent, 'Update My Books to keep syncing');
+});
+
+await test('rate limit: sync pauses until GitHub\'s reset time', async () => {
+  const gh = fakeGitHub();
+  const a = await device(gh);
+  await setUpSync(a, gh.token, PASS);
+  gh.rateLimited = true;
+  await syncNow(a);
+  assert.match(syncLine(a), /^Paused until /);
+});
+
+await test('a sync file too large for the API\'s answer is read from its raw address', async () => {
+  const gh = fakeGitHub();
+  const a = await device(gh);
+  await addBook(a, 'Dune', 'Frank Herbert');
+  await setUpSync(a, gh.token, PASS);
+  gh.truncate = true;
+  const b = await device(gh);
+  await setUpSync(b, gh.token, PASS);
+  assert.deepStrictEqual(await titles(b), ['Dune']);
+  assert.ok(gh.calls.some((c) => c.startsWith('GET https://gist.githubusercontent.com/')));
+});
+
+await test('Turn Off Sync… keeps the library and the gist; the bottom bar says Sync off', async () => {
+  const gh = fakeGitHub();
+  const a = await device(gh);
+  await addBook(a, 'Dune', 'Frank Herbert');
+  await setUpSync(a, gh.token, PASS);
+  a.document.getElementById('turnOffSyncRow').click();
+  assert.strictEqual(a.document.getElementById('sheetTitle').textContent, 'Turn off sync on this device?');
+  clickSheetButton(a, 'Turn Off Sync');
+  await waitFor(() => syncLine(a) === 'Sync off');
+  assert.strictEqual(await a.db.getSyncSettings(), null);
+  assert.deepStrictEqual(await titles(a), ['Dune']);
+  assert.strictEqual(gh.gists.size, 1);
+  assert.ok(isActive(a, 'settingsView'));
 });
 
 console.log(`\n${pass} passed, ${fail} failed`);

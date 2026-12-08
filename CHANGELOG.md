@@ -1,5 +1,18 @@
 # Changelog
 
+## 1.10.2
+- Set Up Sync and Replace Token… take the GitHub token out of whatever you paste, so a dash, a space or a line break pasted along with it no longer makes GitHub refuse it. Password managers are asked to leave the token field alone.
+
+## 1.10.1
+- The GitHub token field in Set Up Sync and Replace Token… now shows what you paste. In Safari on iPhone it was a hidden password field, and Safari could fill a saved password into it, so GitHub refused the token.
+
+## 1.10.0
+- Sync between your devices, if you want it. Settings › Set Up Sync… keeps your library in a secret gist in your own GitHub account, using a GitHub token (a classic token with only the gist scope) and a passphrase. The library is encrypted with your passphrase before it leaves the device. EPUB files aren't synced.
+- Setting up a second device with the same token and passphrase joins the two libraries and shows what changed. The same book added on both devices becomes one book.
+- After that, My Books syncs when it opens, when you come back to it, and a few seconds after each change. Changes made offline wait until you're back online. The line under the version says when it last synced; tap it to sync now.
+- If sync stops (the token was refused, the synced file can't be read, or another device has a newer My Books), the line says Sync stopped and Settings › Sync says why. Nothing on the device changes, and the synced file isn't written over. Replace Token… takes a new token; Turn Off Sync… keeps your library on the device and the gist in your account.
+- A book deleted by a Restore (or by sync) now also loses its EPUB copy on this device, as when you delete it yourself.
+
 ## 1.9.1
 - EPUBs kept on this device are now stored in a way Safari keeps reliably. On iPhone, Safari could lose a stored EPUB, and the reader then said "This EPUB couldn't be opened". Existing copies are converted the first time this version opens. A copy Safari had already lost shows Not on this device, with Find… to bring the file back, and your place in the book is kept.
 

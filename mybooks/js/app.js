@@ -1,8 +1,8 @@
 /**
  * app.js
  * DOM-facing application controller. Wires together db.js, records.js,
- * epubs.js, epubfile.js, api.js, csv.js, rating.js and logic.js to render
- * the screens and handle what the user does.
+ * epubs.js, epubfile.js, api.js, csv.js, rating.js, logic.js, sync.js and
+ * gist.js to render the screens and handle what the user does.
  *
  * This file holds no business rules of its own beyond DOM wiring: filtering,
  * grouping, statuses, record stamps, backups and merging live in the modules
@@ -21,7 +21,7 @@ if (logic.isFramed(window)) {
 
 // App version, shown in the bottom bar and in Settings › About. Bump it,
 // every ?v= in index.html and CHANGELOG.md together on every release.
-const APP_VERSION = 'v1.9.1';
+const APP_VERSION = 'v1.10.2';
 
 // The announcement shown at the top of the Library until dismissed. Give a
 // new announcement a new id so it shows again for people who dismissed the
@@ -84,7 +84,7 @@ const state = {
 
 /**
  * Builds an element. props: class, text (text content), and any property or
- * attribute (data-*, aria-*, for, type…). children: elements or strings
+ * attribute (data-*, aria-*, for, role, autocapitalize, autocorrect, type…). children: elements or strings
  * (added as text). Nothing is ever parsed as HTML.
  */
 function el(tag, props, children) {
@@ -93,7 +93,7 @@ function el(tag, props, children) {
     if (value === undefined || value === null || value === false) return;
     if (key === 'class') node.className = value;
     else if (key === 'text') node.textContent = value;
-    else if (key.startsWith('data-') || key.startsWith('aria-') || key === 'for' || key === 'role') node.setAttribute(key, value);
+    else if (key.startsWith('data-') || key.startsWith('aria-') || ['for', 'role', 'autocapitalize', 'autocorrect'].includes(key)) node.setAttribute(key, value);
     else node[key] = value;
   });
   (children || []).forEach((child) => {
@@ -160,7 +160,7 @@ function showSheet({ title, body, buttons }) {
   $('sheetTitle').textContent = title;
   fill($('sheetBody'), body || []);
   fill($('sheetButtons'), (buttons || []).map((b) => el('button', {
-    class: 'sheet-btn' + (b.secondary ? ' secondary' : ''),
+    class: 'sheet-btn' + (b.secondary ? ' secondary' : '') + (b.destructive ? ' destructive' : ''),
     text: b.label,
     onclick: () => { if (!b.keepOpen) hideSheet(); if (b.onClick) b.onClick(); },
   })));
@@ -175,7 +175,7 @@ function hideSheet() {
 
 // ---------- View switching ----------
 
-const SETTINGS_VIEWS = ['settingsView', 'listsView', 'csvHelpView', 'matchView', 'deviceView'];
+const SETTINGS_VIEWS = ['settingsView', 'listsView', 'csvHelpView', 'matchView', 'deviceView', 'syncSetupView', 'syncView'];
 
 function showView(viewId) {
   document.querySelectorAll('.view').forEach((v) => v.classList.toggle('active', v.id === viewId));
@@ -987,6 +987,7 @@ async function openSettings() {
   $('categoriesCount').textContent = String(logic.buildValueList(allBooks, 'category', []).length);
   const space = epubs.copiesOnDevice(allBooks, await db.getEpubIndex());
   $('deviceSummary').textContent = space.count ? `${space.count} · ${epubs.formatSize(space.bytes)}` : 'None';
+  renderSyncSettingsGroup();
   showView('settingsView');
 }
 
@@ -1262,22 +1263,392 @@ async function handleRestoreFile(event) {
 
   const { puts, counts } = records.mergeBackup(await db.getAllRecords(), parsed, new Date().toISOString(), () => records.newUid());
   await db.putRecords(puts);
+  showSheet({
+    title: 'Restore complete',
+    body: [countsRow(counts), el('p', { class: 'sheet-note', text: 'Newer changes win; a book deleted on this device stays deleted.' })],
+    buttons: [{ label: 'Done' }],
+  });
+  renderListView();
+}
+
+/** Added / Updated / Removed / Unchanged, as Restore and Turn On Sync show them. */
+function countsRow(counts) {
   const count = (value, label) => el('div', {}, [
     el('div', { class: 'sheet-count-value', text: String(value) }),
     el('div', { class: 'sheet-count-label', text: label }),
   ]);
-  showSheet({
-    title: 'Restore complete',
-    body: [
-      el('div', { class: 'sheet-counts' }, [
-        count(counts.added, 'Added'), count(counts.updated, 'Updated'),
-        count(counts.removed, 'Removed'), count(counts.unchanged, 'Unchanged'),
-      ]),
-      el('p', { class: 'sheet-note', text: 'Newer changes win; a book deleted on this device stays deleted.' }),
-    ],
-    buttons: [{ label: 'Done' }],
+  return el('div', { class: 'sheet-counts' }, [
+    count(counts.added, 'Added'), count(counts.updated, 'Updated'),
+    count(counts.removed, 'Removed'), count(counts.unchanged, 'Unchanged'),
+  ]);
+}
+
+// ---------- Sync (Settings › Sync and the bottom bar's sync line) ----------
+
+// A change is synced this long after the last one; coming back to the front
+// syncs at most once a minute. (A var, so the tests can shorten the wait
+// through window.syncTiming.)
+var syncTiming = { delayMs: 5000, frontMs: 60 * 1000 }; // eslint-disable-line no-var
+const syncState = {
+  settings: null,   // this device's sync settings (db.getSyncSettings), or null when off
+  syncing: false,
+  again: false,     // a change came in during a sync: sync once more after it
+  applying: false,  // the library is being changed by a sync, not by the user
+  unreachable: false, // the last try couldn't reach GitHub
+  pausedUntil: 0,   // GitHub asked to wait until then (ms)
+  problem: null,    // the SyncError that stopped sync, until Sync Now or a new token
+  timer: null,
+  lastStart: 0,
+};
+
+function syncStatus() {
+  return sync.statusLine({
+    on: Boolean(syncState.settings),
+    syncing: syncState.syncing,
+    online: navigator.onLine !== false && !syncState.unreachable,
+    pausedUntil: syncState.pausedUntil,
+    problem: syncState.problem,
+    lastSynced: syncState.settings && syncState.settings.lastSynced,
+  }, Date.now());
+}
+
+/** The sync line, and the Sync rows of Settings and the Sync screen when shown. */
+function renderSync() {
+  const line = syncStatus();
+  $('syncLineText').textContent = line.text;
+  $('syncLine').className = 'sync-line' + (line.tone ? ' ' + line.tone : '');
+  $('syncLine').dataset.tap = line.tap;
+  renderSyncSettingsGroup();
+  renderSyncView();
+}
+
+function lastSyncedText() {
+  const last = syncState.settings && syncState.settings.lastSynced;
+  return last ? sync.shortTime(Date.parse(last), Date.now()) : 'Not yet';
+}
+
+/** Settings › Sync: Set Up Sync… when off; Sync (its status) and Sync Now when on. */
+function renderSyncSettingsGroup() {
+  const on = Boolean(syncState.settings);
+  $('syncSetupRow').hidden = on;
+  $('syncOpenRow').hidden = !on;
+  $('syncNowRow').hidden = !on;
+  $('syncSettingsValue').textContent = syncStatus().word;
+  $('syncSettingsNote').textContent = on
+    ? `Last synced ${lastSyncedText()}.`
+    : 'Keep the same library on all your devices, through a secret gist in your own GitHub account.';
+}
+
+/** Settings › Sync, on: status, last synced, why it stopped, Sync Now and the changes. */
+function renderSyncView() {
+  $('syncStatusValue').textContent = syncStatus().word;
+  $('syncLastValue').textContent = lastSyncedText();
+  const problem = syncState.problem;
+  $('syncProblemNote').hidden = !problem;
+  $('syncProblemNote').textContent = problem ? problem.message : '';
+  $('syncNowBtn').disabled = syncState.syncing;
+}
+
+function onSyncLineTap() {
+  const tap = $('syncLine').dataset.tap;
+  if (tap === 'setup') openSyncSetup();
+  else if (tap === 'open') openSyncView();
+  else runSync({ manual: true });
+}
+
+function openSyncSetup() {
+  if (syncState.settings) { openSyncView(); return; }
+  ['syncTokenInput', 'syncPassInput', 'syncPassAgainInput'].forEach((id) => { $(id).value = ''; });
+  showSetupError('');
+  showView('syncSetupView');
+}
+
+function openSyncView() {
+  if (!syncState.settings) { openSyncSetup(); return; }
+  renderSyncView();
+  showView('syncView');
+}
+
+function showSetupError(text) {
+  $('syncSetupError').textContent = text;
+  $('syncSetupError').hidden = !text;
+}
+
+/** db.js says the books changed: sync a few seconds after the last change. */
+function onLibraryChanged() {
+  if (!syncState.settings || syncState.applying) return;
+  if (syncState.syncing) { syncState.again = true; return; }
+  clearTimeout(syncState.timer);
+  syncState.timer = setTimeout(() => runSync(), syncTiming.delayMs);
+}
+
+/** Merges a checked sync file into the library; returns the counts (as Restore's). */
+async function applyRemote(parsed) {
+  const { puts, counts } = records.mergeBackup(await db.getAllRecords(), parsed, new Date().toISOString(), () => records.newUid());
+  if (puts.length) {
+    syncState.applying = true;
+    try { await db.putRecords(puts); } finally { syncState.applying = false; }
+  }
+  return { counts, changed: puts.length > 0 };
+}
+
+/**
+ * One sync, with this device's settings as stored (another tab may have
+ * synced or turned sync off): read the gist's newest version; if it changed,
+ * read, decrypt, check and merge the file; then write the file if the
+ * library holds anything it doesn't. Returns whether the library changed.
+ */
+async function syncOnce() {
+  const stored = await db.getSyncSettings();
+  if (!stored) { syncState.settings = null; return false; }
+  const s = Object.assign({}, stored);
+  const now = new Date().toISOString();
+  let remoteKey = s.seenKey;
+  let changed = false;
+  const latest = await gist.latestVersion(s.token, s.gistId);
+  if (!latest || latest !== s.seenVersion) {
+    const file = await gist.readFile(s.token, s.gistId);
+    const remote = await sync.openFile(file.content, s.key);
+    changed = (await applyRemote(remote.parsed)).changed;
+    s.seenVersion = file.version;
+    remoteKey = remote.key;
+  }
+  const content = sync.buildContent(await db.getAllRecords(), now);
+  const localKey = sync.libraryKey(content.books, content.deleted);
+  if (localKey !== remoteKey) s.seenVersion = await gist.writeFile(s.token, s.gistId, await sync.seal(content, s.key, sync.fromBase64(s.salt)));
+  s.seenKey = localKey;
+  s.lastSynced = now;
+  await db.saveSyncSettings(s);
+  syncState.settings = s;
+  return changed;
+}
+
+/**
+ * Syncs, one window at a time (Web Locks), unless sync stopped, GitHub
+ * asked to wait or the device is offline; Sync Now (manual) tries anyway.
+ */
+async function runSync(options) {
+  const manual = Boolean(options && options.manual);
+  if (!syncState.settings) return;
+  if (syncState.syncing) { syncState.again = true; return; }
+  if (!manual && (syncState.problem || syncState.pausedUntil > Date.now())) return;
+  clearTimeout(syncState.timer);
+  if (navigator.onLine === false) { renderSync(); return; }
+  syncState.syncing = true;
+  syncState.lastStart = Date.now();
+  renderSync();
+  let changed = false;
+  try {
+    changed = navigator.locks ? await navigator.locks.request('mybooks-sync', syncOnce) : await syncOnce();
+    syncState.problem = null;
+    syncState.pausedUntil = 0;
+    syncState.unreachable = false;
+  } catch (e) {
+    handleSyncError(e);
+  } finally {
+    syncState.syncing = false;
+  }
+  renderSync();
+  if (changed) await refreshAfterSync();
+  if (syncState.again) { syncState.again = false; onLibraryChanged(); }
+}
+
+/** What a failed sync leaves: offline, a wait, or a stop with its message (items 16–18). */
+function handleSyncError(error) {
+  const e = error instanceof sync.SyncError ? error : new sync.SyncError('http', (error && error.message) || String(error));
+  if (!(error instanceof sync.SyncError)) console.error('Sync failed:', error);
+  if (e.kind === 'network') { syncState.unreachable = true; return; }
+  if (e.kind === 'rate') {
+    syncState.pausedUntil = e.until;
+    clearTimeout(syncState.timer);
+    syncState.timer = setTimeout(() => runSync(), Math.max(1000, e.until - Date.now() + 1000));
+    return;
+  }
+  const isNew = !syncState.problem || syncState.problem.kind !== e.kind;
+  syncState.problem = e;
+  if (isNew) showSyncProblemSheet(e);
+}
+
+function showSyncProblemSheet(e) {
+  if (e.kind === 'auth') {
+    showSheet({
+      title: 'GitHub didn’t accept the token',
+      body: [el('p', { text: 'It may have expired or been revoked. Make a new classic token with the gist scope, then replace it here. Your changes wait on this device.' })],
+      buttons: [{ label: 'Replace Token…', onClick: openReplaceTokenSheet }, { label: 'Not Now', secondary: true }],
+    });
+  } else if (e.kind === 'newer') {
+    showSheet({
+      title: 'Update My Books to keep syncing',
+      body: [
+        el('p', { text: 'Another device synced your library with a newer version of My Books. This device stops syncing until it is updated; your changes wait here.' }),
+        el('p', { text: 'When “Update available” shows at the top of your library, tap Restart.' }),
+      ],
+      buttons: [{ label: 'OK' }],
+    });
+  } else if (e.kind === 'bad') {
+    showSheet({
+      title: 'Your synced library can’t be read',
+      body: [
+        el('p', { text: `The file in your gist didn’t pass My Books’ checks: ${e.message}` }),
+        el('p', { text: 'Nothing on this device changed, and the file wasn’t written over. Sync is stopped; Back Up Now keeps a copy of this device’s library.' }),
+      ],
+      buttons: [{ label: 'OK' }],
+    });
+  }
+}
+
+/** After a sync changed the library: show it as it is now (never during an edit). */
+async function refreshAfterSync() {
+  if ($('listView').classList.contains('active')) await renderListView();
+  else if ($('detailView').classList.contains('active') && $('viewNavRow').style.display !== 'none' && state.currentDetailId) await renderDetailView();
+}
+
+/** At start: this device's settings, the sync line, and a first sync; then sync on returning or reconnecting. */
+async function startSync() {
+  try {
+    syncState.settings = await db.getSyncSettings();
+  } catch (e) {
+    syncState.settings = null; // the settings can't be read here: sync stays off
+  }
+  renderSync();
+  window.addEventListener('online', () => { syncState.unreachable = false; runSync(); });
+  window.addEventListener('offline', renderSync);
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible' && Date.now() - syncState.lastStart > syncTiming.frontMs) runSync();
   });
-  renderListView();
+  await runSync();
+}
+
+/** Says why setting up sync failed, in a message sheet or under the form. */
+function showSetupFailure(e) {
+  const err = e instanceof sync.SyncError ? e : new sync.SyncError('http', (e && e.message) || String(e));
+  if (err.kind === 'locked') {
+    showSheet({
+      title: 'This passphrase doesn’t open your library',
+      body: [
+        el('p', { text: 'Your GitHub account already has a synced library, locked with a different passphrase. Use the one you chose on your first device.' }),
+        el('p', { text: 'Nothing on this device changed.' }),
+      ],
+      buttons: [{ label: 'Try Again', onClick: () => { $('syncPassInput').value = ''; $('syncPassAgainInput').value = ''; $('syncPassInput').focus(); } }],
+    });
+  } else if (err.kind === 'newer' || err.kind === 'bad') {
+    showSyncProblemSheet(err);
+  } else if (err.kind === 'rate') {
+    showSetupError(`GitHub asked My Books to wait. Try again after ${sync.shortTime(err.until, Date.now())}.`);
+  } else {
+    showSetupError(err.message);
+  }
+}
+
+/**
+ * Turn On Sync: finds the gist holding the sync file among the token's
+ * gists. None: creates it with this device's library. One: opens it with
+ * the passphrase, merges it into the library (item 14 shows what changed)
+ * and syncs.
+ */
+async function turnOnSync() {
+  const token = sync.cleanToken($('syncTokenInput').value);
+  const pass = $('syncPassInput').value;
+  const problem = token ? sync.passphraseProblem(pass, $('syncPassAgainInput').value) : 'Enter your GitHub token.';
+  showSetupError(problem);
+  if (problem) return;
+  const button = $('syncTurnOnBtn');
+  button.disabled = true;
+  button.textContent = 'Turning On…';
+  try {
+    const found = await gist.findSyncGist(token);
+    const now = new Date().toISOString();
+    let settings;
+    let counts = null;
+    if (!found) {
+      const salt = sync.newSalt();
+      const key = await sync.deriveKey(pass, salt);
+      const content = sync.buildContent(await db.getAllRecords(), now);
+      const created = await gist.createGist(token, await sync.seal(content, key, salt));
+      settings = {
+        token, gistId: created.id, salt: sync.toBase64(salt), key,
+        seenVersion: created.version, seenKey: sync.libraryKey(content.books, content.deleted), lastSynced: now,
+      };
+    } else {
+      const file = await gist.readFile(token, found.id);
+      const salt = sync.readEnvelope(file.content).salt;
+      const key = await sync.deriveKey(pass, salt);
+      const remote = await sync.openFile(file.content, key);
+      counts = (await applyRemote(remote.parsed)).counts;
+      settings = { token, gistId: found.id, salt: sync.toBase64(salt), key, seenVersion: file.version, seenKey: remote.key, lastSynced: null };
+    }
+    await db.saveSyncSettings(settings);
+    Object.assign(syncState, { settings, problem: null, pausedUntil: 0, unreachable: false });
+    if (found) await runSync({ manual: true });
+    renderSync();
+    ['syncTokenInput', 'syncPassInput', 'syncPassAgainInput'].forEach((id) => { $(id).value = ''; });
+    openSyncView();
+    if (counts) {
+      showSheet({
+        title: 'Sync is on',
+        body: [countsRow(counts), el('p', { class: 'sheet-note', text: 'Your synced library and this device’s are now one. Newer changes won; a book deleted on either side stays deleted.' })],
+        buttons: [{ label: 'Done' }],
+      });
+    }
+  } catch (e) {
+    showSetupFailure(e);
+  } finally {
+    button.disabled = false;
+    button.textContent = 'Turn On Sync';
+  }
+}
+
+/** Replace Token… (item 19): checked against the gist before it is kept. */
+function openReplaceTokenSheet() {
+  // Plain text, like the Token field: Safari fills saved passwords into password fields.
+  const input = el('input', { class: 'sheet-input', type: 'text', autocomplete: 'off', autocapitalize: 'off', autocorrect: 'off', spellcheck: false, placeholder: 'ghp_…', 'aria-label': 'New token', 'data-1p-ignore': '', 'data-lpignore': 'true', 'data-form-type': 'other' });
+  showSheet({
+    title: 'Replace the token',
+    body: [input, el('p', { class: 'sheet-note', text: 'A classic token with only the gist scope and an expiry date. Your passphrase and synced library stay as they are.' })],
+    buttons: [
+      { label: 'Replace', onClick: () => replaceToken(sync.cleanToken(input.value)) },
+      { label: 'Cancel', secondary: true },
+    ],
+  });
+}
+
+async function replaceToken(token) {
+  if (!token || !syncState.settings) return;
+  try {
+    await gist.latestVersion(token, syncState.settings.gistId);
+  } catch (e) {
+    const text = e.kind === 'missing'
+      ? 'This token can’t see the gist that holds your synced library. Use a token from the same GitHub account.'
+      : e.message;
+    showSheet({ title: 'The token wasn’t replaced', body: [el('p', { text })], buttons: [{ label: 'OK' }] });
+    return;
+  }
+  const settings = Object.assign({}, await db.getSyncSettings(), { token });
+  await db.saveSyncSettings(settings);
+  Object.assign(syncState, { settings, problem: null, pausedUntil: 0 });
+  await runSync({ manual: true });
+}
+
+/** Turn Off Sync… (item 20): this device forgets the token and key; the library and the gist stay. */
+function confirmTurnOffSync() {
+  showSheet({
+    title: 'Turn off sync on this device?',
+    body: [el('p', { text: 'Your library stays on this device, and the gist stays in your GitHub account until you delete it there. This device forgets the token and passphrase.' })],
+    buttons: [
+      {
+        label: 'Turn Off Sync',
+        destructive: true,
+        onClick: async () => {
+          await db.clearSyncSettings();
+          clearTimeout(syncState.timer);
+          Object.assign(syncState, { settings: null, problem: null, pausedUntil: 0, unreachable: false });
+          renderSync();
+          await openSettings();
+        },
+      },
+      { label: 'Cancel', secondary: true },
+    ],
+  });
 }
 
 // ---------- Wiring ----------
@@ -1361,6 +1732,18 @@ function wireEvents() {
   $('deviceListBtn').addEventListener('click', openDeviceView);
 
   $('updateRestartBtn').addEventListener('click', restartIntoUpdate);
+
+  // Sync
+  $('syncLine').addEventListener('click', onSyncLineTap);
+  $('syncSetupRow').addEventListener('click', openSyncSetup);
+  $('syncOpenRow').addEventListener('click', openSyncView);
+  $('syncNowRow').addEventListener('click', () => runSync({ manual: true }));
+  $('syncSetupBackBtn').addEventListener('click', openSettings);
+  $('syncBackBtn').addEventListener('click', openSettings);
+  $('syncTurnOnBtn').addEventListener('click', turnOnSync);
+  $('syncNowBtn').addEventListener('click', () => runSync({ manual: true }));
+  $('replaceTokenRow').addEventListener('click', openReplaceTokenSheet);
+  $('turnOffSyncRow').addEventListener('click', confirmTurnOffSync);
 }
 
 /** Shows the announcement banner unless this browser has dismissed it. */
@@ -1556,7 +1939,7 @@ async function init() {
   renderAnnouncement();
   wireEvents();
   try { OLD_LIST_KEYS.forEach((key) => localStorage.removeItem(key)); } catch (e) { /* nothing to clear */ }
-  db.setEventHandlers({ blocked: showBlockedSheet, unblocked: hideBlockedSheet, versionchange: showUpdatedSheet });
+  db.setEventHandlers({ blocked: showBlockedSheet, unblocked: hideBlockedSheet, versionchange: showUpdatedSheet, changed: onLibraryChanged });
 
   try {
     const stored = await sayBlockedIfSlow(db.peekStoredLibrary());
@@ -1567,6 +1950,7 @@ async function init() {
     await goToLibrary();
     await openBookFromAddress();
     startServiceWorker();
+    await startSync();
   } catch (err) {
     // Show start-up failures instead of a blank screen. Most common cause:
     // IndexedDB unavailable (e.g. the page opened from disk as file://).

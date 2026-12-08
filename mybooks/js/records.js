@@ -242,6 +242,15 @@ function parseBackup(text) {
     throw new BackupError("This file isn't a My Books backup.");
   }
 
+  return checkEntries(rawBooks, rawDeleted, version);
+}
+
+/**
+ * Checks a file's books and deletions (a backup's, or the sync file's) and
+ * returns { version, books, deleted } normalized, or throws a BackupError
+ * naming the book and field. Nothing is changed by a file that fails.
+ */
+function checkEntries(rawBooks, rawDeleted, version) {
   const books = rawBooks.map((raw, i) => checkBackupBook(raw, i, version));
   const seen = new Set();
   books.forEach((b, i) => {
@@ -261,10 +270,19 @@ function parseBackup(text) {
   return { version, books, deleted };
 }
 
+/** A book's content as one string: decides a tie between two changes made at the same time. */
+function contentKey(book) {
+  return JSON.stringify(contentOf(book));
+}
+
 /**
- * Merges a checked backup into the device's records, book by book:
- * matched by uid, else (a live book) by title+author; the newer change
- * wins; a deletion beats an edit; a time in the future counts as now.
+ * Merges a checked backup (or the sync file) into the device's records,
+ * book by book: matched by uid, else (a live book) by title+author; the
+ * newer change wins (at the same time, the larger content key, so every
+ * device picks the same); a deletion beats an edit; a time in the future
+ * counts as now. A book found by title+author under another uid keeps the
+ * smaller of the two uids, and the same content keeps the later change
+ * time, so devices that sync end up with identical records.
  * Returns { puts, counts }: the records to store in one transaction, and
  * how many books were added, updated, removed and left unchanged.
  */
@@ -295,6 +313,7 @@ function mergeBackup(localRecords, parsed, nowIso, makeUid) {
     let match = inc.uid ? byUid.get(inc.uid) : null;
     if (match && isTombstone(match)) { counts.unchanged++; return; }
     if (!match) match = byKey.get(makeDedupeKey(inc.title, inc.author)) || null;
+    const joined = Boolean(match && inc.uid && match.uid && match.uid !== inc.uid);
     const incTime = Math.min(inc.modifiedAt, nowMs);
     const incIso = incTime > 0 ? new Date(incTime).toISOString() : nowIso;
     if (!match) {
@@ -303,8 +322,16 @@ function mergeBackup(localRecords, parsed, nowIso, makeUid) {
       return;
     }
     const localTime = Date.parse(match.modifiedAt) || 0;
-    if (sameContent(match, inc) || incTime <= localTime) { counts.unchanged++; return; }
-    const updated = Object.assign({}, match, contentOf(inc), { uid: inc.uid || match.uid, modifiedAt: incIso });
+    const uid = joined ? (inc.uid < match.uid ? inc.uid : match.uid) : (inc.uid || match.uid);
+    const same = sameContent(match, inc);
+    const newer = incTime > localTime || (incTime === localTime && !same && contentKey(inc) > contentKey(match));
+    if (same || !newer) {
+      const later = same && inc.uid && incTime > localTime; // same book, same content: keep the later time
+      if (uid !== match.uid || later) store(match, Object.assign({}, match, { uid }, later ? { modifiedAt: incIso } : {}));
+      counts.unchanged++;
+      return;
+    }
+    const updated = Object.assign({}, match, contentOf(inc), { uid, modifiedAt: incIso });
     store(match, updated);
     counts.updated++;
   });
@@ -315,7 +342,11 @@ function mergeBackup(localRecords, parsed, nowIso, makeUid) {
     if (match && !isTombstone(match)) {
       store(match, makeTombstone(match, d.deletedAt, modIso));
       counts.removed++;
-    } else if (!match) {
+    } else if (match) {
+      // Deleted on both sides: keep the later deletion, so both sides match.
+      const later = [modIso, d.deletedAt].join() > [match.modifiedAt, match.deletedAt].join();
+      if (later) store(match, Object.assign({}, match, { deletedAt: d.deletedAt, modifiedAt: modIso }));
+    } else {
       store(null, { uid: d.uid, deleted: true, deletedAt: d.deletedAt, modifiedAt: modIso });
     }
   });
@@ -325,8 +356,8 @@ function mergeBackup(localRecords, parsed, nowIso, makeUid) {
 const recordsExports = {
   BACKUP_FORMAT, BACKUP_VERSION, CONTENT_FIELDS, BackupError,
   newUid, localDateString, isValidDate, makeDedupeKey, isTombstone, stampNewBook, applyChanges,
-  makeTombstone, migrateV1Record, sameContent, backupFileName, buildBackup,
-  parseBackup, mergeBackup,
+  makeTombstone, migrateV1Record, contentOf, sameContent, backupFileName, buildBackup,
+  parseBackup, checkEntries, mergeBackup,
 };
 
 if (typeof module !== 'undefined' && module.exports) {

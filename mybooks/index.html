@@ -2,14 +2,14 @@
 <html lang="en">
 <head>
 <meta charset="UTF-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' https: data:; connect-src 'self' https://openlibrary.org; object-src 'none'; base-uri 'self'; form-action 'self'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' https: data:; connect-src 'self' https://openlibrary.org https://api.github.com https://gist.githubusercontent.com; object-src 'none'; base-uri 'self'; form-action 'self'">
 <meta name="referrer" content="strict-origin-when-cross-origin">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>My Books</title>
 <meta name="theme-color" content="#000000">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="apple-touch-icon" href="icons/icon-180.png">
-<link rel="stylesheet" href="style.css?v=1.9.1">
+<link rel="stylesheet" href="style.css?v=1.10.2">
 </head>
 <body>
 <div id="app">
@@ -207,6 +207,14 @@
       </div>
       <div class="group-note">Match EPUBs: pick the EPUBs in your iCloud Drive folder to bring back the ones this device doesn't have.</div>
 
+      <div class="group-label">Sync</div>
+      <div class="field-group">
+        <button class="settings-row" id="syncSetupRow"><span class="settings-label action">Set Up Sync…</span></button>
+        <button class="settings-row" id="syncOpenRow" hidden><span class="settings-label">Sync</span><span class="settings-value" id="syncSettingsValue"></span><span class="chev-right" aria-hidden="true">›</span></button>
+        <button class="settings-row" id="syncNowRow" hidden><span class="settings-label action">Sync Now</span></button>
+      </div>
+      <div class="group-note" id="syncSettingsNote">Keep the same library on all your devices, through a secret gist in your own GitHub account.</div>
+
       <div class="group-label">About</div>
       <div class="field-group">
         <a class="settings-row" id="changelogLink" href="https://github.com/CyberAdvisor/MyBooks/blob/main/CHANGELOG.md" target="_blank" rel="noopener"><span class="settings-label">Change log</span><span class="settings-value" id="settingsVersion"></span><span class="chev-right" aria-hidden="true">›</span></a>
@@ -256,6 +264,52 @@
     </div>
   </div>
 
+  <!-- ===================== SETTINGS › SET UP SYNC ===================== -->
+  <div id="syncSetupView" class="view">
+    <div class="navbar">
+      <button class="nav-back" id="syncSetupBackBtn">‹ Settings</button>
+      <h2 class="screen-title">Set Up Sync</h2>
+    </div>
+    <div class="page-body">
+      <div class="group-note top">Keep the same library on all your devices. It's kept in a secret gist in your own GitHub account, encrypted with your passphrase before it leaves this device. EPUB files aren't synced.</div>
+      <div class="group-label">GitHub token</div>
+      <div class="field-group">
+        <label class="field-row editing"><span class="field-label">Token</span><input class="field-input" id="syncTokenInput" type="text" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="ghp_…" data-1p-ignore data-lpignore="true" data-form-type="other"></label>
+      </div>
+      <div class="group-note">A classic token with only the gist scope and an expiry date. <a class="note-link" href="https://github.com/settings/tokens/new?scopes=gist&amp;description=My%20Books%20sync" target="_blank" rel="noopener">Make one on GitHub</a></div>
+      <div class="group-label">Passphrase</div>
+      <div class="field-group">
+        <label class="field-row editing"><span class="field-label">Passphrase</span><input class="field-input" id="syncPassInput" type="password" autocomplete="new-password"></label>
+        <label class="field-row editing"><span class="field-label">Again</span><input class="field-input" id="syncPassAgainInput" type="password" autocomplete="new-password"></label>
+      </div>
+      <div class="group-note">Use the same passphrase on every device. It can't be recovered: if it's lost, the gist can't be read.</div>
+      <div class="group-note error-note" id="syncSetupError" role="alert" hidden></div>
+      <button class="big-button" id="syncTurnOnBtn">Turn On Sync</button>
+    </div>
+  </div>
+
+  <!-- ===================== SETTINGS › SYNC ===================== -->
+  <div id="syncView" class="view">
+    <div class="navbar">
+      <button class="nav-back" id="syncBackBtn">‹ Settings</button>
+      <h2 class="screen-title">Sync</h2>
+    </div>
+    <div class="page-body">
+      <div class="field-group">
+        <div class="field-row"><span class="field-label">Status</span><span class="field-value" id="syncStatusValue"></span></div>
+        <div class="field-row"><span class="field-label">Last synced</span><span class="field-value" id="syncLastValue"></span></div>
+      </div>
+      <div class="group-note error-note" id="syncProblemNote" hidden></div>
+      <button class="big-button" id="syncNowBtn">Sync Now</button>
+      <div class="group-label">Change</div>
+      <div class="field-group">
+        <button class="settings-row" id="replaceTokenRow"><span class="settings-label action">Replace Token…</span><span class="chev-right" aria-hidden="true">›</span></button>
+        <button class="settings-row" id="turnOffSyncRow"><span class="settings-label destructive">Turn Off Sync…</span><span class="chev-right" aria-hidden="true">›</span></button>
+      </div>
+      <div class="group-note">Turning sync off keeps your library on this device; the gist stays in your GitHub account until you delete it there.</div>
+    </div>
+  </div>
+
   <!-- ===================== SETTINGS › CSV FORMAT ===================== -->
   <div id="csvHelpView" class="view">
     <div class="navbar">
@@ -279,6 +333,10 @@
   <nav class="bottombar" aria-label="My Books">
     <div class="bottombar-status">
       <a class="version-link" id="versionLink" href="https://github.com/CyberAdvisor/MyBooks/blob/main/CHANGELOG.md" target="_blank" rel="noopener"></a>
+      <button class="sync-line" id="syncLine" type="button" aria-live="polite">
+        <svg width="13" height="13" viewBox="0 0 24 24" aria-hidden="true"><path class="sync-icon-arrows" d="M21 12a9 9 0 1 1-3-6.7M21 4v6h-6"/><path class="sync-icon-alert" d="M12 8v5M12 16.5v.5M10.3 3.9 2.4 18a2 2 0 0 0 1.7 3h15.8a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z"/></svg>
+        <span id="syncLineText">Sync off</span>
+      </button>
     </div>
     <button class="bottombar-btn" id="navAdd">
       <svg width="22" height="22" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
@@ -301,15 +359,17 @@
 
 </div>
 
-<script src="js/logic.js?v=1.9.1"></script>
-<script src="js/records.js?v=1.9.1"></script>
-<script src="js/epubs.js?v=1.9.1"></script>
-<script src="js/db.js?v=1.9.1"></script>
-<script src="js/api.js?v=1.9.1"></script>
-<script src="js/csv.js?v=1.9.1"></script>
-<script src="js/rating.js?v=1.9.1"></script>
-<script src="js/epubfile.js?v=1.9.1"></script>
-<script src="js/app.js?v=1.9.1"></script>
+<script src="js/logic.js?v=1.10.2"></script>
+<script src="js/records.js?v=1.10.2"></script>
+<script src="js/epubs.js?v=1.10.2"></script>
+<script src="js/db.js?v=1.10.2"></script>
+<script src="js/api.js?v=1.10.2"></script>
+<script src="js/csv.js?v=1.10.2"></script>
+<script src="js/rating.js?v=1.10.2"></script>
+<script src="js/epubfile.js?v=1.10.2"></script>
+<script src="js/sync.js?v=1.10.2"></script>
+<script src="js/gist.js?v=1.10.2"></script>
+<script src="js/app.js?v=1.10.2"></script>
 
 </body>
 </html>
