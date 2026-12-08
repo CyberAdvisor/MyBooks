@@ -989,7 +989,7 @@ await test('rows: series and source lines only when set, stars when rated, and e
   assert.strictEqual(row('Read').querySelector('.row-source'), null);
   assert.strictEqual(row('Next Up').querySelector('.row-series').textContent, 'Dune · #1');
   assert.strictEqual(row('Read').querySelector('.stars').textContent, '★★★★★');
-  assert.deepStrictEqual(Array.from(d.querySelectorAll('.section-header .label')).map((x) => x.textContent), ['Reading', 'Next Up', 'Read', 'Unread', 'Wanted']);
+  assert.deepStrictEqual(Array.from(d.querySelectorAll('.section-header .label')).map((x) => x.textContent), ['Reading', 'Next Up', 'Unread', 'Read', 'Wanted']);
 
   row('Unread').querySelector('.row-action-btn').click();
   await wait();

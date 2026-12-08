@@ -1,5 +1,8 @@
 # Changelog
 
+## 1.10.12
+- The statuses now run Reading, Next Up, Unread, Read, Wanted, in the Library and in Edit Book's Status list, so the books you haven't read yet come before the ones you have.
+
 ## 1.10.11
 - Books with the old status Waiting now become Unread, not Next Up, when an old backup is restored, a CSV is imported, or a library from before the new statuses is upgraded. To Read still becomes Next Up, and Shelved still becomes Unread.
 

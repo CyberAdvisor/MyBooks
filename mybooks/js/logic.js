@@ -4,7 +4,7 @@
  * Kept separate so they can be unit-tested directly under Node.
  */
 
-const STATUS_ORDER = ['Reading', 'Next Up', 'Read', 'Unread', 'Wanted'];
+const STATUS_ORDER = ['Reading', 'Next Up', 'Unread', 'Read', 'Wanted'];
 
 /**
  * Status names from before the redesign, and what each becomes. Used by the

@@ -189,8 +189,8 @@ test('booksByCategory: "Uncategorized" is a virtual bucket, not a literal string
   assert.deepStrictEqual(result.map((b) => b.title), ['Apple', 'Zebra']);
 });
 
-test('STATUS_ORDER: Reading, Next Up, Read, Unread, Wanted', () => {
-  assert.deepStrictEqual(logic.STATUS_ORDER, ['Reading', 'Next Up', 'Read', 'Unread', 'Wanted']);
+test('STATUS_ORDER: Reading, Next Up, Unread, Read, Wanted', () => {
+  assert.deepStrictEqual(logic.STATUS_ORDER, ['Reading', 'Next Up', 'Unread', 'Read', 'Wanted']);
 });
 
 // ---------- csv.js ----------
