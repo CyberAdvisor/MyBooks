@@ -31,6 +31,7 @@ mybooks/             The actual app - this is the part you'd self-host on its ow
   js/csv.js           CSV import/export
   js/rating.js        1-5 star rating rendering
   js/app.js           Wires everything above to the UI - no business logic of its own
+scripts/build-site.mjs Copies only the public files (landing page + app, no tests) into _site/ for hosting
 ```
 
 It calls the Open Library public API directly from your browser when you search for a book or tap Refresh from Online Sources. No other network calls are made from the app itself - Google Books is used only by a separate, standalone script (see "Filling in covers after a CSV import" below), not from the browser.
@@ -59,26 +60,30 @@ Recommended over opening `index.html` directly as a downloaded file - iOS Safari
 
 **If you want the landing page too** (mirroring how mybooks.fyi itself is laid out), upload this entire folder as-is - `index.html` and `images/` stay at the repo root, `mybooks/` stays as a subfolder - and the app ends up one level down at `your-site-url/mybooks/`.
 
+### How mybooks.fyi itself is published
+
+The maintainer's own copy of this folder is the master; GitHub holds the public copy of the code. `npm run build` copies just the public files into `_site/`. `npm run deploy:draft` runs the tests and uploads that folder to Netlify as a preview, and `npm run deploy:live` publishes it after the preview checks out. These scripts need the maintainer's Netlify login, so they do nothing for a fork - use the GitHub Pages steps above for your own copy.
+
 ### Or use an already-hosted copy
 
 A shared instance is available at **<https://mybooks.fyi>** (the app itself lives at `mybooks.fyi/mybooks/` - the root domain shows a short landing page first) for anyone who'd rather skip hosting it themselves. Your library is still private and local to your own device even using a shared instance - the app has no backend and no database of its own. Every request it makes (aside from the Open Library lookups) stays in your browser's IndexedDB, regardless of which server happens to be serving the static files. The same storage-eviction caveat above still applies either way, since that's about your browser's storage, not about who's hosting the page.
 
 ## Customizing this with Claude
 
-This app was built with [Claude](https://claude.ai). To make changes (add a feature, change the design, fix something), the easiest path is to start a new conversation with Claude and give it context, since a fresh conversation won't know this app's history or the decisions baked into it.
+This app was built with [Claude](https://claude.ai). To make changes (add a feature, change the design, fix something), the easiest path is to start a new conversation with Claude and give it this README for context, since a fresh conversation won't know this app's history or the decisions baked into it.
 
 **Included for that purpose:**
 
-- `CLAUDE.md` (repo root) - the commands, conventions and non-obvious gotchas Claude needs; Claude Code reads it automatically
+- This README - what the app does, how it's laid out, and its limits
 - `mybooks/logic.test.js` - Node unit tests for the pure logic/CSV/rating/API-parsing functions
 - `mybooks/app.test.js` - integration tests that load the real app into a simulated browser and click through actual user flows
 
 **To customize:**
 
-1. Clone your copy of the repo and open it with Claude Code (or attach `CLAUDE.md` and the files you want changed to a Claude conversation).
+1. Clone your copy of the repo and open it with Claude Code (or attach this README and the files you want changed to a Claude conversation).
 2. Describe the change you want.
 3. Ask Claude to run the tests: `npm ci` once, then `npm test` from the repo root (Node 22 or later).
-4. Commit and push; GitHub Pages publishes the change.
+4. Commit and push; if your copy is hosted on GitHub Pages, it publishes the change.
 
 ## Limitations
 
@@ -93,7 +98,7 @@ Importing a CSV brings in title, author, status, notes, and the rest - but not a
 
 **One at a time**: open a book's detail screen, tap Edit, and either paste a copied cover image onto the cover thumbnail or use Upload Photo. Fine for a handful of books.
 
-**In bulk, for a whole library at once**: use the standalone `mybooks/refresh_covers_from_google.py` script together with a free Google Books API key. This is the only place Google Books data enters this app at all - it's not called from the browser, for reasons covered in `CLAUDE_CONTEXT.md`.
+**In bulk, for a whole library at once**: use the standalone `mybooks/refresh_covers_from_google.py` script together with a free Google Books API key. This is the only place Google Books data enters this app at all - it's not called from the browser, because Google's keyless quota is shared by every site that uses it and runs out quickly.
 
 1. Get a free key: [console.cloud.google.com](https://console.cloud.google.com) → create/select a project → enable the **Books API** → **Credentials** → **Create Credentials → API key**. No billing required.
 2. In the app, go to **Backup** and tap **Backup Now** to export your library as a `.json` file.
