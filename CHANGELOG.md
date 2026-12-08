@@ -1,5 +1,8 @@
 # Changelog
 
+## 1.10.14
+- The reader leaves half as much space above and below the text, so more of the book fits on each page. Margins in Aa still sets how much: a little less with Narrow, a little more with Wide.
+
 ## 1.10.13
 - Read and Wanted books now have a Next Up button, on their row and their page, so you can line one up to read (again) without editing it. A Read book keeps its Finished date.
 

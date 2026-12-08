@@ -303,7 +303,7 @@ function readerBarColour(settings) {
 function readerLayout(settings) {
   const s = normalizeReaderSettings(settings);
   return {
-    margin: { narrow: '32px', medium: '48px', wide: '64px' }[s.margins],
+    margin: { narrow: '16px', medium: '24px', wide: '32px' }[s.margins],
     gap: { narrow: '4%', medium: '7%', wide: '10%' }[s.margins],
     'max-column-count': s.columns === 'one' ? '1' : '2',
   };

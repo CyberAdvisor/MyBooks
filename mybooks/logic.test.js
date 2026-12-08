@@ -774,7 +774,8 @@ test('epubs: readerCss and readerLayout follow each setting', () => {
   assert.match(epubs.readerCss({ theme: 'dark' })[0], /color-scheme: dark/);
   [{}, { theme: 'dark' }, { font: 'sans', paragraphs: 'spaced', justify: 'off' }].forEach((over) =>
     assert.match(css(over), /body \* \{ max-width: 100% !important; box-sizing: border-box !important; \}/, 'nothing wider than the page: ' + JSON.stringify(over)));
-  assert.deepStrictEqual(epubs.readerLayout({ margins: 'wide', columns: 'one' }), { margin: '64px', gap: '10%', 'max-column-count': '1' });
+  assert.deepStrictEqual(epubs.readerLayout({ margins: 'wide', columns: 'one' }), { margin: '32px', gap: '10%', 'max-column-count': '1' });
+  assert.deepStrictEqual(['narrow', 'medium'].map((m) => epubs.readerLayout({ margins: m }).margin), ['16px', '24px']);
   assert.strictEqual(epubs.readerLayout({})['max-column-count'], '2');
 });
 
