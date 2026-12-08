@@ -18,7 +18,7 @@ const { IDBFactory, IDBKeyRange } = require('fake-indexeddb');
 
 const APP_DIR = __dirname;
 const HTML = fs.readFileSync(path.join(APP_DIR, 'index.html'), 'utf8');
-const JS_FILES = ['js/logic.js', 'js/records.js', 'js/epubs.js', 'js/db.js', 'js/api.js', 'js/csv.js', 'js/rating.js', 'js/epubfile.js', 'js/sync.js', 'js/gist.js', 'js/app.js'];
+const JS_FILES = ['js/logic.js', 'js/records.js', 'js/epubs.js', 'js/db.js', 'js/api.js', 'js/csv.js', 'js/rating.js', 'js/epubfile.js', 'js/sync.js', 'js/gist.js', 'js/syncrun.js', 'js/app.js'];
 
 let pass = 0, fail = 0;
 const failures = [];
@@ -269,7 +269,7 @@ await test('pages carry a Content Security Policy and load nothing inline or fro
   assert.doesNotMatch(appJs, /innerHTML/, 'app.js builds elements, never HTML strings');
   const readerCsp = readerHtml.match(/<meta http-equiv="Content-Security-Policy" content="([^"]+)"/)[1];
   assert.match(readerCsp, /frame-src blob:;/, 'reader: book pages from blob: only');
-  assert.match(readerCsp, /connect-src 'self';/, 'reader: no requests to other sites');
+  assert.match(readerCsp, /connect-src 'self' https:\/\/api\.github\.com https:\/\/gist\.githubusercontent\.com;/, 'reader: the site and GitHub (sync) only');
   const readerHead = readerHtml.split('</head>')[0];
   assert.match(readerHead, /<script src="js\/readertheme\.js\?v=[\d.]+"><\/script>/, 'reader: the theme is applied in <head>, before the first paint');
   assert.strictEqual(readerHtml.indexOf('<script'), readerHtml.indexOf('<script src="js/readertheme.js'), 'reader: the theme script runs before any other');
@@ -1586,6 +1586,41 @@ await test('a second device finds the gist, says what changed, and both end up w
   assert.strictEqual(gh.calls.filter((c) => c.startsWith('PATCH')).length, writes, 'nothing to write once they match');
 });
 
+await test('reading positions travel: a device without the file shows the progress with Find…; the newer place wins, for the same file', async () => {
+  const gh = fakeGitHub();
+  const a = await device(gh);
+  const bytes = new Uint8Array([1, 2, 3, 4]).buffer;
+  const info = { name: 'dune.epub', size: 4, hash: 'c'.repeat(64) };
+  const aId = await a.db.addBookWithEpub(Object.assign(a.db.emptyBook(), { title: 'Dune', author: 'Frank Herbert' }), bytes, info);
+  await setUpSync(a, gh.token, PASS);
+  await a.db.saveReadingPosition(aId, { cfi: 'epubcfi(/6/4)', fraction: 0.42, chapter: 'Chapter 12' });
+  await syncNow(a);
+
+  const b = await device(gh);
+  await setUpSync(b, gh.token, PASS);
+  const bId = (await b.db.getAllBooks())[0].id;
+  const kept = await b.db.getEpub(bId);
+  assert.deepStrictEqual([kept.bytes, kept.cfi, kept.hash], [null, 'epubcfi(/6/4)', info.hash], 'kept without the file');
+  await b.openDetail(bId);
+  const d = b.document;
+  assert.strictEqual(d.getElementById('detailProgress').textContent, '42% · Chapter 12');
+  assert.strictEqual(d.getElementById('epubRow').querySelector('.field-value').textContent, 'Not on this deviceFind…');
+
+  await b.db.attachEpub(bId, bytes, info); // Find… with the same file
+  assert.strictEqual((await b.db.getEpub(bId)).cfi, 'epubcfi(/6/4)', 'the place stays when the file is found');
+  await wait(5);
+  await b.db.saveReadingPosition(bId, { cfi: 'epubcfi(/6/10)', fraction: 0.6, chapter: 'Chapter 15' });
+  await syncNow(b);
+  await syncNow(a);
+  const back = await a.db.getEpub(aId);
+  assert.deepStrictEqual([back.cfi, back.fraction, back.chapter, back.bytes !== null], ['epubcfi(/6/10)', 0.6, 'Chapter 15', true], 'the newer place, file kept');
+
+  const writes = gh.calls.filter((c) => c.startsWith('PATCH')).length;
+  await syncNow(a);
+  await syncNow(b);
+  assert.strictEqual(gh.calls.filter((c) => c.startsWith('PATCH')).length, writes, 'nothing to write once they match');
+});
+
 await test('a wrong passphrase on the second device says so and changes nothing', async () => {
   const gh = fakeGitHub();
   const a = await device(gh);
@@ -1668,7 +1703,7 @@ await test('a synced file that fails the checks is never applied or written over
   assert.strictEqual(g.content, badText, 'the file wasn\'t written over');
   assert.strictEqual((await a.db.getAllBooks())[0].status, 'Unread', 'nothing on the device changed');
   assert.strictEqual(syncLine(a), 'Sync stopped');
-  await put({ version: 2, savedAt: '2026-12-08T00:00:00.000Z', books: [], deleted: [] });
+  await put({ version: 3, savedAt: '2026-12-08T00:00:00.000Z', books: [], deleted: [] });
   await syncNow(a);
   assert.strictEqual(a.document.getElementById('sheetTitle').textContent, 'Update My Books to keep syncing');
 });

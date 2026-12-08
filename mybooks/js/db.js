@@ -241,7 +241,8 @@ async function getEpubIndex() {
     store.getAll().onsuccess = (e) => done(e.target.result || []);
   }, EPUB_STORE);
   return new Map(list.map((r) => [r.bookId, {
-    name: r.name, size: r.size, hash: r.hash, hasFile: Boolean(r.bytes), fraction: r.fraction, chapter: r.chapter,
+    name: r.name, size: r.size, hash: r.hash, hasFile: Boolean(r.bytes),
+    cfi: r.cfi || '', fraction: r.fraction, chapter: r.chapter, positionAt: r.positionAt || '',
   }]));
 }
 
@@ -361,6 +362,33 @@ async function saveReadingPosition(bookId, position) {
         cfi: position.cfi || '', fraction: position.fraction, chapter: position.chapter || '', positionAt: nowIso(),
       }));
     };
+  }, EPUB_STORE);
+}
+
+/**
+ * Stores reading positions that came with sync (sync.mergePositions:
+ * { bookId, name, size, hash, cfi, fraction, chapter, positionAt }), in one
+ * transaction on the copies only (no `changed`: the books didn't change).
+ * Each is checked again against the copy as it is now, so a page turned
+ * meanwhile isn't overwritten; a book with no copy gets a record without
+ * its file. Returns the ids of the books whose position moved.
+ */
+async function putPositions(list) {
+  if (!list.length) return [];
+  return inTransaction('readwrite', (store, done) => {
+    const moved = [];
+    done(moved); // filled in as the requests succeed, before the transaction completes
+    list.forEach((p) => {
+      store.get(p.bookId).onsuccess = (e) => {
+        const copy = e.target.result;
+        if (copy && copy.hash !== p.hash) return;
+        if (!epubs.newerPosition(p, copy)) return;
+        const position = { cfi: p.cfi, fraction: p.fraction, chapter: p.chapter, positionAt: p.positionAt };
+        store.put(copy ? Object.assign({}, copy, position)
+          : Object.assign({ bookId: p.bookId, bytes: null, name: p.name, size: p.size, hash: p.hash }, position));
+        moved.push(p.bookId);
+      };
+    });
   }, EPUB_STORE);
 }
 
@@ -506,6 +534,7 @@ const dbExports = {
   removeEpubCopy,
   convertBlobCopies,
   saveReadingPosition,
+  putPositions,
   putRecords,
   getSyncSettings,
   saveSyncSettings,

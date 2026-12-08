@@ -1,8 +1,8 @@
 /**
  * app.js
  * DOM-facing application controller. Wires together db.js, records.js,
- * epubs.js, epubfile.js, api.js, csv.js, rating.js, logic.js, sync.js and
- * gist.js to render the screens and handle what the user does.
+ * epubs.js, epubfile.js, api.js, csv.js, rating.js, logic.js, sync.js,
+ * syncrun.js and gist.js to render the screens and handle what the user does.
  *
  * This file holds no business rules of its own beyond DOM wiring: filtering,
  * grouping, statuses, record stamps, backups and merging live in the modules
@@ -21,7 +21,7 @@ if (logic.isFramed(window)) {
 
 // App version, shown in the bottom bar and in Settings › About. Bump it,
 // every ?v= in index.html and CHANGELOG.md together on every release.
-const APP_VERSION = 'v1.10.2';
+const APP_VERSION = 'v1.10.3';
 
 // The announcement shown at the top of the Library until dismissed. Give a
 // new announcement a new id so it shows again for people who dismissed the
@@ -1293,7 +1293,6 @@ const syncState = {
   settings: null,   // this device's sync settings (db.getSyncSettings), or null when off
   syncing: false,
   again: false,     // a change came in during a sync: sync once more after it
-  applying: false,  // the library is being changed by a sync, not by the user
   unreachable: false, // the last try couldn't reach GitHub
   pausedUntil: 0,   // GitHub asked to wait until then (ms)
   problem: null,    // the SyncError that stopped sync, until Sync Now or a new token
@@ -1376,51 +1375,10 @@ function showSetupError(text) {
 
 /** db.js says the books changed: sync a few seconds after the last change. */
 function onLibraryChanged() {
-  if (!syncState.settings || syncState.applying) return;
+  if (!syncState.settings || syncRun.applying) return;
   if (syncState.syncing) { syncState.again = true; return; }
   clearTimeout(syncState.timer);
   syncState.timer = setTimeout(() => runSync(), syncTiming.delayMs);
-}
-
-/** Merges a checked sync file into the library; returns the counts (as Restore's). */
-async function applyRemote(parsed) {
-  const { puts, counts } = records.mergeBackup(await db.getAllRecords(), parsed, new Date().toISOString(), () => records.newUid());
-  if (puts.length) {
-    syncState.applying = true;
-    try { await db.putRecords(puts); } finally { syncState.applying = false; }
-  }
-  return { counts, changed: puts.length > 0 };
-}
-
-/**
- * One sync, with this device's settings as stored (another tab may have
- * synced or turned sync off): read the gist's newest version; if it changed,
- * read, decrypt, check and merge the file; then write the file if the
- * library holds anything it doesn't. Returns whether the library changed.
- */
-async function syncOnce() {
-  const stored = await db.getSyncSettings();
-  if (!stored) { syncState.settings = null; return false; }
-  const s = Object.assign({}, stored);
-  const now = new Date().toISOString();
-  let remoteKey = s.seenKey;
-  let changed = false;
-  const latest = await gist.latestVersion(s.token, s.gistId);
-  if (!latest || latest !== s.seenVersion) {
-    const file = await gist.readFile(s.token, s.gistId);
-    const remote = await sync.openFile(file.content, s.key);
-    changed = (await applyRemote(remote.parsed)).changed;
-    s.seenVersion = file.version;
-    remoteKey = remote.key;
-  }
-  const content = sync.buildContent(await db.getAllRecords(), now);
-  const localKey = sync.libraryKey(content.books, content.deleted);
-  if (localKey !== remoteKey) s.seenVersion = await gist.writeFile(s.token, s.gistId, await sync.seal(content, s.key, sync.fromBase64(s.salt)));
-  s.seenKey = localKey;
-  s.lastSynced = now;
-  await db.saveSyncSettings(s);
-  syncState.settings = s;
-  return changed;
 }
 
 /**
@@ -1439,7 +1397,9 @@ async function runSync(options) {
   renderSync();
   let changed = false;
   try {
-    changed = navigator.locks ? await navigator.locks.request('mybooks-sync', syncOnce) : await syncOnce();
+    const result = await syncRun.locked(); // syncrun.js
+    syncState.settings = result ? result.settings : null;
+    changed = Boolean(result && (result.changed || result.moved.length));
     syncState.problem = null;
     syncState.pausedUntil = 0;
     syncState.unreachable = false;
@@ -1563,18 +1523,18 @@ async function turnOnSync() {
     if (!found) {
       const salt = sync.newSalt();
       const key = await sync.deriveKey(pass, salt);
-      const content = sync.buildContent(await db.getAllRecords(), now);
+      const content = sync.buildContent(await db.getAllRecords(), now, await syncRun.copies());
       const created = await gist.createGist(token, await sync.seal(content, key, salt));
       settings = {
         token, gistId: created.id, salt: sync.toBase64(salt), key,
-        seenVersion: created.version, seenKey: sync.libraryKey(content.books, content.deleted), lastSynced: now,
+        seenVersion: created.version, seenKey: sync.libraryKey(content.books, content.deleted, content.positions), lastSynced: now,
       };
     } else {
       const file = await gist.readFile(token, found.id);
       const salt = sync.readEnvelope(file.content).salt;
       const key = await sync.deriveKey(pass, salt);
       const remote = await sync.openFile(file.content, key);
-      counts = (await applyRemote(remote.parsed)).counts;
+      counts = (await syncRun.applyRemote(remote.parsed)).counts;
       settings = { token, gistId: found.id, salt: sync.toBase64(salt), key, seenVersion: file.version, seenKey: remote.key, lastSynced: null };
     }
     await db.saveSyncSettings(settings);

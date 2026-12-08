@@ -414,7 +414,7 @@ testAsync('sync: a wrong passphrase or a changed file doesn\'t open; a newer fil
   assert.strictEqual(await kind(sync.openFile(JSON.stringify(Object.assign({}, env, { data: sync.toBase64(data) })), key)), 'locked');
   assert.strictEqual(await kind(sync.openFile(JSON.stringify(Object.assign({}, env, { v: 2 })), key)), 'newer');
   assert.strictEqual(await kind(sync.openFile('{"hello":1}', key)), 'bad');
-  assert.throws(() => sync.parseContent({ version: 2, books: [], deleted: [] }), (e) => e.kind === 'newer');
+  assert.throws(() => sync.parseContent({ version: 3, books: [], deleted: [], positions: [] }), (e) => e.kind === 'newer');
   assert.throws(() => sync.parseContent({ version: 1, books: [v2Book({ uid: 'q', title: 'Dune', rating: 7 })], deleted: [] }),
     (e) => e.kind === 'bad' && /Book 1, “Dune”: Rating “7”/.test(e.message));
 });
@@ -424,6 +424,76 @@ test('sync: libraryKey ignores order and sees any change', () => {
   assert.strictEqual(sync.libraryKey(c.books, c.deleted), sync.libraryKey(c.books.slice().reverse(), c.deleted.slice().reverse()));
   const edited = c.books.map((b) => Object.assign({}, b, { notes: 'x' }));
   assert.notStrictEqual(sync.libraryKey(c.books, c.deleted), sync.libraryKey(edited, c.deleted));
+});
+
+// Reading positions (Milestone 3, piece 2).
+const HASH_A = 'a'.repeat(64);
+const HASH_B = 'b'.repeat(64);
+const linked = (hash) => ({ epubName: 'book.epub', epubSize: 1000, epubHash: hash });
+const positionLibrary = [
+  Object.assign({ id: 1 }, v2Book(Object.assign({ uid: 'u1', title: 'Dune' }, linked(HASH_A)))),
+  { id: 2, uid: 'u2', deleted: true, deletedAt: '2026-12-02T00:00:00.000Z', modifiedAt: '2026-12-02T00:00:00.000Z' },
+  Object.assign({ id: 3 }, v2Book(Object.assign({ uid: 'u3', title: 'Emma', author: 'Jane Austen' }, linked(HASH_A)))),
+  Object.assign({ id: 4 }, v2Book(Object.assign({ uid: 'u4', title: 'Hyperion', author: 'Dan Simmons' }, linked(HASH_B)))),
+];
+const T1 = '2026-12-06T10:00:00.000Z';
+const T2 = '2026-12-06T11:00:00.000Z';
+const position = (over) => Object.assign({ uid: 'u1', hash: HASH_A, cfi: 'epubcfi(/6/8!/4/2)', fraction: 0.5, chapter: 'Ch 4', at: T2 }, over);
+
+testAsync('sync: reading positions travel in the file (version 2); a version 1 file has none; a bad position names the book', async () => {
+  const copies = [
+    { bookId: 1, hash: HASH_A, hasFile: true, cfi: 'epubcfi(/6/4!/4/2)', fraction: 0.42, chapter: 'Ch 3', positionAt: T1 },
+    { bookId: 2, hash: HASH_A, hasFile: true, cfi: 'epubcfi(/6/4)', fraction: 0.1, chapter: '', positionAt: T1 }, // its book is deleted
+    { bookId: 3, hash: HASH_A, hasFile: true, cfi: '', fraction: null, chapter: '', positionAt: '' }, // never read here
+    { bookId: 4, hash: HASH_A, hasFile: true, cfi: 'epubcfi(/6/2)', fraction: 0.2, chapter: '', positionAt: T1 }, // another file than the book's
+  ];
+  const content = sync.buildContent(positionLibrary, NOW, copies);
+  assert.strictEqual(content.version, 2);
+  assert.deepStrictEqual(content.positions, [{ uid: 'u1', hash: HASH_A, cfi: 'epubcfi(/6/4!/4/2)', fraction: 0.42, chapter: 'Ch 3', at: T1 }]);
+  const salt = sync.newSalt();
+  const key = await sync.deriveKey('correct horse battery', salt);
+  const opened = await sync.openFile(await sync.seal(content, key, salt), key);
+  assert.deepStrictEqual(opened.parsed.positions, content.positions);
+  assert.strictEqual(opened.key, sync.libraryKey(content.books, content.deleted, content.positions));
+  assert.notStrictEqual(opened.key, sync.libraryKey(content.books, content.deleted, [position()]), 'a moved position changes the key');
+
+  assert.deepStrictEqual(sync.parseContent({ version: 1, books: content.books, deleted: [] }).parsed.positions, []);
+  const refused = (positions) => {
+    try { sync.parseContent({ version: 2, books: content.books, deleted: [], positions }); } catch (e) { return e.kind === 'bad' ? e.message : e.kind; }
+    return 'opened';
+  };
+  assert.match(refused(undefined), /reading positions are missing/);
+  assert.match(refused([position({ cfi: 'javascript:alert(1)' })]), /reading position of “Dune”: its place in the book isn't valid/);
+  assert.match(refused([position({ fraction: 1.5 })]), /“Dune”: its progress/);
+  assert.match(refused([position({ hash: 'nope' })]), /“Dune”: its EPUB fingerprint/);
+  assert.match(refused([position({ at: 'yesterday' })]), /“Dune”: its time/);
+  assert.match(refused([position({ chapter: 7 })]), /“Dune”: its chapter/);
+  assert.match(refused([position({ uid: 'gone' })]), /Reading position 1: its book isn't in the file/);
+  assert.match(refused([position(), position()]), /“Dune”: its book has two/);
+  assert.strictEqual(refused([position()]), 'opened');
+});
+
+test('sync: mergePositions: the newer place wins, only for the same file; a book without a copy gets one without its file', () => {
+  const copies = [
+    { bookId: 1, hash: HASH_A, hasFile: true, cfi: 'epubcfi(/6/4!/4/2)', fraction: 0.42, chapter: 'Ch 3', positionAt: T1 },
+    { bookId: 4, hash: HASH_A, hasFile: true, cfi: '', fraction: null, chapter: '', positionAt: '' },
+  ];
+  const merge = (positions) => sync.mergePositions(copies, positionLibrary, positions, NOW);
+  assert.deepStrictEqual(merge([position()]), [{
+    bookId: 1, name: 'book.epub', size: 1000, hash: HASH_A, cfi: 'epubcfi(/6/8!/4/2)', fraction: 0.5, chapter: 'Ch 4', positionAt: T2,
+  }], 'newer: taken');
+  assert.deepStrictEqual(merge([position({ at: '2026-12-06T09:00:00.000Z' })]), [], 'older: kept');
+  assert.strictEqual(merge([position({ at: T1, cfi: 'epubcfi(/6/9)' })]).length, 1, 'same time: the larger place wins on every device');
+  assert.deepStrictEqual(merge([position({ at: T1, cfi: 'epubcfi(/6/2)' })]), [], 'same time, smaller place: kept');
+  assert.strictEqual(merge([position({ at: '2030-01-01T00:00:00.000Z' })])[0].positionAt, NOW, 'a future time counts as now');
+  assert.deepStrictEqual(merge([position({ uid: 'u3' })]), [{
+    bookId: 3, name: 'book.epub', size: 1000, hash: HASH_A, cfi: 'epubcfi(/6/8!/4/2)', fraction: 0.5, chapter: 'Ch 4', positionAt: T2,
+  }], 'no copy here: a record without the file');
+  assert.deepStrictEqual(merge([position({ uid: 'u4', hash: HASH_B })]), [], 'the copy here is another file');
+  assert.deepStrictEqual(merge([position({ uid: 'u3', hash: HASH_B })]), [], 'the book links another file');
+  assert.deepStrictEqual(merge([position({ uid: 'u2' })]), [], 'a deleted book');
+  assert.ok(epubs.newerPosition({ cfi: 'epubcfi(/2)', positionAt: T1 }, null));
+  assert.ok(!epubs.newerPosition({ cfi: '', positionAt: T2 }, { cfi: 'epubcfi(/2)', positionAt: T1 }), 'no place never wins');
 });
 
 test('sync: cleanToken takes the token out of whatever was pasted', () => {

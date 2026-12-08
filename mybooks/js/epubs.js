@@ -11,8 +11,10 @@
  *
  * A book links its EPUB by three fields: epubName, epubSize, epubHash (the
  * file's SHA-256, hex). The file itself, the reading position and the
- * progress are kept on this device only, in db.js's `epubs` store:
+ * progress are kept on this device, in db.js's `epubs` store:
  *   { bookId, bytes, name, size, hash, cfi, fraction, chapter, positionAt }
+ * Positions also travel with sync (sync.js); a position from another device
+ * for a file this device lacks is kept in a record without its file.
  */
 
 /**
@@ -46,6 +48,19 @@ function bookActions(status, epubHere, place) {
   if (status === 'Next Up') return [{ label: 'Read Now', nextStatus: 'Reading', opens: epubHere }];
   if (status === 'Unread') return [{ label: 'Next Up', nextStatus: 'Next Up', opens: false }];
   return [];
+}
+
+/**
+ * Whether a reading position ({ cfi, positionAt }) is newer than the one
+ * kept: a later time wins; at the same time the larger CFI, so every device
+ * picks the same. A position without a place never wins.
+ */
+function newerPosition(incoming, current) {
+  if (!incoming || !incoming.cfi) return false;
+  if (!current || !current.cfi) return true;
+  const a = Date.parse(incoming.positionAt) || 0;
+  const b = Date.parse(current.positionAt) || 0;
+  return a > b || (a === b && incoming.cfi > current.cfi);
 }
 
 /** Progress as a whole percentage, or null when there is none. */
@@ -347,7 +362,7 @@ function cleanPage(text, type, DOMParserCtor, serializer) {
 }
 
 const epubsExports = {
-  hasFile, epubState, bookActions, percent, progressLabel, footLabel, formatSize, looksLikeEpub, fingerprint, isLinkedFile,
+  hasFile, epubState, newerPosition, bookActions, percent, progressLabel, footLabel, formatSize, looksLikeEpub, fingerprint, isLinkedFile,
   languageText, descriptionText, bookDetailsFromEpub, findBookForEpub, matchEpubs, copiesOnDevice,
   READER_CHOICES, FONT_SIZES, READER_DEFAULTS, normalizeReaderSettings, stepFontSize, readerBarColour, readerLayout, readerCss,
   PAGE_TYPES, stripActiveContent, cleanPage,

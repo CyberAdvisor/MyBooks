@@ -3,12 +3,14 @@
  * Gist sync in a real browser, two "devices" (two browser profiles, each
  * with its own storage) sharing one faked GitHub (fake-github.js): setting
  * up on each, a book added on one reaching the other, a deletion going the
- * other way, and two tabs of one device syncing one at a time. Real Web
+ * other way, a reading position read on one opening the reader at that
+ * place on the other (and not saved over by the page settling there), and two tabs of one device syncing one at a time. Real Web
  * Crypto, compression and Web Locks; GitHub's requests are routed to the
  * fake, preflights included.
  */
 const { test, expect } = require('@playwright/test');
 const { fakeGitHub } = require('./fake-github');
+const { buildEpub } = require('./epub-fixture');
 
 test.use({ serviceWorkers: 'block' });
 
@@ -18,7 +20,10 @@ const PASS = 'correct horse battery';
 function watchProblems(page) {
   const problems = [];
   page.on('console', (m) => {
-    if (m.type() === 'error' && !m.text().startsWith('Failed to load resource')) problems.push('console: ' + m.text());
+    if (m.type() !== 'error' || m.text().startsWith('Failed to load resource')) return;
+    // The browser blocking the test book's handlers is the reader's policy working.
+    if (/^Executing inline event handler violates .*'script-src 'self''/.test(m.text())) return;
+    problems.push('console: ' + m.text());
   });
   page.on('pageerror', (e) => problems.push('pageerror: ' + e.message));
   return problems;
@@ -96,6 +101,80 @@ test('two devices: setting up joins their libraries; an addition and a deletion 
   await b.page.waitForTimeout(300);
   await a.page.locator('#syncLine').click();
   await expect(rowTitles(a.page)).toHaveText(['Emma', 'Hyperion']);
+
+  expect(a.page.problems).toEqual([]);
+  expect(b.page.problems).toEqual([]);
+  await a.context.close();
+  await b.context.close();
+});
+
+/** Opens a book's page and gives it the test EPUB (Add EPUB… or Find…). */
+async function giveEpub(page, id) {
+  await toLibrary(page);
+  await page.locator(`.row[data-book-id="${id}"] .row-title`).click();
+  const chooser = page.waitForEvent('filechooser');
+  await page.locator('#epubPickBtn').click();
+  await (await chooser).setFiles({ name: 'a-test-book.epub', mimeType: 'application/epub+zip', buffer: buildEpub() });
+  await expect(page.locator('#epubRow .field-value')).toHaveText('On this device');
+}
+
+/** Opens the reader on a book and waits until it shows a place. */
+async function openReader(page, id) {
+  await page.goto(`/mybooks/reader.html?book=${id}`);
+  await page.waitForFunction(() => window.readerView && window.readerView.lastLocation && window.readerView.lastLocation.cfi);
+}
+const place = (page) => page.evaluate(() => window.readerView.lastLocation.cfi);
+const writes = (gh) => gh.calls.filter((c) => c.startsWith('PATCH')).length;
+
+test('reading positions travel: the reader syncs after page turns, and opens at the newer place on the other device', async ({ browser }) => {
+  test.setTimeout(60000); // two of the reader's 5-second waits before it syncs
+  const gh = fakeGitHub();
+  const a = await device(browser, gh);
+  const aId = await addBook(a.page, 'A Test Book', 'Claude Test');
+  await giveEpub(a.page, aId);
+  await setUpSync(a.page, gh.token);
+  const b = await device(browser, gh);
+  await setUpSync(b.page, gh.token);
+  await b.page.locator('#sheetButtons button', { hasText: 'Done' }).click();
+  const bId = await b.page.evaluate(() => window.db.getAllBooks().then((books) => books[0].id));
+  await giveEpub(b.page, bId); // Find… with the same file
+
+  // A reads two pages; the reader writes the place to the gist about 5 seconds later.
+  await openReader(a.page, aId);
+  const before = writes(gh);
+  const opened = await place(a.page);
+  await a.page.keyboard.press('ArrowRight');
+  await expect.poll(() => place(a.page)).not.toBe(opened);
+  await a.page.keyboard.press('ArrowRight');
+  await a.page.waitForTimeout(800);
+  const first = await place(a.page);
+  await expect.poll(() => writes(gh), { timeout: 10000 }).toBeGreaterThan(before);
+
+  // B's reader opens there (B's Library synced as it opened).
+  await b.page.goto('/mybooks/');
+  await expect(b.page.locator('#syncLineText')).toHaveText(/^Synced /);
+  await openReader(b.page, bId);
+  await expect.poll(() => place(b.page)).toBe(first);
+
+  // The page settling or reflowing (here a narrower window) isn't a page turn: B keeps the place it was given.
+  const given = await b.page.evaluate((id) => window.db.getEpub(id).then((c) => c.positionAt), bId);
+  const size = b.page.viewportSize();
+  await b.page.setViewportSize({ width: 700, height: 600 });
+  await expect.poll(() => place(b.page)).not.toBe(first);
+  await b.page.waitForTimeout(800);
+  expect(await b.page.evaluate((id) => window.db.getEpub(id).then((c) => c.positionAt), bId)).toBe(given);
+  await b.page.setViewportSize(size); // as wide as A again, so the same place shows the same pages
+
+  // A reads on; B, reopening its reader without its Library, is taken to the newer place by the reader's own sync.
+  const again = writes(gh);
+  await a.page.keyboard.press('ArrowRight');
+  await expect.poll(() => place(a.page)).not.toBe(first);
+  await a.page.waitForTimeout(800);
+  const second = await place(a.page);
+  await expect.poll(() => writes(gh), { timeout: 10000 }).toBeGreaterThan(again);
+  await openReader(b.page, bId);
+  await expect.poll(() => place(b.page), { timeout: 10000 }).toBe(second);
+  expect(await b.page.evaluate((id) => window.db.getEpub(id).then((c) => c.cfi), bId)).toBe(second);
 
   expect(a.page.problems).toEqual([]);
   expect(b.page.problems).toEqual([]);

@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.10.3
+- Your place in a book now travels with sync. Read a few pages on one device, and the reader opens at that page on your others. If you open a book before the newer place arrives, the reader moves there as long as you haven't turned a page yet.
+- The reader syncs too: a few seconds after you stop turning pages, and when you leave it.
+- A device without the book's EPUB shows the progress on the Book page with Find…; once the file is found, the reader opens at that place.
+- Your place is now saved only once you turn a page, so just opening a book on one device can't take you back from a page you reached on another.
+- A device still on 1.10.2 that meets the synced file asks you to update My Books before it syncs again.
+
 ## 1.10.2
 - Set Up Sync and Replace Token… take the GitHub token out of whatever you paste, so a dash, a space or a line break pasted along with it no longer makes GitHub refuse it. Password managers are asked to leave the token field alone.
 

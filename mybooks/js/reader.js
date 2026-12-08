@@ -7,8 +7,16 @@
  * settings, kept per device for every book (epubs.js turns them into CSS).
  * On the last page it offers Mark Read once each time the book is opened.
  *
+ * With sync on, the reader syncs too (syncrun.js): as it opens, 5 seconds
+ * after the last page turn, and when the page is hidden. A position is
+ * saved only once you have turned a page (not when the page merely settles
+ * as the book opens), so opening a book on one device can't win over a
+ * newer place read on another; a newer position that arrives before you
+ * turn a page takes the reader there. Sync
+ * problems stay in the console here: the Library shows them when it opens.
+ *
  * A module, loaded after the classic scripts it uses: logic, records,
- * epubs and db. Book pages run no scripts: the page's policy blocks them,
+ * epubs, db, sync, gist and syncrun. Book pages run no scripts: the page's policy blocks them,
  * and their script elements, handlers and javascript: links are removed
  * before a page is shown (epubs.cleanPage).
  */
@@ -16,6 +24,11 @@ import { makeBook } from './foliate/view.js';
 
 const SETTINGS_KEY = 'mybooks_reader_settings';
 const SAVE_DELAY_MS = 600; // a position is saved this long after the last page turn
+const SYNC_DELAY_MS = 5000; // and synced this long after it
+// Why the renderer moved, when it was you: a page turn (keys, taps), a swipe
+// or scrolling. Layout settling as a book opens, a resize and a jump to a
+// synced position move it too ('anchor', 'navigation'), but aren't you.
+const YOUR_MOVES = ['page', 'snap', 'scroll'];
 
 const $ = (id) => document.getElementById(id);
 
@@ -25,7 +38,14 @@ const reader = {
   view: null,
   settings: null,
   saveTimer: null,
+  pending: null,      // a position waiting to be saved
   offeredMarkRead: false,
+  ready: false,       // the book has opened at its saved place
+  moved: false,       // you have turned a page: positions are saved from now on
+  syncTimer: null,
+  syncing: false,
+  syncAgain: false,
+  pausedUntil: 0,     // GitHub asked to wait until then (ms)
 };
 
 /** Shows why there is no book to read, with a way back to its Book page. */
@@ -73,19 +93,73 @@ function changeSetting(key, value) {
   applySettings();
 }
 
-/** Saves the position a moment after the last page turn. */
-function queuePositionSave(position) {
+/** Saves the position waiting to be saved, now. */
+function savePending() {
   clearTimeout(reader.saveTimer);
-  reader.saveTimer = setTimeout(() => {
-    db.saveReadingPosition(reader.bookId, position).catch((e) => console.error('Saving the position failed:', e));
-  }, SAVE_DELAY_MS);
+  const position = reader.pending;
+  reader.pending = null;
+  if (!position) return Promise.resolve();
+  return db.saveReadingPosition(reader.bookId, position).catch((e) => console.error('Saving the position failed:', e));
 }
 
+/** Saves the position a moment after the last page turn, and syncs a few seconds later. */
+function queuePositionSave(position) {
+  reader.pending = position;
+  clearTimeout(reader.saveTimer);
+  reader.saveTimer = setTimeout(savePending, SAVE_DELAY_MS);
+  clearTimeout(reader.syncTimer);
+  reader.syncTimer = setTimeout(syncNow, SYNC_DELAY_MS);
+}
+
+/**
+ * One sync (syncrun.js), if sync is on here and the device is online. When
+ * it brings a newer position for this book and you haven't moved yet, the
+ * reader goes there.
+ */
+async function syncNow() {
+  if (reader.syncing) { reader.syncAgain = true; return; }
+  clearTimeout(reader.syncTimer);
+  if (navigator.onLine === false || reader.pausedUntil > Date.now()) return;
+  reader.syncing = true;
+  try {
+    const result = await syncRun.locked();
+    if (result && result.moved.includes(reader.bookId) && !reader.moved && reader.ready) await goToSyncedPosition();
+  } catch (e) {
+    if (e && e.kind === 'rate') reader.pausedUntil = e.until;
+    console.warn('Sync from the reader stopped:', e && e.message ? e.message : e);
+  } finally {
+    reader.syncing = false;
+  }
+  if (reader.syncAgain) { reader.syncAgain = false; syncNow(); }
+}
+
+/** Goes to the position sync just stored for this book. */
+async function goToSyncedPosition() {
+  const copy = await db.getEpub(reader.bookId);
+  if (!copy || !copy.cfi || reader.moved) return;
+  await reader.view.goTo(copy.cfi);
+}
+
+/** A location as the reader shows and saves it. */
+function placeOf(location) {
+  const chapter = ((location.tocItem && location.tocItem.label) || '').trim();
+  const fraction = typeof location.fraction === 'number' ? location.fraction : null;
+  return { cfi: location.cfi, fraction, chapter };
+}
+
+/**
+ * The renderer moved, for the reason it gives; runs after the view has
+ * updated lastLocation. Once you have moved, every new place is saved.
+ */
+function onRendererRelocate(reason) {
+  if (YOUR_MOVES.includes(reason)) reader.moved = true;
+  if (reader.moved && reader.view.lastLocation) queuePositionSave(placeOf(reader.view.lastLocation));
+}
+
+/** The view moved: the foot line, and Mark Read on the last page. */
 function onRelocate(detail) {
-  const chapter = (detail.tocItem && detail.tocItem.label) || '';
-  const fraction = typeof detail.fraction === 'number' ? detail.fraction : null;
-  $('readerFoot').textContent = epubs.footLabel(chapter.trim(), fraction);
-  queuePositionSave({ cfi: detail.cfi, fraction, chapter: chapter.trim() });
+  const place = placeOf(detail);
+  $('readerFoot').textContent = epubs.footLabel(place.chapter, place.fraction);
   const renderer = reader.view.renderer;
   if (renderer && renderer.atEnd && !reader.offeredMarkRead && reader.book.status !== 'Read') {
     reader.offeredMarkRead = true;
@@ -133,6 +207,11 @@ function wireControls() {
   $('readerMarkRead').addEventListener('click', async () => {
     $('readerFinished').hidden = true;
     reader.book = await db.updateBook(reader.bookId, { status: 'Read' });
+    syncNow();
+  });
+  // Leaving the page (another app, the Library, a closed tab): keep and sync the place now.
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'hidden') savePending().then(syncNow);
   });
 }
 
@@ -162,8 +241,11 @@ async function openBook(copy) {
     doc.addEventListener('click', onBookClick);
   });
   await view.open(book);
+  // Added after the view's own listener, so lastLocation is already the new place.
+  view.renderer.addEventListener('relocate', (e) => onRendererRelocate(e.detail.reason));
   applySettings();
   await view.init({ lastLocation: copy.cfi || null, showTextStart: !copy.cfi });
+  reader.ready = true;
 }
 
 async function start() {
@@ -199,6 +281,8 @@ async function start() {
     }
     $('readerSettingsBtn').hidden = false;
     await openBook(copy);
+    syncNow(); // a newer place read on another device, before you move
+
   } catch (err) {
     console.error('The reader couldn\'t open the book:', err);
     showMissing('This EPUB couldn’t be opened', err && err.message ? err.message : String(err));

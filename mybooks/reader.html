@@ -3,15 +3,15 @@
 <head>
 <meta charset="UTF-8">
 <!-- The reader's own policy. foliate-js styles each book page and its own frame with style elements, and books bring their own, so inline styles are allowed here (and only here); book pages, their images and fonts come from blob: addresses. Scripts still come only from this site, and book pages inherit this policy. -->
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' blob:; img-src 'self' blob: data:; font-src 'self' blob: data:; media-src blob:; frame-src blob:; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' blob:; img-src 'self' blob: data:; font-src 'self' blob: data:; media-src blob:; frame-src blob:; connect-src 'self' https://api.github.com https://gist.githubusercontent.com; object-src 'none'; base-uri 'self'; form-action 'self'">
 <meta name="referrer" content="strict-origin-when-cross-origin">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>My Books</title>
 <meta name="theme-color" content="#FBFAF7">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="apple-touch-icon" href="icons/icon-180.png">
-<link rel="stylesheet" href="style.css?v=1.10.2">
-<script src="js/readertheme.js?v=1.10.2"></script>
+<link rel="stylesheet" href="style.css?v=1.10.3">
+<script src="js/readertheme.js?v=1.10.3"></script>
 </head>
 <body class="reader-page">
 <div class="reader">
@@ -68,10 +68,13 @@
   </div>
 </div>
 
-<script src="js/logic.js?v=1.10.2"></script>
-<script src="js/records.js?v=1.10.2"></script>
-<script src="js/epubs.js?v=1.10.2"></script>
-<script src="js/db.js?v=1.10.2"></script>
-<script type="module" src="js/reader.js?v=1.10.2"></script>
+<script src="js/logic.js?v=1.10.3"></script>
+<script src="js/records.js?v=1.10.3"></script>
+<script src="js/epubs.js?v=1.10.3"></script>
+<script src="js/db.js?v=1.10.3"></script>
+<script src="js/sync.js?v=1.10.3"></script>
+<script src="js/gist.js?v=1.10.3"></script>
+<script src="js/syncrun.js?v=1.10.3"></script>
+<script type="module" src="js/reader.js?v=1.10.3"></script>
 </body>
 </html>

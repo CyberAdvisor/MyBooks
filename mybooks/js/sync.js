@@ -10,19 +10,25 @@
  *     kdf: { name: 'PBKDF2', hash: 'SHA-256', iterations: 600000, salt },
  *     iv, data }
  * salt, iv and data are base64. data is AES-256-GCM over the gzipped JSON of
- * the library: { version: 1, savedAt, books, deleted }, the same books and
- * deletions a backup holds (records.js checks them field by field). The key
+ * the library: { version: 2, savedAt, books, deleted, positions }: the same
+ * books and deletions a backup holds (records.js checks them field by field),
+ * and each book's reading position in the app's reader:
+ *   { uid (the book's), hash (its EPUB's fingerprint), cfi, fraction, chapter, at }
+ * A version 1 file (no positions) is read as having none. The key
  * comes from the passphrase (PBKDF2-SHA-256) with the gist's salt; it is kept
  * on the device and can't be read back out (non-extractable).
  */
 
 const syncRecords = (typeof module !== 'undefined' && module.exports) ? require('./records.js') : window.records;
+const syncEpubs = (typeof module !== 'undefined' && module.exports) ? require('./epubs.js') : window.epubs;
 
 const FILE_NAME = 'mybooks-sync.json';
 const GIST_DESCRIPTION = 'My Books sync (encrypted)';
 const ENVELOPE_FORMAT = 'mybooks-sync';
 const ENVELOPE_VERSION = 1;
-const CONTENT_VERSION = 1;
+const CONTENT_VERSION = 2;
+const MAX_CFI = 4000; // characters; a CFI is a short path into the book
+const MAX_CHAPTER = 500;
 const KDF_ITERATIONS = 600000;
 const MIN_PASSPHRASE = 8;
 
@@ -93,20 +99,69 @@ async function deriveKey(passphrase, salt, c) {
   );
 }
 
-/** What the sync file holds: every live book and every deletion, as a backup has them. */
-function buildContent(allRecords, nowIso) {
+/**
+ * The reading positions to sync, from this device's copies (db.getEpubIndex
+ * entries with their bookId) and records: one per live book whose copy has
+ * a place in the book, a time, and the book's linked file.
+ */
+function positionsOf(copies, allRecords) {
+  const byId = new Map(allRecords.filter((r) => !syncRecords.isTombstone(r) && r.uid).map((r) => [r.id, r]));
+  const out = [];
+  copies.forEach((c) => {
+    const book = byId.get(c.bookId);
+    if (!book || !c.cfi || !c.positionAt || !book.epubHash || c.hash !== book.epubHash) return;
+    const fraction = typeof c.fraction === 'number' && Number.isFinite(c.fraction) ? Math.min(1, Math.max(0, c.fraction)) : null;
+    out.push({ uid: book.uid, hash: c.hash, cfi: c.cfi, fraction, chapter: c.chapter || '', at: c.positionAt });
+  });
+  return out;
+}
+
+/**
+ * The positions from the file that move this device's: for each, the
+ * newer one wins (epubs.newerPosition), only for the book's linked file and
+ * a copy of that same file; a time in the future counts as now. A book with
+ * no copy here gets a record without the file (name and size from its
+ * link), so its Book page shows the progress with Find…. Returns
+ * [{ bookId, name, size, hash, cfi, fraction, chapter, positionAt }] for
+ * db.putPositions.
+ */
+function mergePositions(copies, allRecords, positions, nowIso) {
+  const nowMs = Date.parse(nowIso);
+  const byUid = new Map(allRecords.filter((r) => !syncRecords.isTombstone(r) && r.uid).map((r) => [r.uid, r]));
+  const copyOf = new Map(copies.map((c) => [c.bookId, c]));
+  const out = [];
+  positions.forEach((p) => {
+    const book = byUid.get(p.uid);
+    if (!book || book.epubHash !== p.hash) return;
+    const copy = copyOf.get(book.id);
+    if (copy && copy.hash !== p.hash) return;
+    const at = Math.min(Date.parse(p.at), nowMs);
+    const incoming = { cfi: p.cfi, fraction: p.fraction, chapter: p.chapter, positionAt: new Date(at).toISOString() };
+    if (!syncEpubs.newerPosition(incoming, copy)) return;
+    out.push(Object.assign({ bookId: book.id, name: book.epubName, size: book.epubSize, hash: p.hash }, incoming));
+  });
+  return out;
+}
+
+/** What the sync file holds: every live book, every deletion (as a backup has them) and the reading positions. */
+function buildContent(allRecords, nowIso, copies) {
   const backup = syncRecords.buildBackup(allRecords, nowIso);
-  return { version: CONTENT_VERSION, savedAt: nowIso, books: backup.books, deleted: backup.deleted };
+  return {
+    version: CONTENT_VERSION, savedAt: nowIso, books: backup.books, deleted: backup.deleted,
+    positions: positionsOf(copies || [], allRecords),
+  };
 }
 
 /**
  * The library as one string, for telling whether the device and the file
- * hold the same books, deletions and change times (order doesn't matter).
+ * hold the same books, deletions, change times and positions (order
+ * doesn't matter).
  */
-function libraryKey(books, deleted) {
+function libraryKey(books, deleted, positions) {
   const b = books.map((x) => JSON.stringify([x.uid, syncRecords.contentOf(x), x.modifiedAt])).sort();
   const d = deleted.map((x) => JSON.stringify([x.uid, x.deletedAt, x.modifiedAt])).sort();
-  return JSON.stringify([b, d]);
+  const p = (positions || []).map((x) => JSON.stringify([x.uid, x.hash, x.cfi, x.fraction, x.chapter, x.at])).sort();
+  return JSON.stringify([b, d, p]);
 }
 
 /** The envelope's text for the content: gzipped, then encrypted with a fresh IV. */
@@ -148,15 +203,41 @@ function readEnvelope(text) {
 }
 
 /**
+ * Checks the file's reading positions field by field: each belongs to a
+ * book in the file, once. Returns them, or throws a SyncError('bad')
+ * naming the book and field.
+ */
+function checkPositions(raw, books) {
+  if (!Array.isArray(raw)) throw bad("The synced library's reading positions are missing.");
+  const titles = new Map(books.map((b) => [b.uid, b.title]));
+  const seen = new Set();
+  return raw.map((p, i) => {
+    const which = p && titles.has(p.uid) ? `The reading position of “${titles.get(p.uid) || 'Untitled'}”` : `Reading position ${i + 1}`;
+    const refuse = (why) => { throw bad(`${which}: ${why}`); };
+    if (!p || typeof p !== 'object' || Array.isArray(p)) refuse("isn't a reading position.");
+    if (typeof p.uid !== 'string' || !titles.has(p.uid)) refuse("its book isn't in the file.");
+    if (seen.has(p.uid)) refuse('its book has two.');
+    seen.add(p.uid);
+    if (typeof p.hash !== 'string' || !/^[0-9a-f]{64}$/.test(p.hash)) refuse("its EPUB fingerprint isn't valid.");
+    if (typeof p.cfi !== 'string' || p.cfi.length > MAX_CFI || !/^epubcfi\(.+\)$/.test(p.cfi)) refuse("its place in the book isn't valid.");
+    if (p.fraction !== null && !(typeof p.fraction === 'number' && p.fraction >= 0 && p.fraction <= 1)) refuse("its progress isn't between 0 and 100%.");
+    if (typeof p.chapter !== 'string' || p.chapter.length > MAX_CHAPTER) refuse("its chapter isn't text.");
+    if (typeof p.at !== 'string' || Number.isNaN(Date.parse(p.at))) refuse("its time isn't a date and time.");
+    return { uid: p.uid, hash: p.hash, cfi: p.cfi, fraction: p.fraction, chapter: p.chapter, at: p.at };
+  });
+}
+
+/**
  * Checks the decrypted content: { parsed, key } where parsed is what
- * records.mergeBackup takes and key is its libraryKey; or a SyncError
- * ('newer', or 'bad' naming the book and field).
+ * records.mergeBackup takes, plus `positions` (mergePositions), and key is
+ * its libraryKey; or a SyncError ('newer', or 'bad' naming the book and
+ * field). A version 1 file has no positions.
  */
 function parseContent(content) {
   if (!content || typeof content !== 'object' || Array.isArray(content)) throw bad("The synced library can't be read.");
   if (typeof content.version !== 'number') throw bad("The synced library's version is missing.");
   if (content.version > CONTENT_VERSION) throw new SyncError('newer', NEWER);
-  if (content.version !== CONTENT_VERSION) throw bad("The synced library's version isn't one My Books knows.");
+  if (content.version !== 1 && content.version !== CONTENT_VERSION) throw bad("The synced library's version isn't one My Books knows.");
   if (!Array.isArray(content.books) || !Array.isArray(content.deleted)) throw bad("The synced library's book list is missing.");
   let parsed;
   try {
@@ -165,7 +246,8 @@ function parseContent(content) {
     if (e instanceof syncRecords.BackupError) throw bad(e.message);
     throw e;
   }
-  return { parsed, key: libraryKey(content.books, content.deleted) };
+  parsed.positions = content.version === 1 ? [] : checkPositions(content.positions, content.books);
+  return { parsed, key: libraryKey(content.books, content.deleted, parsed.positions) };
 }
 
 /** Decrypts and checks the file's text with the key: parseContent's result, or a SyncError. */
@@ -250,8 +332,8 @@ function statusLine(s, nowMs) {
 
 const syncExports = {
   FILE_NAME, GIST_DESCRIPTION, ENVELOPE_FORMAT, ENVELOPE_VERSION, CONTENT_VERSION, KDF_ITERATIONS, MIN_PASSPHRASE,
-  SyncError, toBase64, fromBase64, newSalt, deriveKey, buildContent, libraryKey, seal, readEnvelope,
-  parseContent, openFile, cleanToken, passphraseProblem, isRateLimited, retryAt, shortTime, statusLine,
+  SyncError, toBase64, fromBase64, newSalt, deriveKey, positionsOf, mergePositions, buildContent, libraryKey, seal, readEnvelope,
+  checkPositions, parseContent, openFile, cleanToken, passphraseProblem, isRateLimited, retryAt, shortTime, statusLine,
 };
 
 if (typeof module !== 'undefined' && module.exports) {
