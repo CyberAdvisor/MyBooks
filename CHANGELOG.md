@@ -1,5 +1,8 @@
 # Changelog
 
+## 1.10.8
+- mybooks.fyi now counts visits with GoatCounter: which pages of the website, the app and the reader are opened, and from which site. Your library, book titles and EPUB files aren't sent, and the reader is counted without saying which book. The counting script is a copy served from mybooks.fyi, so no outside code runs on the pages. Privacy (What is counted), the Guide and Security say what is sent and kept.
+
 ## 1.10.7
 - Match EPUBs › Link All handles a whole folder at once. Each file goes to the book in your library with the same title and author, and a file with no such book becomes a new book (Unread, filled in from the file). A preview lists every link and new book first, and nothing changes until you confirm it.
 - A file whose book already uses a different EPUB, or a second file for the same book, is listed under Changed with Use New, so no book's file is replaced without your tap.

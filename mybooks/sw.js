@@ -4,7 +4,7 @@
  * without a connection, and keeps each cover image once it has been shown.
  *
  * - The app's files live in a cache named after the version
- *   (`mybooks-v1.10.7`); a new version fills its own cache, then waits until
+ *   (`mybooks-v1.10.8`); a new version fills its own cache, then waits until
  *   the app says "go" (Restart on the update bar). It never takes over by
  *   itself. Older version caches are deleted when it takes over.
  * - Covers (images from other https sites) live in `mybooks-covers`, which
@@ -18,10 +18,10 @@
  * The rules below are plain functions, exported for the Node tests.
  */
 
-const VERSION = 'v1.10.7';
+const VERSION = 'v1.10.8';
 const CACHE_PREFIX = 'mybooks-';
 const COVERS_CACHE = CACHE_PREFIX + 'covers';
-const SCRIPTS = ['logic', 'records', 'epubs', 'db', 'api', 'csv', 'rating', 'epubfile', 'sync', 'gist', 'syncrun', 'app', 'readertheme', 'reader'];
+const SCRIPTS = ['logic', 'records', 'epubs', 'db', 'api', 'csv', 'rating', 'epubfile', 'sync', 'gist', 'syncrun', 'app', 'readertheme', 'reader', 'counting', 'goatcounter/count'];
 // The pinned foliate-js files the reader imports (js/foliate/PINNED.md);
 // they are asked for without ?v=, as the modules import each other.
 const FOLIATE = ['view', 'epub', 'epubcfi', 'paginator', 'fixed-layout', 'progress', 'overlayer', 'text-walker', 'vendor/zip']
@@ -58,7 +58,8 @@ function cachesToDelete(names, version) {
  * How a request is answered:
  *   'page'    - opening My Books or its reader: the cached page (pageFor)
  *   'app'     - one of the app's own files: cached, else the network
- *   'cover'   - an image from another https site: kept once shown
+ *   'cover'   - an image from another https site: kept once shown (not
+ *               GoatCounter's counting image, which is a visit, not a cover)
  *   'network' - anything else, left to the browser
  */
 function routeFor(request, scope) {
@@ -67,6 +68,7 @@ function routeFor(request, scope) {
   const inScope = url.href.startsWith(scope);
   if (request.mode === 'navigate') return inScope ? 'page' : 'network';
   if (inScope) return 'app';
+  if (url.hostname.endsWith('.goatcounter.com')) return 'network';
   if (request.destination === 'image' && url.protocol === 'https:' && url.origin !== new URL(scope).origin) return 'cover';
   return 'network';
 }

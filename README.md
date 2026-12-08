@@ -36,9 +36,11 @@ mybooks/             The actual app - this is the part you'd self-host on its ow
   js/csv.js           CSV import/export
   js/rating.js        1-5 star rating rendering
   js/app.js           Wires everything above to the UI - no business logic of its own
+  js/counting.js      Sets up visit counting (GoatCounter): only on mybooks.fyi, no query strings
+  js/goatcounter/     GoatCounter's count.js, a pinned copy (see PINNED.md there)
 ```
 
-It calls the Open Library public API directly from your browser when you search for a book or tap Refresh from Online Sources. No other network calls are made from the app itself - Google Books is used only by a separate, standalone script (see "Filling in covers after a CSV import" below), not from the browser.
+It calls the Open Library public API directly from your browser when you search for a book or tap Refresh from Online Sources. On mybooks.fyi, each page also sends GoatCounter a visit count (the page's path and title, the referring page without query strings, screen width; see the Privacy page); a copy hosted anywhere else counts nothing. No other network calls are made from the app itself - Google Books is used only by a separate, standalone script (see "Filling in covers after a CSV import" below), not from the browser.
 
 ## Data storage — read this
 
@@ -48,7 +50,7 @@ It calls the Open Library public API directly from your browser when you search 
 - **Browsers can clear it unexpectedly**, especially on iOS - storage can be evicted under storage pressure, after a restart, or after a period of inactivity. This is a platform limitation, not something the app can prevent.
 - **Manual backup/restore is built in** for exactly this reason: open the Backup tab, tap "Backup Now" to download a dated `.json` file, and restore from it later if your library ever disappears.
 - **No sharing between devices.** Adding a book on your phone doesn't make it appear on your laptop - each browser/device has its own separate library, though you can move a backup file between devices manually (AirDrop, iCloud Drive, email, whatever you'd normally use to move a file).
-- **The only outside requests the app makes are Open Library searches** (the title and author you search for, when you search or refresh) - what you own, are reading or rated stays in your browser.
+- **The only outside requests the app makes are Open Library searches** (the title and author you search for, when you search or refresh) **and, on mybooks.fyi, visit counts to GoatCounter** (which page, never your library) - what you own, are reading or rated stays in your browser.
 - **The code being public does not expose your data** - see the hosting note below.
 
 ## Hosting your own copy on GitHub Pages

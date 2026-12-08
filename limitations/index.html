@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Risks and limitations — My Books</title>
 <meta name="description" content="Read this before you rely on My Books.">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'none'; style-src 'self'; img-src 'self'; object-src 'none'; base-uri 'self'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' https://mybooksfyi.goatcounter.com; connect-src 'self' https://mybooksfyi.goatcounter.com; object-src 'none'; base-uri 'self'; form-action 'none'">
 <meta name="referrer" content="strict-origin-when-cross-origin">
 <link rel="stylesheet" href="../site.css">
 </head>
@@ -103,5 +103,7 @@
   </div>
 </footer>
 
+<script src="/mybooks/js/counting.js"></script>
+<script data-goatcounter="https://mybooksfyi.goatcounter.com/count" async src="/mybooks/js/goatcounter/count.js"></script>
 </body>
 </html>

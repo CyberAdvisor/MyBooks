@@ -172,3 +172,37 @@ for (const address of WEBSITE) {
     expect(problems).toEqual([]);
   });
 }
+
+// GoatCounter: one count per page, to mybooksfyi.goatcounter.com, with the
+// path but never the query, and the page's own title (not a book's).
+test('each page sends one count to GoatCounter, without its query or a book\'s title', async ({ page }) => {
+  const counts = [];
+  await page.route('https://mybooksfyi.goatcounter.com/**', (route) => {
+    counts.push(new URL(route.request().url()));
+    return route.fulfill({ status: 200, contentType: 'image/gif', body: '' });
+  });
+  // count.js never counts on localhost; the test allows it, as counting.js says.
+  await page.addInitScript(() => { window.goatcounter = { allow_local: true }; });
+  const visit = async (address, path, title, go = () => page.goto(address)) => {
+    const before = counts.length;
+    await go();
+    await expect.poll(() => counts.length).toBe(before + 1);
+    await page.waitForTimeout(500);
+    expect(counts.length, address + ': one count').toBe(before + 1);
+    const sent = counts[before];
+    expect(sent.pathname).toBe('/count');
+    expect(sent.searchParams.get('p')).toBe(path);
+    expect(sent.searchParams.get('t')).toBe(title);
+    expect(sent.searchParams.has('q'), address + ': no query sent').toBe(false);
+    expect(sent.search.includes('book=') || sent.search.includes('secret'), address + ': nothing from the query').toBe(false);
+  };
+  await visit('/guide/?secret=1', '/guide/', 'Guide — My Books');
+  await visit('/mybooks/?secret=1', '/mybooks/', 'My Books');
+  await page.evaluate(() => db.addBook({ title: 'Claude test – delete me', author: 'Nobody', status: 'Unread' }));
+  await visit('/mybooks/reader?book=1', '/mybooks/reader', 'My Books');
+  // Coming back from the reader: the referring address loses its query
+  // (as ‹ My Books does), so the browser sends the reader's address as the referrer.
+  await visit('‹ My Books', '/mybooks/', 'My Books', () => page.evaluate(() => { location.href = './#book=1'; }));
+  expect(counts.at(-1).searchParams.get('r')).toBe('http://localhost:4173/mybooks/reader');
+});
+

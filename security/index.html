@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Security — My Books</title>
 <meta name="description" content="How My Books protects your library, and what it can’t protect against.">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'none'; style-src 'self'; img-src 'self'; object-src 'none'; base-uri 'self'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' https://mybooksfyi.goatcounter.com; connect-src 'self' https://mybooksfyi.goatcounter.com; object-src 'none'; base-uri 'self'; form-action 'none'">
 <meta name="referrer" content="strict-origin-when-cross-origin">
 <link rel="stylesheet" href="../site.css">
 </head>
@@ -55,8 +55,8 @@
 <h2 id="site">The app and this website</h2>
 <ul>
   <li>mybooks.fyi is static files on Cloudflare, with no server code and no database.</li>
-  <li>Every page carries a Content Security Policy. The app's scripts and styles come only from mybooks.fyi, and it connects only to mybooks.fyi, Open Library and GitHub. The website pages run no scripts. Only the reader allows inline styles, which books bring with them.</li>
-  <li>No scripts or other resources from other sites are loaded on any page.</li>
+  <li>Every page carries a Content Security Policy. Scripts and styles come only from mybooks.fyi. The app connects only to mybooks.fyi, Open Library, GitHub and GoatCounter; the website pages only to mybooks.fyi and GoatCounter. Only the reader allows inline styles, which books bring with them.</li>
+  <li>No scripts or other resources from other sites are loaded on any page. GoatCounter's counting script is a reviewed copy pinned in the code and served from mybooks.fyi; only the counts go to GoatCounter (see <a href="/privacy/#counted">What is counted</a>).</li>
   <li>My Books refuses to run inside another site's page.</li>
   <li>Everything you type is shown as plain text, never as HTML.</li>
   <li>Backup files and CSV files are checked before anything changes; a cover must be an https address or an image.</li>
@@ -105,5 +105,7 @@
   </div>
 </footer>
 
+<script src="/mybooks/js/counting.js"></script>
+<script data-goatcounter="https://mybooksfyi.goatcounter.com/count" async src="/mybooks/js/goatcounter/count.js"></script>
 </body>
 </html>

@@ -627,7 +627,7 @@ test('sw: appFiles lists the page, styles, every script, manifest, icons and the
   const files = sw.appFiles('v1.7.2');
   assert.strictEqual(files[0], './');
   assert.ok(files.includes('style.css?v=1.7.2'));
-  ['logic', 'records', 'epubs', 'db', 'api', 'csv', 'rating', 'app', 'reader'].forEach((n) => assert.ok(files.includes(`js/${n}.js?v=1.7.2`), n));
+  ['logic', 'records', 'epubs', 'db', 'api', 'csv', 'rating', 'app', 'reader', 'counting', 'goatcounter/count'].forEach((n) => assert.ok(files.includes(`js/${n}.js?v=1.7.2`), n));
   assert.ok(files.includes('reader'), 'the reader, without .html');
   ['view', 'epub', 'epubcfi', 'paginator', 'vendor/zip'].forEach((n) => assert.ok(files.includes(`js/foliate/${n}.js`), n + ', without ?v= as the modules import it'));
   ['manifest.webmanifest', 'sample-import.csv', 'icons/icon-180.png', 'icons/icon-192.png', 'icons/icon-512.png'].forEach((f) => assert.ok(files.includes(f), f));
@@ -651,6 +651,7 @@ test('sw: routeFor: opening the app, its files, covers from other https sites, e
   assert.strictEqual(sw.routeFor(req('https://openlibrary.org/search.json?title=Dune', { mode: 'cors' }), scope), 'network');
   assert.strictEqual(sw.routeFor(req(scope + 'js/app.js', { method: 'POST' }), scope), 'network');
   assert.strictEqual(sw.routeFor(req(scope + 'reader?book=3', { mode: 'navigate' }), scope), 'page');
+  assert.strictEqual(sw.routeFor(req('https://mybooksfyi.goatcounter.com/count?p=%2Fmybooks%2F', { destination: 'image' }), scope), 'network', 'a count is a visit, never kept as a cover');
 });
 
 test('sw: pageFor: the reader is answered with the reader page, anything else with the Library', () => {
@@ -659,6 +660,25 @@ test('sw: pageFor: the reader is answered with the reader page, anything else wi
   assert.strictEqual(sw.pageFor(scope + 'reader.html?book=3'), 'reader', 'an address from before 1.10.4');
   assert.strictEqual(sw.pageFor(scope + '#book=3'), './');
   assert.strictEqual(sw.pageFor(scope + 'index.html'), './');
+});
+
+// ---------- counting.js (GoatCounter set-up) ----------
+
+test('counting.js: counts only on mybooks.fyi and the draft; sends the path, the page\'s own title and the referrer without query', () => {
+  const vm = require('vm');
+  const source = require('fs').readFileSync(require('path').join(__dirname, 'js', 'counting.js'), 'utf8');
+  const run = (host, pathname, title) => {
+    const window = {};
+    vm.runInNewContext(source, { window, location: { hostname: host, pathname }, document: { title } });
+    return window.goatcounter;
+  };
+  ['mybooks.fyi', 'www.mybooks.fyi', 'draft-mybooks.r2pdk5r2jm.workers.dev'].forEach((host) => assert.strictEqual(run(host, '/', 'x').no_onload, undefined, host));
+  ['cyberadvisor.github.io', 'example.com', 'localhost'].forEach((host) => assert.strictEqual(run(host, '/', 'x').no_onload, true, host + ': someone\'s own copy counts nothing'));
+  const gc = run('mybooks.fyi', '/mybooks/reader', 'My Books');
+  assert.strictEqual(gc.path('/mybooks/reader?book=3'), '/mybooks/reader');
+  assert.strictEqual(gc.title('Dune · My Books'), 'My Books', 'the title as the page was written');
+  assert.strictEqual(gc.referrer('https://mybooks.fyi/mybooks/reader?book=3#x'), 'https://mybooks.fyi/mybooks/reader');
+  assert.strictEqual(gc.no_events, true);
 });
 
 // ---------- epubs.js ----------

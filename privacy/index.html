@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Privacy — My Books</title>
 <meta name="description" content="What My Books stores, where, and who can read it.">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'none'; style-src 'self'; img-src 'self'; object-src 'none'; base-uri 'self'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' https://mybooksfyi.goatcounter.com; connect-src 'self' https://mybooksfyi.goatcounter.com; object-src 'none'; base-uri 'self'; form-action 'none'">
 <meta name="referrer" content="strict-origin-when-cross-origin">
 <link rel="stylesheet" href="../site.css">
 </head>
@@ -41,17 +41,29 @@
   </tbody>
 </table>
 
+<h2 id="counted">What is counted</h2>
+<p>My Books counts visits with GoatCounter, so the person who runs it can see which pages are used and where visitors come from. When a page of mybooks.fyi, the app or the reader opens, your browser sends GoatCounter:</p>
+<ul>
+  <li>the page's address, without anything after a <code>?</code> or <code>#</code> (the reader is counted as <code>/mybooks/reader</code>, not by book);</li>
+  <li>the page's title as written in the page (the reader's is “My Books”, not the book's title);</li>
+  <li>the address of the page you came from, also without anything after a <code>?</code> or <code>#</code>;</li>
+  <li>your screen width, and, as with any web request, your IP address and your browser's details.</li>
+</ul>
+<p>For each visit, GoatCounter keeps the time, the page, the page you came from, your browser, system, screen width, language and country, under a random visit ID. It works out your country from your IP address but doesn't keep the IP address or your browser's full details. To count a repeat visit only once, it holds your IP address and browser details in memory for up to 8 hours. It sets no cookies and stores nothing on your device. The counts are seen by the person who runs My Books, in GoatCounter.</p>
+<p>My Books doesn't send GoatCounter your library, book titles, EPUB files, reading positions, token or passphrase. Nothing is counted while My Books works offline, or on someone's own copy of My Books. A content blocker that blocks <code>mybooksfyi.goatcounter.com</code> stops the counting; My Books works the same without it.</p>
+
 <h2 id="not-collected">What My Books doesn't collect</h2>
 <ul>
-  <li>No analytics, tracking, ads or cookies.</li>
+  <li>No ads, no cookies, and no tracking across other sites.</li>
   <li>No accounts: there is nothing to sign up for with My Books.</li>
-  <li>The app's policy lets it connect only to mybooks.fyi itself, Open Library, and GitHub's API and file addresses (for sync). Covers load as images from the address saved with the book. The website pages run no scripts at all.</li>
+  <li>The app's policy lets it connect only to mybooks.fyi itself, Open Library, GitHub's API and file addresses (for sync), and GoatCounter (for counting visits). Covers load as images from the address saved with the book. The website pages run only the counting script, a copy served from mybooks.fyi, and connect only to GoatCounter.</li>
 </ul>
 
 <h2 id="services">Other services</h2>
 <ul>
   <li><strong>Open Library</strong> (run by the Internet Archive): when you search or tap Refresh from Online Sources, Open Library receives the title and author you typed and your IP address. Covers from Open Library load from covers.openlibrary.org; a cover with another address loads from that site. <a href="https://archive.org/about/terms.php">Internet Archive terms and privacy</a></li>
   <li><strong>GitHub</strong>, with sync on: receives your token with each request, the encrypted file, your IP address and when you sync. It keeps the gist's earlier versions in its history, each encrypted. <a href="https://docs.github.com/en/site-policy/privacy-policies/github-general-privacy-statement">GitHub General Privacy Statement</a></li>
+  <li><strong>GoatCounter</strong> receives the counts described in <a href="#counted">What is counted</a>. <a href="https://www.goatcounter.com/help/privacy">GoatCounter privacy policy</a></li>
   <li><strong>Cloudflare</strong> serves mybooks.fyi. Like any web host, it receives your IP address, the page asked for and your browser's details. <a href="https://www.cloudflare.com/privacypolicy/">Cloudflare Privacy Policy</a></li>
   <li>Links in the app to GitHub (Change log, Report a problem) and Ko-fi (Support My Books) open those sites only when you tap them.</li>
 </ul>
@@ -95,5 +107,7 @@
   </div>
 </footer>
 
+<script src="/mybooks/js/counting.js"></script>
+<script data-goatcounter="https://mybooksfyi.goatcounter.com/count" async src="/mybooks/js/goatcounter/count.js"></script>
 </body>
 </html>

@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>MyBooks — a free, private reading tracker</title>
 <meta name="description" content="Keep track of what you're reading, waiting on, and have finished. No install, no hosting, no account, no cost. Your data stays on your own device.">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'none'; style-src 'self'; img-src 'self'; object-src 'none'; base-uri 'self'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' https://mybooksfyi.goatcounter.com; connect-src 'self' https://mybooksfyi.goatcounter.com; object-src 'none'; base-uri 'self'; form-action 'none'">
 <meta name="referrer" content="strict-origin-when-cross-origin">
 <link rel="stylesheet" href="site.css">
 </head>
@@ -71,7 +71,7 @@
       Before the first step arrives, MyBooks will ask you once to back up your library. It's worth
       doing now anyway: open the Backup tab and tap Backup Now.
     </p>
-    <p class="muted">Already done: MyBooks no longer loads analytics or any other outside scripts.</p>
+    <p class="muted">Already done: MyBooks loads no outside scripts. Visits are counted with GoatCounter, through a copy of its script served from mybooks.fyi, and your library isn't sent: see <a href="/privacy/#counted">What is counted</a>.</p>
   </div>
 </section>
 
@@ -171,5 +171,7 @@
   </div>
 </footer>
 
+<script src="/mybooks/js/counting.js"></script>
+<script data-goatcounter="https://mybooksfyi.goatcounter.com/count" async src="/mybooks/js/goatcounter/count.js"></script>
 </body>
 </html>

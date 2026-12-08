@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Guide — My Books</title>
 <meta name="description" content="How to set up My Books, add your books, read EPUBs and sync your devices.">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'none'; style-src 'self'; img-src 'self'; object-src 'none'; base-uri 'self'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' https://mybooksfyi.goatcounter.com; connect-src 'self' https://mybooksfyi.goatcounter.com; object-src 'none'; base-uri 'self'; form-action 'none'">
 <meta name="referrer" content="strict-origin-when-cross-origin">
 <link rel="stylesheet" href="../site.css">
 </head>
@@ -51,6 +51,7 @@
 <ul>
   <li>My Books runs in your browser. It is made for Safari on Mac, iPhone and iPad, and works in other current browsers.</li>
   <li>Nothing to sign up for. Sync is optional and needs a free GitHub account.</li>
+  <li>My Books counts visits with GoatCounter: which pages are opened, and from which site. Your library isn't sent. See <a href="/privacy/#counted">What is counted</a>.</li>
   <li>Your library and EPUB files are kept on each device. Read <a href="/limitations/#device">Your device's copy</a> before you add many books.</li>
 </ul>
 
@@ -238,5 +239,7 @@
   </div>
 </footer>
 
+<script src="/mybooks/js/counting.js"></script>
+<script data-goatcounter="https://mybooksfyi.goatcounter.com/count" async src="/mybooks/js/goatcounter/count.js"></script>
 </body>
 </html>

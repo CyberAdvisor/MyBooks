@@ -257,10 +257,16 @@ await test('pages carry a Content Security Policy and load nothing inline or fro
     assert.match(csp, /default-src 'self'/, name);
     assert.doesNotMatch(csp, /unsafe-eval/, name);
     const website = name === 'landing' || WEBSITE_PAGES.includes(name);
-    if (website) assert.match(csp, /script-src 'none';/, name + ': the website runs no scripts');
-    else assert.match(csp, /script-src 'self';/, name + ': scripts only from the site');
+    assert.match(csp, /script-src 'self';/, name + ': scripts only from the site');
     if (name !== 'reader') assert.doesNotMatch(csp, /unsafe-inline/, name + ': inline styles only on the reader page');
-    assert.doesNotMatch(html, /<script(?![^>]*\ssrc="js\/)[^>]*>/, name + ': inline or third-party <script>');
+    assert.doesNotMatch(html, /<script(?![^>]*\ssrc="(\/mybooks\/)?js\/)[^>]*>/, name + ': inline or third-party <script>');
+    // GoatCounter: the pinned copy, served from the site, after counting.js; counts go to one address only.
+    const scripts = Array.from(html.matchAll(/<script\b[^>]*\ssrc="([^"]+)"/g), (m) => m[1].replace(/\?v=[\d.]+$/, ''));
+    const prefix = website ? '/mybooks/js/' : 'js/';
+    assert.deepStrictEqual(scripts.slice(-2), [prefix + 'counting.js', prefix + 'goatcounter/count.js'], name + ': counting.js, then the pinned count.js, last');
+    assert.ok(html.includes('<script data-goatcounter="https://mybooksfyi.goatcounter.com/count" async src="' + prefix + 'goatcounter/count.js'), name + ': counts go to mybooksfyi.goatcounter.com');
+    assert.match(csp, /connect-src [^;]*https:\/\/mybooksfyi\.goatcounter\.com;/, name + ': may send counts to GoatCounter');
+    assert.deepStrictEqual((csp.match(/https:\/\/[^\s;]+/g) || []).filter((a) => !/openlibrary|github/.test(a)), Array(csp.match(/goatcounter/g).length).fill('https://mybooksfyi.goatcounter.com'), name + ': no other outside address');
     assert.doesNotMatch(html, /\sstyle="/, name + ': style="" attribute');
     assert.doesNotMatch(html, /<style[\s>]/, name + ': <style> block');
     assert.doesNotMatch(html, /\ssrc="https?:\/\/|<link\b[^>]*\shref="https?:\/\//, name + ': resource from another site');
@@ -274,7 +280,7 @@ await test('pages carry a Content Security Policy and load nothing inline or fro
   const setup = HTML.slice(HTML.indexOf('id="syncSetupView"'), HTML.indexOf('id="syncView"'));
   assert.ok(setup.includes('href="../limitations/"'), 'Set Up Sync links to Risks and limitations');
   const appCsp = HTML.match(/<meta http-equiv="Content-Security-Policy" content="([^"]+)"/)[1];
-  assert.match(appCsp, /connect-src 'self' https:\/\/openlibrary\.org https:\/\/api\.github\.com https:\/\/gist\.githubusercontent\.com;/, 'connect-src: the site, Open Library and GitHub (sync) only');
+  assert.match(appCsp, /connect-src 'self' https:\/\/openlibrary\.org https:\/\/api\.github\.com https:\/\/gist\.githubusercontent\.com https:\/\/mybooksfyi\.goatcounter\.com;/, 'connect-src: the site, Open Library, GitHub (sync) and GoatCounter only');
   assert.doesNotMatch(HTML, /maximum-scale/, 'pinch-zoom stays on');
   assert.doesNotMatch(HTML, /(fill|stroke)="#/, 'colours come from style.css, not the markup');
   const appJs = fs.readFileSync(path.join(APP_DIR, 'js', 'app.js'), 'utf8');
@@ -282,7 +288,10 @@ await test('pages carry a Content Security Policy and load nothing inline or fro
   assert.doesNotMatch(appJs, /innerHTML/, 'app.js builds elements, never HTML strings');
   const readerCsp = readerHtml.match(/<meta http-equiv="Content-Security-Policy" content="([^"]+)"/)[1];
   assert.match(readerCsp, /frame-src blob:;/, 'reader: book pages from blob: only');
-  assert.match(readerCsp, /connect-src 'self' https:\/\/api\.github\.com https:\/\/gist\.githubusercontent\.com;/, 'reader: the site and GitHub (sync) only');
+  assert.match(readerCsp, /connect-src 'self' https:\/\/api\.github\.com https:\/\/gist\.githubusercontent\.com https:\/\/mybooksfyi\.goatcounter\.com;/, 'reader: the site, GitHub (sync) and GoatCounter only');
+  const pinned = fs.readFileSync(path.join(APP_DIR, 'js', 'goatcounter', 'count.js'), 'utf8');
+  assert.match(pinned, /released under the ISC license/, 'count.js keeps its licence header');
+  assert.doesNotMatch(pinned, /location\.search,/, 'count.js never sends the page\'s query (PINNED.md)');
   const readerHead = readerHtml.split('</head>')[0];
   assert.match(readerHead, /<script src="js\/readertheme\.js\?v=[\d.]+"><\/script>/, 'reader: the theme is applied in <head>, before the first paint');
   assert.strictEqual(readerHtml.indexOf('<script'), readerHtml.indexOf('<script src="js/readertheme.js'), 'reader: the theme script runs before any other');
