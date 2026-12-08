@@ -1,6 +1,6 @@
 /**
  * reader.js
- * The EPUB reader page (reader.html?book=<id>): opens the book's EPUB kept
+ * The EPUB reader page (reader.html, opened as reader?book=<id>): opens the book's EPUB kept
  * on this device with the pinned foliate-js (js/foliate/), at the saved
  * position, and keeps the position as you read. Page turns: tap the left or
  * right third, swipe (foliate-js), or the arrow keys. Aa opens the reading

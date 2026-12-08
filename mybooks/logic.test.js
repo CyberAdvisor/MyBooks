@@ -628,7 +628,7 @@ test('sw: appFiles lists the page, styles, every script, manifest, icons and the
   assert.strictEqual(files[0], './');
   assert.ok(files.includes('style.css?v=1.7.2'));
   ['logic', 'records', 'epubs', 'db', 'api', 'csv', 'rating', 'app', 'reader'].forEach((n) => assert.ok(files.includes(`js/${n}.js?v=1.7.2`), n));
-  assert.ok(files.includes('reader.html'));
+  assert.ok(files.includes('reader'), 'the reader, without .html');
   ['view', 'epub', 'epubcfi', 'paginator', 'vendor/zip'].forEach((n) => assert.ok(files.includes(`js/foliate/${n}.js`), n + ', without ?v= as the modules import it'));
   ['manifest.webmanifest', 'sample-import.csv', 'icons/icon-180.png', 'icons/icon-192.png', 'icons/icon-512.png'].forEach((f) => assert.ok(files.includes(f), f));
 });
@@ -650,12 +650,13 @@ test('sw: routeFor: opening the app, its files, covers from other https sites, e
   assert.strictEqual(sw.routeFor(req('http://covers.example/1.jpg', { destination: 'image' }), scope), 'network', 'not https');
   assert.strictEqual(sw.routeFor(req('https://openlibrary.org/search.json?title=Dune', { mode: 'cors' }), scope), 'network');
   assert.strictEqual(sw.routeFor(req(scope + 'js/app.js', { method: 'POST' }), scope), 'network');
-  assert.strictEqual(sw.routeFor(req(scope + 'reader.html?book=3', { mode: 'navigate' }), scope), 'page');
+  assert.strictEqual(sw.routeFor(req(scope + 'reader?book=3', { mode: 'navigate' }), scope), 'page');
 });
 
 test('sw: pageFor: the reader is answered with the reader page, anything else with the Library', () => {
   const scope = 'https://example.github.io/mybooks-next/mybooks/';
-  assert.strictEqual(sw.pageFor(scope + 'reader.html?book=3'), 'reader.html');
+  assert.strictEqual(sw.pageFor(scope + 'reader?book=3'), 'reader');
+  assert.strictEqual(sw.pageFor(scope + 'reader.html?book=3'), 'reader', 'an address from before 1.10.4');
   assert.strictEqual(sw.pageFor(scope + '#book=3'), './');
   assert.strictEqual(sw.pageFor(scope + 'index.html'), './');
 });

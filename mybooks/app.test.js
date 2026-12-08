@@ -281,7 +281,7 @@ await test('pages carry a Content Security Policy and load nothing inline or fro
   const sw = require('./sw.js');
   assert.strictEqual(sw.VERSION, appJs.match(/APP_VERSION = '([^']+)'/)[1], 'sw.js VERSION matches APP_VERSION');
   const pageFiles = Array.from((HTML + readerHtml).matchAll(/\s(?:src|href)="((?:js\/|style\.css|manifest|icons\/)[^"]*)"/g), (m) => m[1]);
-  assert.ok(sw.appFiles(sw.VERSION).includes('reader.html'), 'sw.js keeps the reader page');
+  assert.ok(sw.appFiles(sw.VERSION).includes('reader'), 'sw.js keeps the reader page');
   const readerJs = fs.readFileSync(path.join(APP_DIR, 'js', 'reader.js'), 'utf8');
   Array.from(readerJs.matchAll(/from '\.\/([^']+)'/g), (m) => 'js/' + m[1]).forEach((f) => assert.ok(sw.appFiles(sw.VERSION).includes(f), `sw.js doesn't keep ${f}`));
   ['view', 'epub', 'paginator'].forEach((n) => {
@@ -291,7 +291,9 @@ await test('pages carry a Content Security Policy and load nothing inline or fro
       .forEach((f) => assert.ok(fs.existsSync(path.join(APP_DIR, 'js', 'foliate', f)), `foliate ${n}.js imports ${f}, which is missing`));
   });
   pageFiles.forEach((f) => assert.ok(sw.appFiles(sw.VERSION).includes(f), `sw.js doesn't keep ${f}`));
-  sw.appFiles(sw.VERSION).filter((f) => f !== './').forEach((f) => assert.ok(fs.existsSync(path.join(APP_DIR, f.split('?')[0])), `${f} is missing`));
+  // A page asked for without .html (the reader) is its .html file, as the hosts serve it.
+  const fileOf = (f) => { const name = f.split('?')[0]; return path.extname(name) ? name : name + '.html'; };
+  sw.appFiles(sw.VERSION).filter((f) => f !== './').forEach((f) => assert.ok(fs.existsSync(path.join(APP_DIR, fileOf(f))), `${f} is missing`));
   const manifest = JSON.parse(fs.readFileSync(path.join(APP_DIR, 'manifest.webmanifest'), 'utf8'));
   manifest.icons.forEach((icon) => assert.ok(sw.appFiles(sw.VERSION).includes(icon.src), `sw.js doesn't keep ${icon.src}`));
 });

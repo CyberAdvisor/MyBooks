@@ -80,7 +80,7 @@ for (const [theme, colour] of [['dark', 'rgb(0, 0, 0)'], ['light', 'rgb(251, 250
     await page.addInitScript((t) => localStorage.setItem('mybooks_reader_settings', JSON.stringify({ theme: t })), theme);
     // Without reader.js the page shows only what the <head> script did.
     await page.route('**/js/reader.js*', (route) => route.abort());
-    await page.goto('/mybooks/reader.html?book=1');
+    await page.goto('/mybooks/reader?book=1');
     await expect(page.locator('html')).toHaveClass(new RegExp(`theme-${theme}`));
     await expect(page.locator('meta[name="theme-color"]')).toHaveAttribute('content', colour);
     const bg = await page.evaluate(() => [document.documentElement, document.body, document.querySelector('.reader-bar')]
@@ -94,8 +94,11 @@ const fraction = (page) => page.evaluate(() => window.readerView.lastLocation.fr
 test('Read Now opens the EPUB in the reader; its scripts don\'t run; arrow keys turn pages; the place is kept', async ({ page }) => {
   const problems = watchProblems(page);
   const id = await addBookWithEpub(page, 'Next Up');
+  const redirected = [];
+  page.on('request', (r) => { if (r.redirectedFrom()) redirected.push(r.redirectedFrom().url()); });
   await page.locator('#detailBookActions button[data-action="Read Now"]').click();
-  await expect(page).toHaveURL(new RegExp(`reader\\.html\\?book=${id}$`));
+  await expect(page).toHaveURL(new RegExp(`/mybooks/reader\\?book=${id}$`));
+  expect(redirected).toEqual([]); // opened at the address the host serves as is
   await waitForBook(page);
   await expect(page.locator('#readerTitle')).toHaveText('A Test Book');
   await expect(page.locator('#readerFoot')).toHaveText(/^Chapter 1 · \d+%$/);
@@ -123,7 +126,7 @@ test('Read Now opens the EPUB in the reader; its scripts don\'t run; arrow keys 
 
 test('a tap on the right third turns the page forward; the left third goes back', async ({ page }) => {
   const id = await addBookWithEpub(page, 'Reading');
-  await page.goto(`/mybooks/reader.html?book=${id}`);
+  await page.goto(`/mybooks/reader?book=${id}`);
   await waitForBook(page);
   const box = await page.locator('#readerBook').boundingBox();
   const start = await fraction(page);
@@ -137,7 +140,7 @@ test('a tap on the right third turns the page forward; the left third goes back'
 
 test('reading settings reach the book\'s pages and are kept for the next book opened', async ({ page }) => {
   const id = await addBookWithEpub(page, 'Reading');
-  await page.goto(`/mybooks/reader.html?book=${id}`);
+  await page.goto(`/mybooks/reader?book=${id}`);
   await waitForBook(page);
   const bookStyle = () => page.frames().find((f) => f.url().startsWith('blob:')).evaluate(() => {
     const cs = getComputedStyle(document.documentElement);
@@ -166,7 +169,7 @@ test('reading settings reach the book\'s pages and are kept for the next book op
 
 test('the last page offers Mark Read, which sets Status Read and Finished', async ({ page }) => {
   const id = await addBookWithEpub(page, 'Reading');
-  await page.goto(`/mybooks/reader.html?book=${id}`);
+  await page.goto(`/mybooks/reader?book=${id}`);
   await waitForBook(page);
   await expect(page.locator('#readerFinished')).toBeHidden();
   await page.evaluate(() => window.readerView.goTo(2));
@@ -181,7 +184,7 @@ test('the last page offers Mark Read, which sets Status Read and Finished', asyn
 
 test('‹ My Books returns to the Book page; a book without its EPUB here says so', async ({ page }) => {
   const id = await addBookWithEpub(page, 'Reading');
-  await page.goto(`/mybooks/reader.html?book=${id}`);
+  await page.goto(`/mybooks/reader?book=${id}`);
   await waitForBook(page);
   await page.locator('#readerBack').click();
   await expect(page.locator('#detailView')).toHaveClass(/active/);
@@ -189,7 +192,7 @@ test('‹ My Books returns to the Book page; a book without its EPUB here says s
   await expect(page).toHaveURL(/\/mybooks\/$/);
 
   const other = await page.evaluate(() => window.db.addBook(Object.assign(window.db.emptyBook(), { title: 'Paper Only', author: 'X' })));
-  await page.goto(`/mybooks/reader.html?book=${other}`);
+  await page.goto(`/mybooks/reader?book=${other}`);
   await expect(page.locator('#readerMissingTitle')).toHaveText('This book’s EPUB isn’t on this device');
   await expect(page.locator('#readerSettingsBtn')).toBeHidden();
 });
@@ -216,7 +219,7 @@ test('an EPUB kept the old way (a Blob) opens in the reader, which keeps it as b
     });
     return bookId;
   }, EPUB.toString('base64'));
-  await page.goto(`/mybooks/reader.html?book=${id}`);
+  await page.goto(`/mybooks/reader?book=${id}`);
   await waitForBook(page);
   const copy = await page.evaluate((bookId) => window.db.getEpub(bookId).then((c) => [c.bytes instanceof ArrayBuffer, c.bytes.byteLength, 'blob' in c]), id);
   expect(copy).toEqual([true, EPUB.length, false]);

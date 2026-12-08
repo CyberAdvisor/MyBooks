@@ -73,7 +73,7 @@ test('a book kept on this device opens in the reader with no connection', async 
     return bookId;
   }, buildEpub().toString('base64'));
   await context.setOffline(true);
-  await page.goto(`/mybooks/reader.html?book=${id}`);
+  await page.goto(`/mybooks/reader?book=${id}`);
   await expect(page.locator('#readerFoot')).toHaveText(/^Chapter 1 · \d+%$/);
   await context.setOffline(false);
 });

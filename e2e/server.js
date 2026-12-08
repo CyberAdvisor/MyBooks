@@ -1,9 +1,10 @@
 /**
  * e2e/server.js
  * Minimal static server for the built site (_site/), used by the browser
- * tests. Serves files only; no headers beyond Content-Type, like GitHub
- * Pages for the purposes of these tests (the CSP comes from the pages'
- * own <meta> tags).
+ * tests. Serves files only; no headers beyond Content-Type (the CSP comes
+ * from the pages' own <meta> tags). Pages are handled as Cloudflare's
+ * default does: `x.html` is redirected (307) to `x`, `dir/index.html` to
+ * `dir/`, and `x` serves `x.html`. GitHub Pages serves `x` too.
  *
  * Usage: node e2e/server.js [port]
  */
@@ -29,7 +30,15 @@ http.createServer((req, res) => {
   const urlPath = decodeURIComponent(new URL(req.url, 'http://x').pathname);
   let file = path.normalize(path.join(ROOT, urlPath));
   if (!file.startsWith(ROOT)) { res.writeHead(403); res.end(); return; }
+  if (urlPath.endsWith('.html')) {
+    const query = new URL(req.url, 'http://x').search;
+    const to = urlPath.endsWith('/index.html') ? urlPath.slice(0, -'index.html'.length) : urlPath.slice(0, -'.html'.length);
+    res.writeHead(307, { Location: to + query });
+    res.end();
+    return;
+  }
   if (fs.existsSync(file) && fs.statSync(file).isDirectory()) file = path.join(file, 'index.html');
+  else if (!path.extname(file) && fs.existsSync(file + '.html')) file += '.html';
   fs.readFile(file, (err, data) => {
     if (err) { res.writeHead(404); res.end('Not found'); return; }
     res.writeHead(200, { 'Content-Type': TYPES[path.extname(file)] || 'application/octet-stream' });

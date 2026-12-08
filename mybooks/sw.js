@@ -4,7 +4,7 @@
  * without a connection, and keeps each cover image once it has been shown.
  *
  * - The app's files live in a cache named after the version
- *   (`mybooks-v1.10.3`); a new version fills its own cache, then waits until
+ *   (`mybooks-v1.10.4`); a new version fills its own cache, then waits until
  *   the app says "go" (Restart on the update bar). It never takes over by
  *   itself. Older version caches are deleted when it takes over.
  * - Covers (images from other https sites) live in `mybooks-covers`, which
@@ -18,7 +18,7 @@
  * The rules below are plain functions, exported for the Node tests.
  */
 
-const VERSION = 'v1.10.3';
+const VERSION = 'v1.10.4';
 const CACHE_PREFIX = 'mybooks-';
 const COVERS_CACHE = CACHE_PREFIX + 'covers';
 const SCRIPTS = ['logic', 'records', 'epubs', 'db', 'api', 'csv', 'rating', 'epubfile', 'sync', 'gist', 'syncrun', 'app', 'readertheme', 'reader'];
@@ -26,8 +26,9 @@ const SCRIPTS = ['logic', 'records', 'epubs', 'db', 'api', 'csv', 'rating', 'epu
 // they are asked for without ?v=, as the modules import each other.
 const FOLIATE = ['view', 'epub', 'epubcfi', 'paginator', 'fixed-layout', 'progress', 'overlayer', 'text-walker', 'vendor/zip']
   .map((name) => `js/foliate/${name}.js`);
-// The pages My Books opens: the Library and the reader.
-const PAGES = ['./', 'reader.html'];
+// The pages My Books opens: the Library and the reader (reader.html, asked
+// for without .html as app.js opens it, so the host answers without a redirect).
+const PAGES = ['./', 'reader'];
 const ICONS = ['icons/icon-180.png', 'icons/icon-192.png', 'icons/icon-512.png'];
 
 /** The cache that holds a version's app files. */
@@ -43,9 +44,9 @@ function appFiles(version) {
     .concat(FOLIATE, ['manifest.webmanifest', 'sample-import.csv'], ICONS);
 }
 
-/** The cached page that answers opening `url`: the reader, or else the Library. */
+/** The cached page that answers opening `url`: the reader (with or without .html), or else the Library. */
 function pageFor(url) {
-  return /\/reader\.html$/.test(new URL(url).pathname) ? 'reader.html' : './';
+  return /\/reader(\.html)?$/.test(new URL(url).pathname) ? 'reader' : './';
 }
 
 /** Caches to delete once a version takes over: older versions' app files. */

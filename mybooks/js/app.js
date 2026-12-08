@@ -21,7 +21,7 @@ if (logic.isFramed(window)) {
 
 // App version, shown in the bottom bar and in Settings › About. Bump it,
 // every ?v= in index.html and CHANGELOG.md together on every release.
-const APP_VERSION = 'v1.10.3';
+const APP_VERSION = 'v1.10.4';
 
 // The announcement shown at the top of the Library until dismissed. Give a
 // new announcement a new id so it shows again for people who dismissed the
@@ -372,9 +372,14 @@ async function runBookAction(id, action) {
   if (action.opens) openReader(id);
 }
 
-/** Opens the reader on a book's EPUB (reader.html; its ‹ My Books comes back to the Book page). */
+/**
+ * Opens the reader on a book's EPUB (the page reader.html; its ‹ My Books
+ * comes back to the Book page). Asked for without .html, the address
+ * Cloudflare and GitHub Pages both serve as is: Cloudflare redirects
+ * reader.html there, and a redirected page can't be kept for offline use.
+ */
 function openReader(id) {
-  location.assign(`reader.html?book=${id}`);
+  location.assign(`reader?book=${id}`);
 }
 
 function toggleSection(status) {

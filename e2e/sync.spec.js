@@ -120,7 +120,7 @@ async function giveEpub(page, id) {
 
 /** Opens the reader on a book and waits until it shows a place. */
 async function openReader(page, id) {
-  await page.goto(`/mybooks/reader.html?book=${id}`);
+  await page.goto(`/mybooks/reader?book=${id}`);
   await page.waitForFunction(() => window.readerView && window.readerView.lastLocation && window.readerView.lastLocation.cfi);
 }
 const place = (page) => page.evaluate(() => window.readerView.lastLocation.cfi);

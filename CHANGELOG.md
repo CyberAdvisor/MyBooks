@@ -1,5 +1,8 @@
 # Changelog
 
+## 1.10.4
+- Books open in the reader at an address without .html, which mybooks.fyi's new host serves as it is. Before, the host's redirect could stop the reader from opening, and from opening without a connection.
+
 ## 1.10.3
 - Your place in a book now travels with sync. Read a few pages on one device, and the reader opens at that page on your others. If you open a book before the newer place arrives, the reader moves there as long as you haven't turned a page yet.
 - The reader syncs too: a few seconds after you stop turning pages, and when you leave it.
