@@ -1,5 +1,8 @@
 # Changelog
 
+## 1.10.13
+- Read and Wanted books now have a Next Up button, on their row and their page, so you can line one up to read (again) without editing it. A Read book keeps its Finished date.
+
 ## 1.10.12
 - The statuses now run Reading, Next Up, Unread, Read, Wanted, in the Library and in Edit Book's Status list, so the books you haven't read yet come before the ones you have.
 

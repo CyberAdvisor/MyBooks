@@ -538,7 +538,7 @@ await test('Book page: details in order, Finished only when set, the status butt
   const read = await window.db.getBook(id);
   assert.strictEqual(read.status, 'Read');
   assert.strictEqual(read.finished, window.records.localDateString(), 'Mark Read sets Finished to today');
-  assert.deepStrictEqual(bookButtons(d), [], 'Read has no button');
+  assert.deepStrictEqual(bookButtons(d), ['Next Up'], 'Read gets Next Up');
   assert.deepStrictEqual(labels(), ['Series', 'Category', 'Status', 'Rating', 'Source', 'EPUB', 'Finished']);
 });
 
@@ -984,7 +984,7 @@ await test('rows: series and source lines only when set, stars when rated, and e
   await window.renderListView();
   const row = (status) => d.querySelector(`.row[data-book-id="${ids[status]}"]`);
   const button = (status) => { const b = row(status).querySelector('.row-action-btn'); return b && b.textContent; };
-  assert.deepStrictEqual(Object.keys(ids).map(button), ['Mark Read', 'Read Now', 'Next Up', null, null]);
+  assert.deepStrictEqual(Object.keys(ids).map(button), ['Mark Read', 'Read Now', 'Next Up', 'Next Up', 'Next Up']);
   assert.strictEqual(row('Reading').querySelector('.row-source').textContent, 'Kindle');
   assert.strictEqual(row('Read').querySelector('.row-source'), null);
   assert.strictEqual(row('Next Up').querySelector('.row-series').textContent, 'Dune · #1');

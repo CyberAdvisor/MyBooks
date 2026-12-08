@@ -36,7 +36,7 @@ function epubState(book, copy) {
  * The buttons for a book, by its Status and whether its EPUB is here:
  * { label, nextStatus (or null: Status stays), opens (opens the reader) }.
  * `place` is 'row' (one button) or 'page' (Reading with its EPUB here gets
- * Read Now and Mark Read side by side).
+ * Read Now and Mark Read side by side). Unread, Read and Wanted get Next Up.
  */
 function bookActions(status, epubHere, place) {
   const markRead = { label: 'Mark Read', nextStatus: 'Read', opens: false };
@@ -46,7 +46,7 @@ function bookActions(status, epubHere, place) {
     return place === 'page' ? [readNow, markRead] : [readNow];
   }
   if (status === 'Next Up') return [{ label: 'Read Now', nextStatus: 'Reading', opens: epubHere }];
-  if (status === 'Unread') return [{ label: 'Next Up', nextStatus: 'Next Up', opens: false }];
+  if (['Unread', 'Read', 'Wanted'].includes(status)) return [{ label: 'Next Up', nextStatus: 'Next Up', opens: false }];
   return [];
 }
 

@@ -725,7 +725,8 @@ test('epubs: bookActions: Read Now opens the reader only with the EPUB here; Rea
   assert.deepStrictEqual(labels(epubs.bookActions('Next Up', true, 'row')), ['Read Now>Reading opens']);
   assert.deepStrictEqual(labels(epubs.bookActions('Next Up', false, 'row')), ['Read Now>Reading']);
   assert.deepStrictEqual(labels(epubs.bookActions('Unread', true, 'page')), ['Next Up>Next Up']);
-  ['Read', 'Wanted', 'To Read'].forEach((s) => assert.deepStrictEqual(epubs.bookActions(s, true, 'page'), [], s));
+  ['Read', 'Wanted'].forEach((s) => ['row', 'page'].forEach((p) => assert.deepStrictEqual(labels(epubs.bookActions(s, true, p)), ['Next Up>Next Up'], `${s} ${p}`)));
+  assert.deepStrictEqual(epubs.bookActions('To Read', true, 'page'), [], 'an old status name gets no button');
 });
 
 test('epubs: progress and foot lines, sizes', () => {
