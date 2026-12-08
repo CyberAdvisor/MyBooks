@@ -97,6 +97,7 @@ test('a version-1 library upgrades: backup offered once, statuses mapped, books 
   await openV1Library(page, [
     { title: 'Dune', author: 'Frank Herbert', status: 'To Read', source: 'Kindle', rating: 5, coverUrl: '' },
     { title: 'Sapiens', author: 'Yuval Noah Harari', status: 'Shelved', source: ['Library', 'Personal'], coverUrl: '' },
+    { title: 'Emma', author: 'Jane Austen', status: 'Waiting', source: 'Library', coverUrl: '' },
   ], false);
   await page.goto('/mybooks/');
   await expect(page.locator('#sheetTitle')).toHaveText('Back up your library first');
@@ -105,7 +106,7 @@ test('a version-1 library upgrades: backup offered once, statuses mapped, books 
   expect((await download).suggestedFilename()).toMatch(/^mybooks-backup-\d{4}-\d{2}-\d{2}\.json$/);
 
   await expect(page.locator('.section-header[data-status="Next Up"] .count')).toHaveText('1');
-  await expect(page.locator('.section-header[data-status="Unread"] .count')).toHaveText('1');
+  await expect(page.locator('.section-header[data-status="Unread"] .count')).toHaveText('2');
   await expect(page.locator('#listContent')).toContainText('Sapiens');
   await expect(page.locator('#sheet')).toBeHidden();
 

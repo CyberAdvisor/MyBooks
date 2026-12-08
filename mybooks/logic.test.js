@@ -85,7 +85,7 @@ test('normalizeStatus: current names in any case, old names mapped, blank is Unr
   assert.strictEqual(logic.normalizeStatus('next up'), 'Next Up');
   assert.strictEqual(logic.normalizeStatus('Reading'), 'Reading');
   assert.strictEqual(logic.normalizeStatus('To Read'), 'Next Up');
-  assert.strictEqual(logic.normalizeStatus('waiting'), 'Next Up');
+  assert.strictEqual(logic.normalizeStatus('waiting'), 'Unread');
   assert.strictEqual(logic.normalizeStatus('Shelved'), 'Unread');
   assert.strictEqual(logic.normalizeStatus(' '), 'Unread');
   assert.strictEqual(logic.normalizeStatus(undefined), 'Unread');
@@ -219,7 +219,7 @@ test('csv: missing optional columns default sensibly (blank status is Unread)', 
 
 test('csv: old status names map, a finished column is read, a bad date or rating is left blank', () => {
   const books = csv.csvToBooks('title,status,finished,rating\nA,To Read,,\nB,Waiting,,\nC,Shelved,,\nD,Read,2026-11-30,4\nE,Read,2026-02-31,9\nF,Done,,');
-  assert.deepStrictEqual(books.map((b) => b.status), ['Next Up', 'Next Up', 'Unread', 'Read', 'Read', 'Unread']);
+  assert.deepStrictEqual(books.map((b) => b.status), ['Next Up', 'Unread', 'Unread', 'Read', 'Read', 'Unread']);
   assert.strictEqual(books[3].finished, '2026-11-30');
   assert.strictEqual(books[4].finished, '', 'Feb 31 is not a date');
   assert.strictEqual(books[4].rating, null, '9 is not 1 to 5');
@@ -240,7 +240,7 @@ test('records: migrateV1Record maps the status, cuts an array source, adds uid, 
   const out = records.migrateV1Record({ id: 3, title: 'T', status: 'To Read', source: ['Kobo', 'Paper'], rating: 4 }, NOW, 'uid-1');
   assert.deepStrictEqual(out, { id: 3, title: 'T', status: 'Next Up', source: 'Kobo', rating: 4, uid: 'uid-1', modifiedAt: NOW, finished: '' });
   assert.strictEqual(records.migrateV1Record({ status: 'Shelved' }, NOW, 'x').status, 'Unread');
-  assert.strictEqual(records.migrateV1Record({ status: 'Waiting' }, NOW, 'x').status, 'Next Up');
+  assert.strictEqual(records.migrateV1Record({ status: 'Waiting' }, NOW, 'x').status, 'Unread');
   assert.strictEqual(records.migrateV1Record({ status: 'Wanted' }, NOW, 'x').status, 'Wanted');
 });
 

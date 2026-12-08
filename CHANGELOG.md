@@ -1,5 +1,8 @@
 # Changelog
 
+## 1.10.11
+- Books with the old status Waiting now become Unread, not Next Up, when an old backup is restored, a CSV is imported, or a library from before the new statuses is upgraded. To Read still becomes Next Up, and Shelved still becomes Unread.
+
 ## 1.10.10
 - In the reader, nothing in a book is wider than the page any more. Some books (many from Project Gutenberg) give the box around a picture's caption a fixed width; on a phone it ran off the right edge and spilled onto the next page, over the text. Pictures still shrink to fit, keeping their shape.
 

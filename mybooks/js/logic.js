@@ -12,7 +12,7 @@ const STATUS_ORDER = ['Reading', 'Next Up', 'Read', 'Unread', 'Wanted'];
  */
 const LEGACY_STATUS_MAP = {
   'to read': 'Next Up',
-  'waiting': 'Next Up',
+  'waiting': 'Unread',
   'shelved': 'Unread',
 };
 

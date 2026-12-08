@@ -6,8 +6,8 @@
  *
  * Columns (any order, all optional but title/author are expected):
  * title,author,status,synopsis,source,category,series,seriesNumber,rating,notes,finished
- * - "status": one of My Books' statuses; old names map (To Read and Waiting
- *   become Next Up, Shelved becomes Unread); blank or unknown becomes Unread.
+ * - "status": one of My Books' statuses; old names map (To Read becomes
+ *   Next Up; Waiting and Shelved become Unread); blank or unknown becomes Unread.
  * - "source" holds a single value (e.g. "Kindle"). An old-style
  *   semicolon-separated cell keeps only its first value.
  * - "finished": the date the book was finished, YYYY-MM-DD; anything else is

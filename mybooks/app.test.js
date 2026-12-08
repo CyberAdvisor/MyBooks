@@ -350,7 +350,7 @@ await test('upgrade from a version-1 library: backup offered once, statuses mapp
   const byTitle = Object.fromEntries(books.map((b) => [b.title, b]));
   assert.deepStrictEqual(
     ['Dune', 'Emma', 'Sapiens', 'Foundation'].map((t) => byTitle[t].status),
-    ['Next Up', 'Next Up', 'Unread', 'Read']
+    ['Next Up', 'Unread', 'Unread', 'Read']
   );
   assert.strictEqual(byTitle.Sapiens.source, 'Library', 'an old array source keeps its first value');
   assert.strictEqual(byTitle.Dune.rating, 5);
@@ -1181,7 +1181,7 @@ await test('Restore of a version-1 backup (a v1.6 file) adds what is missing and
   assert.deepStrictEqual(Array.from(d.querySelectorAll('.sheet-count-value')).map((x) => x.textContent), ['1', '0', '0', '1']);
   assert.strictEqual((await window.db.getBook(id)).notes, 'mine');
   const emma = (await window.db.getAllBooks()).find((b) => b.title === 'Emma');
-  assert.deepStrictEqual([emma.status, emma.source], ['Next Up', 'Library']);
+  assert.deepStrictEqual([emma.status, emma.source], ['Unread', 'Library']);
 });
 
 await test('a backup with a bad field is refused, naming the book and field, and nothing changes', async () => {
