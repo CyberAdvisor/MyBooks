@@ -205,14 +205,20 @@ function fakeServiceWorker({ controller, waiting }) {
 }
 const withServiceWorker = (fake) => ({ before: (w) => Object.defineProperty(w.navigator, 'serviceWorker', { value: fake.sw }) });
 
-await test('a waiting new version shows "Update available" with its version; Restart tells it to take over', async () => {
+await test('a waiting new version shows "Update available" with its version; Restart tells it to take over; an older one isn\'t offered', async () => {
+  const older = fakeServiceWorker({ controller: true, waiting: true });
+  const before = await createApp(withServiceWorker(older));
+  assert.strictEqual(JSON.stringify(older.posted), '[{"type":"version"}]');
+  older.sw.emit('message', { data: { type: 'version', version: 'v1.0.0' } });
+  assert.strictEqual(before.document.getElementById('updateBar').hidden, true, 'the previous version, served again for a moment, is never offered');
+
   const fake = fakeServiceWorker({ controller: true, waiting: true });
   const window = await createApp(withServiceWorker(fake));
   const d = window.document;
-  assert.strictEqual(d.getElementById('updateBar').hidden, false);
-  assert.strictEqual(d.getElementById('updateDetail').textContent, 'A new version is ready.');
+  assert.strictEqual(d.getElementById('updateBar').hidden, true, 'shown once the waiting version says which it is');
   assert.strictEqual(JSON.stringify(fake.posted), '[{"type":"version"}]');
   fake.sw.emit('message', { data: { type: 'version', version: 'v9.9.9' } });
+  assert.strictEqual(d.getElementById('updateBar').hidden, false);
   assert.strictEqual(d.getElementById('updateDetail').textContent, 'v9.9.9 is ready.');
   d.getElementById('updateRestartBtn').click();
   assert.strictEqual(JSON.stringify(fake.posted), '[{"type":"version"},{"type":"skip-waiting"}]', 'Restart, and nothing before it, lets the new version in');

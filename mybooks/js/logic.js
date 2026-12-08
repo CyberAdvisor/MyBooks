@@ -263,11 +263,26 @@ function isHomeScreenApp(win) {
   return Boolean(typeof win.matchMedia === 'function' && win.matchMedia('(display-mode: standalone)').matches);
 }
 
+/**
+ * True when version `candidate` ('v1.10.9') is later than `current`. The
+ * update bar offers only a later version: just after an upload the host can
+ * briefly hand out the previous worker again, and taking it would go back.
+ */
+function isNewerVersion(candidate, current) {
+  const parts = (v) => String(v).replace(/^v/, '').split('.').map(Number);
+  const a = parts(candidate), b = parts(current);
+  for (let i = 0; i < Math.max(a.length, b.length); i++) {
+    const d = (a[i] || 0) - (b[i] || 0);
+    if (d) return d > 0;
+  }
+  return false;
+}
+
 const logicExports = {
   STATUS_ORDER, normalizeStatus, filterBooks, groupBooksByStatus,
   buildValueList, buildAuthorsIndex, buildCategoriesIndex, buildSeriesIndex, canonicalValue,
   booksByAuthor, booksByCategory, booksBySeries,
-  isFramed, shouldShowAnnouncement, isHomeScreenApp,
+  isFramed, shouldShowAnnouncement, isHomeScreenApp, isNewerVersion,
 };
 
 if (typeof module !== 'undefined' && module.exports) {

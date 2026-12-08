@@ -2,7 +2,8 @@
  * e2e/offline.spec.js
  * The service worker in a real browser: the app opens offline after one
  * visit, a cover shown once shows offline, the reader opens a kept EPUB
- * offline, a new version waits for Restart,
+ * offline, a new version waits for Restart and installs only as a complete
+ * set, an older one isn't offered,
  * the off switch removes the worker, and the manifest and icons are served.
  * Some tests change the built sw.js under _site, so this file runs in order
  * and puts it back after each test.
@@ -91,6 +92,62 @@ test('a new version waits for Restart, then takes over', async ({ page }) => {
   const keys = await page.evaluate(() => caches.keys());
   expect(keys).toContain('mybooks-v9.9.9');
   expect(keys.filter((k) => /^mybooks-v/.test(k))).toEqual(['mybooks-v9.9.9']);
+});
+
+// The built sw.js lists the SHA-256 of every file it keeps (scripts/stamp-sw.js).
+const BUILT_APP = path.join(__dirname, '..', '_site', 'mybooks');
+const withVersion = (version) => originalSw.replace(/const VERSION = '[^']+';/, `const VERSION = '${version}';`);
+
+test('the built worker lists a hash for every file it keeps, matching the file served', async ({ request }) => {
+  const sw = await (await request.get('/mybooks/sw.js')).text();
+  const hashes = JSON.parse(sw.match(/const FILE_HASHES = (\{.*\});/)[1]);
+  const files = Object.keys(hashes);
+  expect(files).toContain('index.html');
+  expect(files).toContain('reader.html');
+  expect(files.length).toBeGreaterThan(30);
+  for (const file of files) {
+    // Pages as the worker asks for them: without .html, as hosts serve them.
+    const address = { 'index.html': '', 'reader.html': 'reader' }[file] ?? file;
+    const body = await (await request.get('/mybooks/' + address)).body();
+    expect(require('crypto').createHash('sha256').update(body).digest('hex'), file).toBe(hashes[file]);
+  }
+});
+
+test('a new version with a file that isn\'t its own isn\'t installed; once the file is right, it is', async ({ page }) => {
+  test.setTimeout(60000);
+  const db = path.join(BUILT_APP, 'js', 'db.js');
+  const goodDb = fs.readFileSync(db, 'utf8');
+  try {
+    await openWithWorker(page);
+    // The host still serves an old db.js while the new sw.js is already out.
+    fs.writeFileSync(BUILT_SW, withVersion('v9.9.9'));
+    fs.writeFileSync(db, goodDb + '\n// an older copy\n');
+    await askForUpdate(page).catch(() => {});
+    // 3 tries, 2 seconds apart, then the install fails.
+    await expect.poll(() => page.evaluate(async () => {
+      const r = await navigator.serviceWorker.getRegistration();
+      return Boolean(r.installing);
+    }), { timeout: 15000 }).toBe(false);
+    expect(await page.evaluate(async () => Boolean((await navigator.serviceWorker.getRegistration()).waiting))).toBe(false);
+    await expect(page.locator('#updateBar')).toBeHidden();
+    expect(await page.evaluate(() => caches.keys())).not.toContain('mybooks-v9.9.9');
+
+    fs.writeFileSync(db, goodDb);
+    await askForUpdate(page);
+    await expect(page.locator('#updateBar')).toBeVisible({ timeout: 15000 });
+    await expect(page.locator('#updateDetail')).toHaveText('v9.9.9 is ready.');
+  } finally {
+    fs.writeFileSync(db, goodDb);
+  }
+});
+
+test('an older version waiting (the host briefly serving the old sw.js) isn\'t offered', async ({ page }) => {
+  await openWithWorker(page);
+  fs.writeFileSync(BUILT_SW, withVersion('v1.0.0'));
+  await askForUpdate(page);
+  await page.waitForFunction(async () => Boolean((await navigator.serviceWorker.getRegistration()).waiting));
+  await page.waitForTimeout(500);
+  await expect(page.locator('#updateBar')).toBeHidden();
 });
 
 test('the off switch removes the worker and its caches, and the app still opens', async ({ page }) => {

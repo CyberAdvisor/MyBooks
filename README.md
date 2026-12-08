@@ -68,7 +68,7 @@ Recommended over opening `index.html` directly as a downloaded file - iOS Safari
 
 ### How mybooks.fyi itself is published
 
-The maintainer's own copy of this folder is the master; GitHub holds the public copy of the code. `npm run build` copies just the public files into `_site/`. `npm run deploy:draft` runs the tests and uploads that folder to Cloudflare as a draft at a fixed workers.dev address, set in `wrangler.jsonc`. These scripts need the maintainer's Cloudflare login, so they do nothing for a fork - use the GitHub Pages steps above for your own copy.
+The maintainer's own copy of this folder is the master; GitHub holds the public copy of the code. `npm run build` copies just the public files into `_site/` and writes the SHA-256 of every file the service worker keeps into `_site/mybooks/sw.js` (`scripts/stamp-sw.js`), so a device updates only once it has received the new version's files, all of them. A copy served straight from the repo, unbuilt, skips that check. `npm run deploy:draft` runs the tests and uploads that folder to Cloudflare as a draft at a fixed workers.dev address, set in `wrangler.jsonc`. These scripts need the maintainer's Cloudflare login, so they do nothing for a fork - use the GitHub Pages steps above for your own copy.
 
 ### Or use an already-hosted copy
 

@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.10.9
+- An update now arrives complete or not at all. Just after a new version is published, the host can serve old and new files side by side for a minute or two; My Books now checks every file it keeps against the new version's list and, if any isn't the new one yet, keeps running the current version and tries again later. Before, a device updating in those minutes could keep a mix of both versions.
+- The update bar offers only a newer version. Before, it could briefly offer the previous one right after an update was published.
+
 ## 1.10.8
 - mybooks.fyi now counts visits with GoatCounter: which pages of the website, the app and the reader are opened, and from which site. Your library, book titles and EPUB files aren't sent, and the reader is counted without saying which book. The counting script is a copy served from mybooks.fyi, so no outside code runs on the pages. Privacy (What is counted), the Guide and Security say what is sent and kept.
 

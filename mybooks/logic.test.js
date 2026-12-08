@@ -654,6 +654,27 @@ test('sw: routeFor: opening the app, its files, covers from other https sites, e
   assert.strictEqual(sw.routeFor(req('https://mybooksfyi.goatcounter.com/count?p=%2Fmybooks%2F', { destination: 'image' }), scope), 'network', 'a count is a visit, never kept as a cover');
 });
 
+test('sw: fileOf and hashMatches: each kept file and its check', () => {
+  assert.strictEqual(sw.fileOf('./'), 'index.html');
+  assert.strictEqual(sw.fileOf('reader'), 'reader.html');
+  assert.strictEqual(sw.fileOf('js/app.js?v=1.10.9'), 'js/app.js');
+  assert.strictEqual(sw.fileOf('js/foliate/view.js'), 'js/foliate/view.js');
+  assert.deepStrictEqual(sw.FILE_HASHES, {}, 'the source lists no hashes: a copy served without building skips the check');
+  assert.strictEqual(sw.hashMatches({}, './', 'abc'), true, 'no list: kept');
+  assert.strictEqual(sw.hashMatches({ 'index.html': 'abc' }, './', 'abc'), true);
+  assert.strictEqual(sw.hashMatches({ 'index.html': 'abc' }, './', 'def'), false, 'another version\'s file');
+  assert.strictEqual(sw.hashMatches({ 'js/app.js': 'abc' }, 'js/app.js?v=9.9.9', 'abc'), true, 'listed by file, whatever the ?v=');
+  assert.strictEqual(sw.hashMatches({ 'index.html': 'abc' }, 'js/app.js?v=1.10.9', 'abc'), false, 'a file missing from the list');
+});
+
+test('logic: isNewerVersion: only a later version is offered', () => {
+  assert.strictEqual(logic.isNewerVersion('v1.10.9', 'v1.10.8'), true);
+  assert.strictEqual(logic.isNewerVersion('v1.10.10', 'v1.10.9'), true, 'numbers, not text');
+  assert.strictEqual(logic.isNewerVersion('v2.0.0', 'v1.10.9'), true);
+  assert.strictEqual(logic.isNewerVersion('v1.10.7', 'v1.10.8'), false, 'the previous version');
+  assert.strictEqual(logic.isNewerVersion('v1.10.8', 'v1.10.8'), false, 'the same version');
+});
+
 test('sw: pageFor: the reader is answered with the reader page, anything else with the Library', () => {
   const scope = 'https://example.github.io/mybooks-next/mybooks/';
   assert.strictEqual(sw.pageFor(scope + 'reader?book=3'), 'reader');

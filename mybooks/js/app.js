@@ -21,7 +21,7 @@ if (logic.isFramed(window)) {
 
 // App version, shown in the bottom bar and in Settings › About. Bump it,
 // every ?v= in index.html and CHANGELOG.md together on every release.
-const APP_VERSION = 'v1.10.8';
+const APP_VERSION = 'v1.10.9';
 
 // The announcement shown at the top of the Library until dismissed. Give a
 // new announcement a new id so it shows again for people who dismissed the
@@ -1873,7 +1873,7 @@ async function startServiceWorker() {
     if (hadController) showUpdateBar(null);
   });
   sw.addEventListener('message', (event) => {
-    if (event.data && event.data.type === 'version') $('updateDetail').textContent = `${event.data.version} is ready.`;
+    if (event.data && event.data.type === 'version') offerVersion(event.data.version);
   });
   try {
     update.registration = await sw.register('sw.js');
@@ -1902,12 +1902,26 @@ function watchForUpdate(registration) {
   });
 }
 
-/** Shows the update bar; `worker` is the waiting version (null: one already took over). */
+/**
+ * Shows the update bar. `worker` is the waiting version: it is asked which
+ * version it is, and the bar shows once it answers with a later one
+ * (offerVersion). null: another tab already restarted into a new version.
+ */
 function showUpdateBar(worker) {
   update.waiting = worker;
+  if (worker) { worker.postMessage({ type: 'version' }); return; }
   $('updateDetail').textContent = 'A new version is ready.';
   $('updateBar').hidden = false;
-  if (worker) worker.postMessage({ type: 'version' });
+}
+
+/** The waiting worker said which version it is: offered only if later than this one. */
+function offerVersion(version) {
+  if (!logic.isNewerVersion(version, APP_VERSION)) {
+    update.waiting = null;
+    return;
+  }
+  $('updateDetail').textContent = `${version} is ready.`;
+  $('updateBar').hidden = false;
 }
 
 /** Restart: the waiting version takes over (then the page reloads), or just reload. */
