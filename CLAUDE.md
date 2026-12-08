@@ -6,6 +6,9 @@ A free, private book-library tracker that runs in the browser (mybooks.fyi/myboo
 - `mybooks/`: the app. Plain HTML, CSS and browser JavaScript, no build step, no framework.
 - `mybooks/js/`: `logic.js` (pure rules), `db.js` (IndexedDB), `api.js` (Open Library), `csv.js`, `rating.js`, `app.js` (DOM wiring only, no business logic).
 
+# Source of truth
+- The owner's local folder (`~/Documents/Projects/MyBooks`) is the master copy. Commit on `main` and push straight to GitHub; no branches or pull requests. GitHub is only the public copy of the code (force pushes and deleting `main` are blocked there).
+
 # Commands (from the repo root)
 - Install: `npm ci`
 - All tests: `npm test`   one suite: `node mybooks/logic.test.js` or `node mybooks/app.test.js`
