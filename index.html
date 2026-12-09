@@ -3,8 +3,8 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>MyBooks — a free, private reading tracker</title>
-<meta name="description" content="Keep track of what you're reading, waiting on, and have finished. No install, no hosting, no account, no cost. Your data stays on your own device.">
+<title>My Books — a free, private reading tracker</title>
+<meta name="description" content="Keep track of what you're reading, what's next and what you've finished, and read DRM-free EPUBs. No account, no cost. Your library stays on your own devices.">
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' https://mybooksfyi.goatcounter.com; connect-src 'self' https://mybooksfyi.goatcounter.com; object-src 'none'; base-uri 'self'; form-action 'none'">
 <meta name="referrer" content="strict-origin-when-cross-origin">
 <link rel="stylesheet" href="site.css">
@@ -25,19 +25,20 @@
 
 <header class="hero">
   <div class="wrap">
-    <div class="kicker">MyBooks</div>
-    <h1>Always know what you're reading, waiting on, and have finished.</h1>
+    <div class="kicker">My Books 2.0</div>
+    <h1>Always know what you're reading, what's next, and what you've finished.</h1>
     <p class="lede">
-      Free. No install. No hosting. No account. Just a page that remembers your library for you.
-      It's free for everyone to use, though donations to help fund minimal running costs are always welcome.
+      Free. No install. No account. Track your books, read DRM-free EPUBs, and, if you want,
+      keep the same library on all your devices. It's free for everyone to use, though donations
+      to help fund minimal running costs are always welcome.
     </p>
     <div class="kofi">
-      <a class="kofi-link" href="https://ko-fi.com/Z8O623D716" target="_blank" rel="noopener">Support MyBooks on Ko-fi</a>
+      <a class="kofi-link" href="https://ko-fi.com/Z8O623D716" target="_blank" rel="noopener">Support My Books on Ko-fi</a>
     </div>
-    <a class="cta" href="/mybooks/">Open MyBooks &rarr;</a>
+    <a class="cta" href="/mybooks/">Open My Books &rarr;</a>
     <div class="cta-note">
       Opens straight in your browser. Works on phone, tablet, or desktop.
-      New to it? See the <a href="https://github.com/CyberAdvisor/MyBooks/blob/main/README.md">README</a> for everything it does.
+      New to it? The <a href="/guide/">Guide</a> explains everything it does.
     </div>
   </div>
 </header>
@@ -45,33 +46,29 @@
 <div class="wrap">
   <div class="screens">
     <figure>
-      <img src="images/list-view.png" alt="MyBooks list view, grouped by reading status with search and quick actions">
-      <figcaption>List view</figcaption>
+      <img src="images/library.jpg" width="390" height="844" alt="My Books Library on an iPhone: books grouped by status, with Find and a button on each row">
+      <figcaption>Your library</figcaption>
     </figure>
     <figure>
-      <img src="images/detail-view.png" alt="MyBooks detail view for a single book, showing cover, category, rating, and notes">
-      <figcaption>Detail view</figcaption>
+      <img src="images/book-page.jpg" width="390" height="844" alt="A book's page in My Books: cover, status button, details, synopsis and notes">
+      <figcaption>A book's page</figcaption>
     </figure>
   </div>
 </div>
 
-<section id="whats-coming">
+<section id="new">
   <div class="wrap">
-    <h2>What's coming</h2>
-    <p class="muted">
-      MyBooks is being upgraded in three steps. Your library stays where it is: nothing you've
-      added is moved or changed, and each step is tested before the next one starts.
-    </p>
+    <h2 id="whats-coming">New in 2.0</h2>
     <ol class="steps">
-      <li><strong>Works offline.</strong> Add MyBooks to your Home Screen and open it without a connection; updates arrive when you restart it. Restoring a backup adds and updates books instead of replacing your whole library, and each book records the date you finished it.</li>
-      <li><strong>A built-in EPUB reader.</strong> Read DRM-free EPUB books from your iCloud Drive folder right in MyBooks, with light or dark pages and your choice of margins, font size and font. Books you read elsewhere (Kindle, Kobo, the library, paper) are tracked just as they are now.</li>
-      <li><strong>Sync between your devices, if you want it.</strong> Keep your library and reading positions the same on every device through a private gist in your own GitHub account, encrypted with a passphrase before it leaves your device.</li>
+      <li><strong>Works offline.</strong> After one visit My Books opens without a connection, and you can add it to your Home Screen or Dock. Updates wait until you tap Restart.</li>
+      <li><strong>A built-in EPUB reader.</strong> Read DRM-free EPUB books from your own folder, such as one in iCloud Drive, with light or dark pages and your choice of font, size, margins and spacing. My Books keeps your place. Books you read elsewhere (Kindle, Kobo, a public library, paper) are tracked just as before.</li>
+      <li><strong>Sync between your devices, if you want it.</strong> One library, and your place in each book, on every device, through a secret gist in your own GitHub account, encrypted with your passphrase before it leaves the device.</li>
+      <li><strong>Simpler statuses and Find by field.</strong> Reading, Next Up, Unread, Read and Wanted, with one button to move a book along. Find searches every field, or just one: <code>source:kindle</code>, <code>status:reading</code>.</li>
     </ol>
     <p class="muted">
-      Before the first step arrives, MyBooks will ask you once to back up your library. It's worth
-      doing now anyway: open the Backup tab and tap Backup Now.
+      Used My Books before? Your library moves to 2.0 by itself the first time you open it, after
+      an offer to back it up first. See <a href="/guide/#upgrade">Upgrading from My Books 1.6</a>.
     </p>
-    <p class="muted">Already done: MyBooks loads no outside scripts. Visits are counted with GoatCounter, through a copy of its script served from mybooks.fyi, and your library isn't sent: see <a href="/privacy/#counted">What is counted</a>.</p>
   </div>
 </section>
 
@@ -79,10 +76,9 @@
   <div class="wrap">
     <h2>Nothing to install. Nothing to host.</h2>
     <p class="muted">
-      This isn't an app you download, and it isn't something you have to set up a server for.
-      It's a single web page that runs entirely in your browser. Open the link, use it, and
-      (optionally) add it to your home screen for quick access &mdash; that's just a bookmark
-      shortcut, not a real installation.
+      This isn't an app store download, and there's no server to set up. My Books runs entirely
+      in your browser. Open the link and use it; add it to your Home Screen or Dock if you like,
+      and it opens even without a connection.
     </p>
     <div class="feature-grid">
       <div class="card">
@@ -90,8 +86,8 @@
         <p>No subscription, no ads, no in-app purchases. It costs nothing to use because it costs almost nothing to run.</p>
       </div>
       <div class="card">
-        <h3>No install</h3>
-        <p>It's a web page, not an app store download. Open it in any modern browser and it works immediately.</p>
+        <h3>No account</h3>
+        <p>Nothing to sign up for. Sync is optional, and uses a free GitHub account of your own.</p>
       </div>
       <div class="card">
         <h3>No hosting to set up</h3>
@@ -105,23 +101,23 @@
   <div class="wrap">
     <h2>How it works</h2>
     <ol class="steps">
-      <li>Add a book by searching <a href="https://openlibrary.org">Open Library</a>, a free public database &mdash; or add one manually if there's no good match.</li>
-      <li>Track its status: Reading, To Read, Waiting, Read, Wanted, or Shelved, with a one-tap quick action to move it along.</li>
-      <li>Fill in a star rating, where you have it (Kindle, Kobo, Library, Yomu, or your own), and free-text notes.</li>
-      <li>Browse everything by status, author, category, or series &mdash; or import a whole library at once from a CSV file.</li>
+      <li>Add a book by searching <a href="https://openlibrary.org">Open Library</a>, a free public database, from an EPUB file, by hand, or a whole library at once from a CSV file.</li>
+      <li>Track its status: Reading, Next Up, Unread, Read or Wanted, with one button to move it along. Read books record the date you finished.</li>
+      <li>Add a star rating, notes, a category, and where you have it (Kindle, a public library, or anything you like).</li>
+      <li>Browse by status, author, category or series, and read your EPUBs right in the app.</li>
     </ol>
-    <p><a href="https://github.com/CyberAdvisor/MyBooks/blob/main/README.md">See the full README &rarr;</a> for every feature, with details on categories, CSV import, and backup/restore.</p>
+    <p><a href="/guide/">Read the Guide &rarr;</a> for every feature, from adding books to backups and sync.</p>
   </div>
 </section>
 
 <section>
   <div class="wrap">
-    <h2>Your data stays yours</h2>
+    <h2>Your library stays yours</h2>
     <p class="muted">
-      There are no accounts and no server storing your library. Everything you track is saved
-      only in your own browser's storage, on your own device. The only outside request this
-      page ever makes is looking up book information from Open Library &mdash; your library itself
-      is never sent anywhere.
+      There are no accounts and no My Books server. Your library and EPUB files are kept in your
+      own browser, on each device. My Books talks to Open Library when you search, to GitHub only
+      if you turn on sync (your library is encrypted first), and counts visits with GoatCounter,
+      without sending your library. See <a href="/privacy/">Privacy</a> and <a href="/security/">Security</a>.
     </p>
   </div>
 </section>
@@ -130,17 +126,17 @@
   <div class="wrap">
     <h2>Limitations &mdash; read this before you rely on it</h2>
     <ul class="plain muted">
-      <li><strong class="lead-in">No sync between devices.</strong> Your library lives in one browser on one device.</li>
-      <li><strong class="lead-in">Your data can be lost, especially on iOS.</strong> Browsers can clear local storage under storage pressure, after a restart, or after a period of inactivity.</li>
-      <li><strong class="lead-in">Backups are manual, not automatic.</strong> Use the Backup tab occasionally, especially before an iOS update.</li>
+      <li><strong class="lead-in">Your device's copy can be lost.</strong> Browsers, iOS Safari especially, can clear a site's storage. Back up now and then, or turn on sync.</li>
+      <li><strong class="lead-in">Sync depends on GitHub and your passphrase.</strong> The passphrase can't be recovered, and the token reaches every gist in your account.</li>
+      <li><strong class="lead-in">EPUB files stay on each device.</strong> They are in neither backups nor sync; DRM books can be tracked but not read here.</li>
       <li><strong class="lead-in">Depends on Open Library's data.</strong> Gaps or errors in their database carry through here.</li>
     </ul>
     <p class="muted">See <a href="/limitations/">Risks and limitations</a> for the complete list.</p>
   </div>
 </section>
 
-<div class="wrap closing"><a class="cta" href="/mybooks/">Open MyBooks &rarr;</a>
-<div class="fine">Built as a free hobby project. The code is open source &mdash; see the README if you'd rather run your own private copy.</div></div>
+<div class="wrap closing"><a class="cta" href="/mybooks/">Open My Books &rarr;</a>
+<div class="fine">My Books is the latest free &ldquo;My&rdquo; utility from Michael Lines &mdash; see his books and other projects at <a href="https://michaellines.fyi/">michaellines.fyi</a>. The code is open source: see <a href="https://github.com/CyberAdvisor/MyBooks#hosting-your-own-copy">Your own copy</a> if you'd rather run your own.</div></div>
 
 <footer class="site-footer">
   <div class="wrap wide footer-groups">
@@ -148,7 +144,7 @@
       <h2>Product</h2>
       <a href="/#features">Features</a>
       <a href="/#how">How it works</a>
-      <a href="/#whats-coming">What's coming</a>
+      <a href="/#new">New in 2.0</a>
       <a href="/mybooks/">Open the app</a>
     </div>
     <div>
@@ -168,6 +164,7 @@
     <a href="/privacy/">Privacy</a>
     <a href="/security/">Security</a>
     <a href="https://github.com/CyberAdvisor/MyBooks/blob/main/LICENSE">MIT licence</a>
+    <span>A free &ldquo;My&rdquo; utility from <a href="https://michaellines.fyi/">Michael Lines</a></span>
   </div>
 </footer>
 
