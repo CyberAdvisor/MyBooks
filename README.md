@@ -20,6 +20,7 @@ This repo holds the website (the landing page, Guide, Privacy, Security, and Ris
 - **EPUB reader:** reads DRM-free EPUBs kept on the device, with light or dark pages and your own font, size, margins and spacing. It keeps your place. A row's EPUB tag shows whether the book's file is on this device. **Match EPUBs** picks up a whole folder of files at once, and **Link All** links each file to its book or adds the book.
 - **Sync (optional):** one library and your reading positions on every device, through a secret gist in your own GitHub account, encrypted with your passphrase (AES-GCM, key from PBKDF2) before it leaves the device. Changes merge field by field; for each field, the latest change wins. EPUB files aren't synced.
 - **Offline:** after one visit the app opens without a connection, and it can be added to the Home Screen or Dock. Updates wait until you tap Restart.
+- **Free eBooks:** Settings › Books › Free eBooks links to sites with free EPUB files: Project Gutenberg, Standard Ebooks, Wikisource, ManyBooks and epubBooks.
 - **Backup and restore:** Back Up Now saves the library as a JSON file. Restore merges a backup in; Replace Library with Backup swaps the library for the file's.
 - **Upgrading from 1.6:** happens by itself, after offering a backup first. See [Upgrading from My Books 1.6](https://mybooks.fyi/guide/#upgrade).
 

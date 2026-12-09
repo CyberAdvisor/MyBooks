@@ -21,7 +21,7 @@ if (logic.isFramed(window)) {
 
 // App version, shown in the bottom bar and in Settings › About. Bump it,
 // every ?v= in index.html and CHANGELOG.md together on every release.
-const APP_VERSION = 'v2.0.0';
+const APP_VERSION = 'v2.1.0';
 
 // The announcement shown at the top of the Library until dismissed. Give a
 // new announcement a new id so it shows again for people who dismissed the
@@ -175,7 +175,7 @@ function hideSheet() {
 
 // ---------- View switching ----------
 
-const SETTINGS_VIEWS = ['settingsView', 'listsView', 'csvHelpView', 'matchView', 'deviceView', 'syncSetupView', 'syncView'];
+const SETTINGS_VIEWS = ['settingsView', 'listsView', 'csvHelpView', 'freeBooksView', 'matchView', 'deviceView', 'syncSetupView', 'syncView'];
 
 function showView(viewId) {
   document.querySelectorAll('.view').forEach((v) => v.classList.toggle('active', v.id === viewId));
@@ -1945,6 +1945,7 @@ function wireEvents() {
   $('settingsBackBtn').addEventListener('click', goToLibrary);
   $('listsBackBtn').addEventListener('click', openSettings);
   $('csvHelpBackBtn').addEventListener('click', openSettings);
+  $('freeBooksBackBtn').addEventListener('click', openSettings);
   $('matchBackBtn').addEventListener('click', openSettings);
   $('deviceBackBtn').addEventListener('click', openSettings);
 
@@ -2016,6 +2017,7 @@ function wireEvents() {
   $('csvFileInput').addEventListener('change', handleCsvImport);
   $('epubFileInput').addEventListener('change', handleEpubPicked);
   $('csvHelpBtn').addEventListener('click', () => showView('csvHelpView'));
+  $('freeBooksBtn').addEventListener('click', () => showView('freeBooksView'));
   $('sourcesListBtn').addEventListener('click', () => openListsView('source'));
   $('categoriesListBtn').addEventListener('click', () => openListsView('category'));
   $('matchFileInput').addEventListener('change', handleMatchFiles);

@@ -1,5 +1,8 @@
 # Changelog
 
+## 2.1.0
+- **Free eBooks:** Settings › Books › Free eBooks lists five sites with free EPUB files (Project Gutenberg, Standard Ebooks, Wikisource, ManyBooks and epubBooks). Each opens in a new tab.
+
 ## 2.0.0
 My Books 2.0 replaces 1.6 at the same address. Your library moves across by itself the first time you open it, after an offer to back it up first. See [Upgrading from My Books 1.6](https://mybooks.fyi/guide/#upgrade) in the Guide.
 

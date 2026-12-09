@@ -294,6 +294,11 @@ await test('pages carry a Content Security Policy and load nothing inline or fro
   // Settings › About links to each page; Set Up Sync to Risks and limitations.
   const about = HTML.slice(HTML.indexOf('id="changelogLink"'), HTML.indexOf('</div>', HTML.indexOf('id="changelogLink"')));
   WEBSITE_PAGES.forEach((folder) => assert.ok(about.includes(`href="../${folder}/" target="_blank" rel="noopener"`), `Settings › About links to ../${folder}/`));
+  // Settings › Free eBooks: five https sites, each in a new tab with no referrer sent.
+  const free = HTML.slice(HTML.indexOf('id="freeBooksLinks"'), HTML.indexOf('</div>', HTML.indexOf('id="freeBooksLinks"')));
+  const freeLinks = free.match(/<a [^>]*>/g) || [];
+  assert.strictEqual(freeLinks.length, 5, 'Free eBooks lists five sites');
+  freeLinks.forEach((a) => assert.match(a, /href="https:\/\/[^"]+" target="_blank" rel="noopener noreferrer"/, 'Free eBooks link: https, new tab, no referrer'));
   const setup = HTML.slice(HTML.indexOf('id="syncSetupView"'), HTML.indexOf('id="syncView"'));
   assert.ok(setup.includes('href="../limitations/"'), 'Set Up Sync links to Risks and limitations');
   const appCsp = HTML.match(/<meta http-equiv="Content-Security-Policy" content="([^"]+)"/)[1];
@@ -1220,6 +1225,20 @@ await test('section collapse is remembered, and a blocked localStorage write doe
 });
 
 // ---------- Settings: Import, Lists ----------
+
+await test('Settings: Free eBooks opens its screen and ‹ Settings goes back', async () => {
+  const window = await createApp();
+  const d = window.document;
+  d.getElementById('navSettings').click();
+  await wait();
+  d.getElementById('freeBooksBtn').click();
+  assert.ok(d.getElementById('freeBooksView').classList.contains('active'));
+  assert.deepStrictEqual([...d.querySelectorAll('#freeBooksLinks .settings-label')].map((s) => s.firstChild.textContent),
+    ['Project Gutenberg', 'Standard Ebooks', 'Wikisource', 'ManyBooks', 'epubBooks']);
+  d.getElementById('freeBooksBackBtn').click();
+  await wait();
+  assert.ok(d.getElementById('settingsView').classList.contains('active'));
+});
 
 await test('Settings: CSV import adds new books, skips ones already in the library, and says so', async () => {
   const window = await createApp();
