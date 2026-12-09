@@ -21,7 +21,7 @@ if (logic.isFramed(window)) {
 
 // App version, shown in the bottom bar and in Settings › About. Bump it,
 // every ?v= in index.html and CHANGELOG.md together on every release.
-const APP_VERSION = 'v2.1.0';
+const APP_VERSION = 'v2.1.1';
 
 // The announcement shown at the top of the Library until dismissed. Give a
 // new announcement a new id so it shows again for people who dismissed the
@@ -1953,12 +1953,25 @@ function wireEvents() {
 
   // Find: every view. Safari's clear button (ⓧ) fires 'search', not always
   // 'input', so all three events refresh the list; an unchanged query is skipped.
-  const onFind = (e) => {
-    if (e.target.value === state.searchQuery) return;
-    state.searchQuery = e.target.value;
+  // Find runs on Return (the Search key on iPhone and iPad), not on every
+  // keystroke: rebuilding a large library per key made typing lag. Clearing
+  // the box (its clear button, or deleting every character) shows every book
+  // at once. Safari and Chrome send 'search' on Return and on the clear button.
+  const runFind = () => {
+    const query = $('searchInput').value;
+    if (query === state.searchQuery) return;
+    state.searchQuery = query;
     renderListView();
   };
-  ['input', 'search', 'change'].forEach((type) => $('searchInput').addEventListener(type, onFind));
+  $('searchInput').addEventListener('keydown', (e) => {
+    if (e.key !== 'Enter' || e.isComposing) return;
+    e.preventDefault();
+    runFind();
+    // On a touch screen, close the keyboard so the results show.
+    if (window.matchMedia && window.matchMedia('(pointer: coarse)').matches) $('searchInput').blur();
+  });
+  $('searchInput').addEventListener('search', runFind);
+  $('searchInput').addEventListener('input', () => { if ($('searchInput').value === '') runFind(); });
 
   // All / Author / Category / Series
   document.querySelectorAll('#librarySegmented .segment').forEach((seg) => {

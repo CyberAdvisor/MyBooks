@@ -1,5 +1,8 @@
 # Changelog
 
+## 2.1.1
+- **Find waits for Return:** Find searches when you press Return (the Search key on iPhone and iPad) instead of on every key, so typing no longer lags in a large library. Clearing the box shows every book at once.
+
 ## 2.1.0
 - **Free eBooks:** Settings › Books › Free eBooks lists five sites with free EPUB files (Project Gutenberg, Standard Ebooks, Wikisource, ManyBooks and epubBooks). Each opens in a new tab.
 

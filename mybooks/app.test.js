@@ -1136,13 +1136,47 @@ await test('rows: series and source lines only when set, stars when rated, and e
   assert.deepStrictEqual([done.status, done.finished], ['Read', window.records.localDateString()]);
 });
 
+await test('Find waits for Return: typing alone changes nothing; clearing the box shows every book at once', async () => {
+  const window = await createApp();
+  const d = window.document;
+  await window.db.addBook(Object.assign(window.db.emptyBook(), { title: 'Dune', author: 'Frank Herbert' }));
+  await window.db.addBook(Object.assign(window.db.emptyBook(), { title: 'Emma', author: 'Jane Austen' }));
+  await window.renderListView();
+  const box = d.getElementById('searchInput');
+  const list = () => d.getElementById('listContent').textContent;
+  const type = (q) => { box.value = q; box.dispatchEvent(new window.Event('input', { bubbles: true })); };
+
+  type('dune');
+  await wait();
+  assert.ok(list().includes('Dune') && list().includes('Emma'), 'typing alone leaves every book listed');
+
+  box.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+  await wait();
+  assert.ok(list().includes('Dune') && !list().includes('Emma'), 'Return runs Find');
+
+  // Safari and Chrome also send 'search' on Return; it runs Find too.
+  type('emma');
+  box.dispatchEvent(new window.Event('search', { bubbles: true }));
+  await wait();
+  assert.ok(list().includes('Emma') && !list().includes('Dune'), "a 'search' event runs Find");
+
+  type('');
+  await wait();
+  assert.ok(list().includes('Dune') && list().includes('Emma'), 'deleting every character shows every book without Return');
+});
+
 await test('Find filters every view, series included, and says when nothing matches', async () => {
   const window = await createApp();
   const d = window.document;
   await window.db.addBook(Object.assign(window.db.emptyBook(), { title: 'Dune', author: 'Frank Herbert', series: 'Arrakis' }));
   await window.db.addBook(Object.assign(window.db.emptyBook(), { title: 'Emma', author: 'Jane Austen' }));
   await window.renderListView();
-  const find = (q) => { d.getElementById('searchInput').value = q; d.getElementById('searchInput').dispatchEvent(new window.Event('input', { bubbles: true })); };
+  const find = (q) => {
+    const box = d.getElementById('searchInput');
+    box.value = q;
+    box.dispatchEvent(new window.Event('input', { bubbles: true }));
+    box.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+  };
 
   find('arrakis');
   await wait();
