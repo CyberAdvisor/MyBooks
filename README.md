@@ -4,6 +4,11 @@ A personal book tracker that runs in your browser: what you're reading, what's n
 
 Use it at **<https://mybooks.fyi/mybooks/>**. The [Guide](https://mybooks.fyi/guide/) explains every feature; read [Risks and limitations](https://mybooks.fyi/limitations/) before you rely on it.
 
+<p>
+  <img src="images/library.jpg" alt="The MyBooks Library, with books grouped by status" width="260">
+  <img src="images/book-page.jpg" alt="A book's page in MyBooks, with its cover, status and details" width="260">
+</p>
+
 This repo holds the website (the landing page, Guide, Privacy, Security, and Risks and limitations) and the app itself in `mybooks/`.
 
 ## What it does
