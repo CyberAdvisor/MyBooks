@@ -11,3 +11,5 @@ CLAUDE.local.md
 .wrangler/
 # Announcement drafts and images (Reddit post, icon, banner, screenshots) stay on the owner's Mac
 marketing/
+# Spec, design and roadmap (from the claude.ai Project) stay on the owner's Mac
+docs/
