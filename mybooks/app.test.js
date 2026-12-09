@@ -285,9 +285,10 @@ await test('pages carry a Content Security Policy and load nothing inline or fro
     for (const [folder] of sitePages) {
       if (website) assert.ok(html.includes(`href="/${folder}/"`), `${name}: links to /${folder}/ in the shared frame`);
     }
-    // The shared footer credits the author and links to his site; "What's coming" became "New in 2.0" with 2.0.
+    // The shared footer credits the author and links to his site, and to the landing page's What's new section.
     if (website) {
       assert.ok(html.includes('A free &ldquo;My&rdquo; utility from <a href="https://michaellines.fyi/tools">Michael Lines</a>'), name + ': footer credit to michaellines.fyi');
+      assert.ok(html.includes('<a href="/#new">What\'s new</a>'), name + ': footer links to What\'s new');
       assert.doesNotMatch(html, /href="\/#whats-coming"/, name + ': links to the old What\'s coming section');
     }
   }
