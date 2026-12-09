@@ -25,6 +25,7 @@
 
 <main class="wrap page">
 <h1>Guide</h1>
+<p class="updated">Last updated December 9, 2026, for My Books 2.0.</p>
 <p class="lede-text">How to set up My Books, add your books, read EPUBs, and keep the same library on all your devices. Before you rely on it, read <a href="/limitations/">Risks and limitations</a>.</p>
 <p><strong>Library and EPUB files.</strong> In My Books, your <strong>library</strong> is your books and their details: title, author, status, rating, notes, cover and the date you finished. Your <strong>EPUB files</strong> are the books themselves, kept separately on each device. Backups and sync carry your library, never your EPUB files; sync also carries your place in each book. A book’s link to its EPUB file is part of your library, so it syncs: on your other devices the book shows Not on this device until you pick the file with Read Now, Find… or Match EPUBs.</p>
 <nav class="toc" aria-label="On this page">
@@ -32,6 +33,7 @@
   <ol>
     <li><a href="#before">Before you start</a></li>
     <li><a href="#install">Open and install My Books</a></li>
+    <li><a href="#upgrade">Upgrading from My Books 1.6</a></li>
     <li><a href="#add">Add books</a></li>
     <li><a href="#library">Your library</a></li>
     <li><a href="#book">A book's page</a></li>
@@ -67,6 +69,16 @@
   </tbody>
 </table>
 <p><strong>On iPhone and iPad, the Home Screen app keeps its own library and EPUB files, apart from Safari's.</strong> To bring a Safari library across: in Safari, <strong>Settings › Back Up Now</strong>; then in the Home Screen app, <strong>Settings › Restore from Backup…</strong>, and <strong>Match EPUBs…</strong> for your EPUB files. With sync on, both join the same synced library instead; EPUB files still come across with Match EPUBs.</p>
+
+<h2 id="upgrade">Upgrading from My Books 1.6</h2>
+<p>If you used My Books before version 2.0, your library moves to 2.0 by itself the next time you open it. There's nothing to install or sign up for, and it stays at the same address.</p>
+<ol>
+  <li><strong>Back up first.</strong> Before anything changes, My Books shows <strong>Back up your library first</strong>. Tap <strong>Back Up Now</strong> and keep the file.</li>
+  <li><strong>Close other tabs.</strong> If another My Books tab or window is open, you'll see <strong>Close other My Books tabs</strong>. Close it, then tap <strong>Try Again</strong>.</li>
+  <li><strong>What changes.</strong> Your books, ratings, notes and covers stay. To Read becomes <strong>Next Up</strong>, and Waiting and Shelved become <strong>Unread</strong>. A book with more than one source keeps the first. Read books have no Finished date until you set one.</li>
+  <li><strong>No going back.</strong> Once upgraded, version 1.6 can't open the library. If something looks wrong, <strong>Settings › Replace Library with Backup…</strong> with the file from step 1 puts back your books as they were in it.</li>
+</ol>
+<p>The reader and sync are optional: you can keep using My Books just as before. A Home Screen copy on iPhone or iPad keeps its own library, so it upgrades separately the next time you open it.</p>
 
 <h2 id="add">Add books</h2>
 <ul>
@@ -158,6 +170,7 @@
   <li>When My Books opens, when you come back to it (at most once a minute), a few seconds after each change, and when you tap <strong>Sync Now</strong> or the sync line. While changes on this device haven't reached GitHub yet, My Books tries again every minute and each time you come back to it.</li>
   <li>The reader syncs a few seconds after you stop turning pages, and when you leave it.</li>
   <li>Offline, changes wait on the device and sync when you're back online.</li>
+  <li><strong>Settings › Sync</strong> shows the size of the synced file. GitHub serves a gist file in full only up to 10 MB, so My Books warns from 8 MB, and sync stops past 10 MB. Covers kept inside books (from photos or EPUBs) take the most space.</li>
   <li>The line under the version in the bottom bar says <strong>Synced</strong> with the time, <strong>Syncing…</strong>, <strong>Not synced yet</strong> (this device has changes GitHub hasn't got yet), <strong>Offline · will sync</strong>, <strong>Paused until</strong> a time (GitHub asked My Books to wait), <strong>Sync stopped</strong>, or <strong>Sync off</strong>.</li>
 </ul>
 

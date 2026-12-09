@@ -21,17 +21,17 @@ if (logic.isFramed(window)) {
 
 // App version, shown in the bottom bar and in Settings › About. Bump it,
 // every ?v= in index.html and CHANGELOG.md together on every release.
-const APP_VERSION = 'v1.10.25';
+const APP_VERSION = 'v1.10.26';
 
 // The announcement shown at the top of the Library until dismissed. Give a
 // new announcement a new id so it shows again for people who dismissed the
 // last one; set ANNOUNCEMENT to null to show none.
 const ANNOUNCEMENT = {
-  id: '2026-12-whats-coming',
-  title: 'MyBooks is getting new features',
-  text: 'A built-in EPUB reader, offline use, and sync between your devices.',
-  linkText: "See what's coming",
-  url: 'https://mybooks.fyi/#whats-coming',
+  id: '2026-12-mybooks-2',
+  title: 'MyBooks is updated to 2.0',
+  text: 'Simpler statuses, Find by field, and works offline. You can also read EPUB books here and sync your devices: both optional.',
+  linkText: 'Read the guide',
+  url: '/guide/',
 };
 const ANNOUNCEMENT_DISMISSED_KEY = 'book_library_dismissed_announcement';
 const COLLAPSE_STATE_KEY = 'book_library_collapsed_sections';

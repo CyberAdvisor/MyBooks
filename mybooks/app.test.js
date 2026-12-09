@@ -243,11 +243,11 @@ await test('announcement banner shows until dismissed, and stays dismissed in th
   const d = window.document;
   const banner = d.getElementById('announcement');
   assert.strictEqual(banner.hidden, false);
-  assert.strictEqual(d.getElementById('announcementLink').getAttribute('href'), 'https://mybooks.fyi/#whats-coming');
+  assert.strictEqual(d.getElementById('announcementLink').getAttribute('href'), '/guide/');
   assert.strictEqual(d.getElementById('announcementLink').getAttribute('rel'), 'noopener');
   d.getElementById('announcementDismiss').click();
   assert.strictEqual(banner.hidden, true);
-  assert.strictEqual(window.localStorage.getItem('book_library_dismissed_announcement'), '2026-12-whats-coming');
+  assert.strictEqual(window.localStorage.getItem('book_library_dismissed_announcement'), '2026-12-mybooks-2');
   window.renderAnnouncement();
   assert.strictEqual(banner.hidden, true);
 });

@@ -1,5 +1,8 @@
 # Changelog
 
+## 1.10.26
+- The banner at the top of the Library now says MyBooks is updated to 2.0, with a link to the Guide. It shows once more for everyone, including those who dismissed the old one, until dismissed.
+
 ## 1.10.25
 - Settings › Replace Library with Backup… swaps the library on this device for a backup's, exactly as it is in the file, instead of merging the two as Restore does. Books not in the backup are removed, and so are the EPUB files kept on this device. It asks first, and works only while sync is off on this device.
 

@@ -749,10 +749,10 @@ test('sw: cachesToDelete drops older versions\' caches, keeps this version, the 
 });
 
 test('sw: routeFor: opening the app, its files, covers from other https sites, everything else to the network', () => {
-  const scope = 'https://example.github.io/mybooks-next/mybooks/';
+  const scope = 'https://example.github.io/mybooks/mybooks/';
   const req = (url, extra) => Object.assign({ url, method: 'GET', mode: 'no-cors', destination: '' }, extra);
   assert.strictEqual(sw.routeFor(req(scope + '?x=1', { mode: 'navigate' }), scope), 'page');
-  assert.strictEqual(sw.routeFor(req('https://example.github.io/mybooks-next/', { mode: 'navigate' }), scope), 'network', 'the landing page is not the app');
+  assert.strictEqual(sw.routeFor(req('https://example.github.io/mybooks/', { mode: 'navigate' }), scope), 'network', 'the landing page is not the app');
   assert.strictEqual(sw.routeFor(req(scope + 'js/app.js?v=1.7.2', { destination: 'script' }), scope), 'app');
   assert.strictEqual(sw.routeFor(req('https://covers.openlibrary.org/b/id/1-L.jpg', { destination: 'image' }), scope), 'cover');
   assert.strictEqual(sw.routeFor(req('http://covers.example/1.jpg', { destination: 'image' }), scope), 'network', 'not https');
@@ -784,7 +784,7 @@ test('logic: isNewerVersion: only a later version is offered', () => {
 });
 
 test('sw: pageFor: the reader is answered with the reader page, anything else with the Library', () => {
-  const scope = 'https://example.github.io/mybooks-next/mybooks/';
+  const scope = 'https://example.github.io/mybooks/mybooks/';
   assert.strictEqual(sw.pageFor(scope + 'reader?book=3'), 'reader');
   assert.strictEqual(sw.pageFor(scope + 'reader.html?book=3'), 'reader', 'an address from before 1.10.4');
   assert.strictEqual(sw.pageFor(scope + '#book=3'), './');
