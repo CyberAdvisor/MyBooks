@@ -1,5 +1,8 @@
 # Changelog
 
+## 1.10.25
+- Settings › Replace Library with Backup… swaps the library on this device for a backup's, exactly as it is in the file, instead of merging the two as Restore does. Books not in the backup are removed, and so are the EPUB files kept on this device. It asks first, and works only while sync is off on this device.
+
 ## 1.10.24
 - Covers kept inside a book (pasted, uploaded, or taken from an EPUB) are now stored smaller: 360 pixels on the long side instead of 600, at a lower JPEG quality. Covers already stored at the larger size are shrunk once when this version starts. A library with many such covers had made the synced file nearly 7 MB; GitHub serves a gist file in full only up to 10 MB.
 - Settings › Sync shows the size of the synced file, and warns from 8 MB that sync will stop at 10 MB.

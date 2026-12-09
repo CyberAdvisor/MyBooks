@@ -21,7 +21,7 @@ if (logic.isFramed(window)) {
 
 // App version, shown in the bottom bar and in Settings › About. Bump it,
 // every ?v= in index.html and CHANGELOG.md together on every release.
-const APP_VERSION = 'v1.10.24';
+const APP_VERSION = 'v1.10.25';
 
 // The announcement shown at the top of the Library until dismissed. Give a
 // new announcement a new id so it shows again for people who dismissed the
@@ -1496,6 +1496,59 @@ async function handleRestoreFile(event) {
   renderListView();
 }
 
+/**
+ * Replace Library with Backup…: only while sync is off on this device (with
+ * sync on, the synced library would merge straight back in). Checks the whole
+ * file first, asks, then swaps the library and this device's EPUB copies for
+ * the backup's books exactly as they are in the file.
+ */
+async function handleReplaceFile(event) {
+  const file = event.target.files[0];
+  if (!file) return;
+  const text = await file.text();
+  event.target.value = '';
+  if (syncState.settings) {
+    showSheet({
+      title: 'Turn off sync first',
+      body: [el('p', { text: 'With sync on, your synced library would merge straight back in. Turn off sync on this device (Settings › Sync › Turn Off Sync…), replace the library, then set up sync again if you want it.' })],
+      buttons: [{ label: 'OK' }],
+    });
+    return;
+  }
+  let parsed;
+  try {
+    parsed = records.parseBackup(text);
+  } catch (e) {
+    showSheet({
+      title: 'This file can\'t be restored',
+      body: [el('p', { text: e.message }), el('p', { text: 'Nothing in your library was changed.' })],
+      buttons: [{ label: 'OK' }],
+    });
+    return;
+  }
+  const { puts, counts } = records.mergeBackup([], parsed, new Date().toISOString(), () => records.newUid());
+  const current = (await db.getAllBooks()).length;
+  showSheet({
+    title: 'Replace your library?',
+    body: [
+      el('p', { text: `The ${plural(current, 'book')} on this device are removed and replaced by the ${plural(counts.added, 'book')} in ${file.name}. EPUB files kept on this device are removed too; bring them back with Read Now or Match EPUBs.` }),
+      el('p', { class: 'sheet-note', text: 'This can’t be undone. Back Up Now first if you might want the library you have now.' }),
+    ],
+    buttons: [
+      {
+        label: 'Replace Library',
+        destructive: true,
+        onClick: async () => {
+          await db.replaceLibrary(puts);
+          showSheet({ title: 'Library replaced', body: [el('p', { text: `Your library now holds the ${plural(counts.added, 'book')} from the backup.` })], buttons: [{ label: 'Done' }] });
+          renderListView();
+        },
+      },
+      { label: 'Cancel', secondary: true },
+    ],
+  });
+}
+
 /** Added / Updated / Removed / Unchanged, as Restore and Turn On Sync show them. */
 function countsRow(counts) {
   const count = (value, label) => el('div', {}, [
@@ -1959,6 +2012,7 @@ function wireEvents() {
   // Settings
   $('backupNowBtn').addEventListener('click', handleBackupNow);
   $('restoreFileInput').addEventListener('change', handleRestoreFile);
+  $('replaceFileInput').addEventListener('change', handleReplaceFile);
   $('csvFileInput').addEventListener('change', handleCsvImport);
   $('epubFileInput').addEventListener('change', handleEpubPicked);
   $('csvHelpBtn').addEventListener('click', () => showView('csvHelpView'));

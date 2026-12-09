@@ -426,6 +426,20 @@ async function putRecords(list) {
   }, [STORE_NAME, EPUB_STORE]);
 }
 
+/**
+ * Replace Library with Backup: empties the library and this device's EPUB
+ * copies, then stores `list` (records.mergeBackup's result against an empty
+ * library), all in one transaction: if anything fails, nothing changes.
+ */
+async function replaceLibrary(list) {
+  return inTransaction('readwrite', (store, done, tx) => {
+    store.clear();
+    tx.objectStore(EPUB_STORE).clear();
+    list.forEach((record) => store.put(record));
+    done(true);
+  }, [STORE_NAME, EPUB_STORE]);
+}
+
 // ---------- Sync settings on this device ----------
 
 // A database of its own, so turning sync on changes nothing in the
@@ -552,6 +566,7 @@ const dbExports = {
   addBookWithEpub,
   removeEpubCopy,
   unlinkEpub,
+  replaceLibrary,
   convertBlobCopies,
   saveReadingPosition,
   putPositions,

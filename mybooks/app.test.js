@@ -1325,6 +1325,39 @@ await test('Restore merges book by book and shows what changed; the library is n
   assert.deepStrictEqual(Array.from(d.querySelectorAll('.sheet-count-value')).map((x) => x.textContent), ['0', '0', '0', '1'], 'the same file again changes nothing');
 });
 
+await test('Replace Library with Backup: asks, then the library and EPUB copies are exactly the backup\'s', async () => {
+  const source = await createApp();
+  const keptAt = '2026-12-01T00:00:00.000Z';
+  await source.db.addBook(Object.assign(source.db.emptyBook(), { title: 'Curated', author: 'A', source: 'PPLD', category: 'Fantasy' }));
+  const backup = source.records.buildBackup(await source.db.getAllRecords(), keptAt);
+  const curated = backup.books[0];
+
+  const window = await createApp();
+  const d = window.document;
+  const oldId = await window.db.addBook(Object.assign(window.db.emptyBook(), { title: 'Curated', author: 'A', source: 'Kindle' }));
+  await window.db.addBook(Object.assign(window.db.emptyBook(), { title: 'Deleted since', author: 'B' }));
+  await window.db.attachEpub(oldId, new Uint8Array([1, 2]).buffer, { name: 'x.epub', size: 2, hash: 'e'.repeat(64) });
+  const file = Object.assign(fakeFile(JSON.stringify(backup)), { name: 'mybooks-backup-2026-12-09.json' });
+
+  await window.handleReplaceFile({ target: { files: [file], value: 'x' } });
+  await wait(30);
+  assert.strictEqual(d.getElementById('sheetTitle').textContent, 'Replace your library?');
+  assert.ok(d.getElementById('sheetBody').textContent.includes('The 2 books on this device are removed and replaced by the 1 book in mybooks-backup-2026-12-09.json'));
+  clickSheetButton(window, 'Cancel');
+  await wait(30);
+  assert.strictEqual((await window.db.getAllBooks()).length, 2, 'Cancel changes nothing');
+
+  await window.handleReplaceFile({ target: { files: [file], value: 'x' } });
+  await wait(30);
+  clickSheetButton(window, 'Replace Library');
+  await wait(60);
+  assert.strictEqual(d.getElementById('sheetTitle').textContent, 'Library replaced');
+  const books = await window.db.getAllBooks();
+  assert.deepStrictEqual(books.map((b) => [b.title, b.uid, b.source, b.category]), [['Curated', curated.uid, 'PPLD', 'Fantasy']], 'the backup\'s book exactly, old fields gone');
+  assert.strictEqual((await window.db.getEpubIndex()).size, 0, 'EPUB copies removed');
+
+});
+
 await test('Restore of a version-1 backup (a v1.6 file) adds what is missing and keeps what is here', async () => {
   const window = await createApp();
   const d = window.document;
@@ -1837,6 +1870,18 @@ await test('covers saved at the old, larger size are shrunk once; small or uncha
   const d = await window.db.addBook(Object.assign(window.db.emptyBook(), { title: 'Stays', author: 'A', coverUrl: big }));
   assert.strictEqual(await window.shrinkLargeCovers(async (url) => url), 0, 'a cover that can\'t be made smaller stays');
   assert.strictEqual((await window.db.getBook(d)).coverUrl, big);
+});
+
+await test('Replace Library with Backup is refused while sync is on', async () => {
+  const gh = fakeGitHub();
+  const a = await device(gh);
+  await addBook(a, 'Dune', 'Frank Herbert');
+  await setUpSync(a, gh.token, PASS);
+  const backup = a.records.buildBackup([], '2026-12-01T00:00:00.000Z');
+  await a.handleReplaceFile({ target: { files: [Object.assign(fakeFile(JSON.stringify(backup)), { name: 'b.json' })], value: 'x' } });
+  await wait(30);
+  assert.strictEqual(a.document.getElementById('sheetTitle').textContent, 'Turn off sync first');
+  assert.deepStrictEqual(await titles(a), ['Dune']);
 });
 
 await test('a second device finds the gist, says what changed, and both end up with both libraries', async () => {
