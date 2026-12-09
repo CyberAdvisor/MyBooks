@@ -1,5 +1,6 @@
-# Runs the tests on every pull request and push to main; after a passing
-# push to main, publishes the site to GitHub Pages.
+# Runs the tests on every pull request and push to main. It deploys nothing:
+# mybooks.fyi is deployed to Cloudflare from the maintainer's machine
+# (npm run deploy:live).
 name: CI
 
 on:
@@ -29,26 +30,3 @@ jobs:
       - run: npx playwright install --with-deps chromium
       - run: npm test
 
-  deploy:
-    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
-    needs: test
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    permissions:
-      contents: read
-      pages: write
-      id-token: write
-    environment:
-      name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      # Publish only what visitors need (see scripts/build-site.sh).
-      - name: Build site folder
-        run: bash scripts/build-site.sh
-      - uses: actions/configure-pages@45bfe0192ca1faeb007ade9deae92b16b8254a0d # v6.0.0
-      - uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
-        with:
-          path: _site
-      - id: deployment
-        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
