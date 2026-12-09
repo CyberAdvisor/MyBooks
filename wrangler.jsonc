@@ -1,11 +1,17 @@
-// Cloudflare settings for publishing mybooks.fyi (used by npm run deploy:draft).
+// Cloudflare settings for publishing mybooks.fyi.
 // The site is only static files: npm run build copies them into _site/.
-// workers_dev is off so nothing is public except the draft address
-// (draft-mybooks.<account subdomain>.workers.dev); mybooks.fyi is attached at go-live.
+// npm run deploy:draft uploads a version to the draft address only
+// (draft-mybooks.<account subdomain>.workers.dev); npm run deploy:live
+// makes it the version mybooks.fyi serves. workers_dev is off, so no other
+// workers.dev address is public. Only mybooks.fyi itself is attached:
+// www.mybooks.fyi is sent to mybooks.fyi by a Redirect Rule in the
+// Cloudflare dashboard, because a page served at www would have storage
+// (and so a library) of its own.
 {
   "name": "mybooks",
   "compatibility_date": "2026-12-01",
   "assets": { "directory": "./_site" },
   "workers_dev": false,
-  "preview_urls": true
+  "preview_urls": true,
+  "routes": [{ "pattern": "mybooks.fyi", "custom_domain": true }]
 }

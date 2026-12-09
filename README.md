@@ -73,7 +73,7 @@ e2e/                  Browser tests (Playwright)
 
 ### How mybooks.fyi is published
 
-`npm run build` copies the public files into `_site/` and writes the SHA-256 of every file the service worker keeps into `_site/mybooks/sw.js` (`scripts/stamp-sw.js`), so a device updates only once it has every file of the new version. mybooks.fyi is served by Cloudflare from that folder; `npm run deploy:draft` runs the tests and uploads a draft first. These scripts need the maintainer's Cloudflare login, so they do nothing for a fork.
+`npm run build` copies the public files into `_site/` and writes the SHA-256 of every file the service worker keeps into `_site/mybooks/sw.js` (`scripts/stamp-sw.js`), so a device updates only once it has every file of the new version. mybooks.fyi is served by Cloudflare from that folder: `npm run deploy:draft` runs the tests and uploads a draft to a separate address for checking, then `npm run deploy:live` runs them again and publishes to mybooks.fyi. These scripts need the maintainer's Cloudflare login, so they do nothing for a fork.
 
 ## Hosting your own copy
 
