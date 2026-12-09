@@ -170,6 +170,9 @@ for (const address of WEBSITE) {
         expect(html.includes(`id="${hash}"`), `${address} → ${href}: #${hash} exists`).toBe(true);
       }
     }
+    // Pictures are drawn in their own proportions (a height attribute without height: auto stretched them).
+    const stretched = await page.$$eval('img', (imgs) => imgs.filter((i) => i.naturalWidth && Math.abs(i.clientWidth / i.clientHeight - i.naturalWidth / i.naturalHeight) > 0.02).map((i) => i.getAttribute('src')));
+    expect(stretched, `${address}: pictures out of proportion`).toEqual([]);
     expect(problems).toEqual([]);
   });
 }

@@ -36,7 +36,7 @@ header.hero p.lede { font-size: 17px; color: var(--secondary-label); max-width: 
 .screens { display: flex; gap: 18px; justify-content: center; margin: 40px 0 8px; flex-wrap: wrap; }
 .screens figure { margin: 0; text-align: center; }
 .screens img {
-  width: 220px; max-width: 42vw; border-radius: 14px; border: 0.5px solid var(--separator);
+  width: 220px; max-width: 42vw; height: auto; border-radius: 14px; border: 0.5px solid var(--separator);
   display: block;
 }
 .screens figcaption { font-size: 13px; color: var(--tertiary-label); margin-top: 8px; }
