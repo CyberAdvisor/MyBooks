@@ -575,7 +575,7 @@ await test('editing and saving persists every field, including a pasted cover im
   d.getElementById('editFinished').value = '2026-11-30';
   d.getElementById('editRating').value = '4';
   d.getElementById('editSource').value = 'Kobo';
-  d.getElementById('editSynopsis').value = 'A synopsis.';
+  d.getElementById('editSynopsis').value = '<p>A synopsis.</p>';
   d.getElementById('editNotes').value = 'Some notes.';
 
   const pasteEvent = new window.Event('paste', { bubbles: true, cancelable: true });

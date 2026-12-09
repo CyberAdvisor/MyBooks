@@ -82,7 +82,7 @@ function csvToBooks(csvText) {
       title: record.title || '',
       author: record.author || '',
       status: csvLogic.normalizeStatus(record.status) || 'Unread',
-      synopsis: record.synopsis || '',
+      synopsis: csvLogic.cleanSynopsis(record.synopsis || ''),
       source: record.source ? record.source.split(';')[0].trim() : '',
       category: record.category || '',
       series: record.series || '',

@@ -217,6 +217,21 @@ test('STATUS_ORDER: Reading, Next Up, Unread, Read, Wanted', () => {
   assert.deepStrictEqual(logic.STATUS_ORDER, ['Reading', 'Next Up', 'Unread', 'Read', 'Wanted']);
 });
 
+test('cleanSynopsis: tags become line breaks or go, entities are decoded, run-together sentences get a space, a lone & stays', () => {
+  assert.strictEqual(logic.cleanSynopsis('Ciphers&mdash;algorithms!&#160;You&rsquo;ll learn Vigen&egrave;re&#x2019;s cipher.<br>Next line'),
+    'Ciphers—algorithms! You’ll learn Vigenère’s cipher.\nNext line');
+  assert.strictEqual(logic.cleanSynopsis('<p>One.</p><p>Two</p><ul><li>a</li><li>b</li></ul>'), 'One.\n\nTwo\n\n- a\n\n- b');
+  assert.strictEqual(logic.cleanSynopsis('Bitcoin.Each program works!Really. U.S. Army'), 'Bitcoin. Each program works! Really. U.S. Army');
+  assert.strictEqual(logic.cleanSynopsis('Good Habits & Break Bad Ones &unknown;'), 'Good Habits & Break Bad Ones &unknown;');
+  assert.strictEqual(logic.cleanSynopsis('  plain   text  '), 'plain text');
+  assert.strictEqual(logic.cleanSynopsis(null), '');
+});
+
+test('csvToBooks: a synopsis with HTML comes in as plain text', () => {
+  const books = csv.csvToBooks('title,author,synopsis\nT,A,"It&rsquo;s <b>bold</b>.Next"');
+  assert.strictEqual(books[0].synopsis, 'It’s bold. Next');
+});
+
 // ---------- csv.js ----------
 
 test('csv: source keeps one value (a legacy semicolon cell keeps its first), numbers parse', () => {

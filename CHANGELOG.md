@@ -1,5 +1,8 @@
 # Changelog
 
+## 1.10.22
+- Descriptions are now saved as plain text, however they arrive: from Open Library when you add or refresh a book, from an EPUB, from a CSV import, or pasted on the Edit screen. Web formatting such as `<p>` and codes such as `&rsquo;` become ordinary text and line breaks, and sentences that ran together get their space back.
+
 ## 1.10.21
 - A book's page has **Unlink EPUB…** when the book is linked to an EPUB file. After you confirm, the link and your place in the book are removed on all your devices once they sync, and the copy kept on each device is deleted. The book keeps its other details, and the file in your EPUB folder isn't touched.
 

@@ -21,7 +21,7 @@ if (logic.isFramed(window)) {
 
 // App version, shown in the bottom bar and in Settings › About. Bump it,
 // every ?v= in index.html and CHANGELOG.md together on every release.
-const APP_VERSION = 'v1.10.21';
+const APP_VERSION = 'v1.10.22';
 
 // The announcement shown at the top of the Library until dismissed. Give a
 // new announcement a new id so it shows again for people who dismissed the
@@ -737,7 +737,7 @@ async function saveEdit() {
     status: $('editStatus').value,
     rating: rating.normalizeRating($('editRating').value),
     source: $('editSource').value,
-    synopsis: $('editSynopsis').value,
+    synopsis: logic.cleanSynopsis($('editSynopsis').value),
     notes: $('editNotes').value,
   };
   const finished = $('editFinished').value;
@@ -811,7 +811,7 @@ async function refreshCurrentBookFromOnline() {
 
 /** Opens the preview for a candidate picked from the Refresh matches. */
 async function openRefreshPreview(idx) {
-  const enriched = await api.enrichMatchSynopsis(state.refreshMatches[idx]);
+  const enriched = withCleanSynopsis(await api.enrichMatchSynopsis(state.refreshMatches[idx]));
   state.previewMatch = enriched;
   state.previewContext = 'refresh';
   renderMatchPreview(enriched);
@@ -876,7 +876,7 @@ async function searchAddMatches() {
 
 /** Shows a match read-only before it's added; nothing is saved until Add. */
 async function openMatchPreview(idx) {
-  const enriched = await api.enrichMatchSynopsis(state.addMatches[idx]);
+  const enriched = withCleanSynopsis(await api.enrichMatchSynopsis(state.addMatches[idx]));
   state.previewMatch = enriched;
   state.previewContext = 'add';
   renderMatchPreview(enriched);
@@ -921,6 +921,11 @@ function clearAddForm() {
   $('addSearchAuthor').value = '';
   fill($('addMatchResults'), []);
   state.addMatches = [];
+}
+
+/** A match with its description as plain text (logic.cleanSynopsis). */
+function withCleanSynopsis(match) {
+  return Object.assign({}, match, { synopsis: logic.cleanSynopsis(match.synopsis || '') });
 }
 
 /** Add: saves the previewed match as a new (Unread) book, then shows the Library. */
@@ -996,7 +1001,7 @@ async function addFromEpub(bytes, info) {
   let id;
   try {
     id = await db.addBookWithEpub(Object.assign(db.emptyBook(), {
-      title: details.title, author: details.author, synopsis: details.synopsis, coverUrl, source: '',
+      title: details.title, author: details.author, synopsis: logic.cleanSynopsis(details.synopsis), coverUrl, source: '',
     }), bytes, info);
   } catch (e) {
     showKeepFailedSheet(e, details.title, info.size);
@@ -1217,7 +1222,7 @@ async function runLinkAll(pending) {
         const details = await readEpubDetailsSafely(picked.bytes, picked.info);
         const coverUrl = details.cover ? await resizeImageToDataUrl(details.cover) : '';
         const id = await db.addBookWithEpub(Object.assign(db.emptyBook(), {
-          title: details.title, author: details.author, synopsis: details.synopsis, coverUrl, source: '',
+          title: details.title, author: details.author, synopsis: logic.cleanSynopsis(details.synopsis), coverUrl, source: '',
         }), picked.bytes, picked.info);
         match.kept.set(id, 'kept');
         counts.added++;

@@ -311,11 +311,47 @@ function isNewerVersion(candidate, current) {
   return false;
 }
 
+const NAMED_ENTITIES = {
+  amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ', ensp: ' ', emsp: ' ', thinsp: ' ',
+  mdash: '—', ndash: '–', hellip: '…', lsquo: '‘', rsquo: '’', ldquo: '“', rdquo: '”', laquo: '«', raquo: '»',
+  bull: '•', middot: '·', copy: '©', reg: '®', trade: '™', deg: '°', shy: '',
+  aacute: 'á', agrave: 'à', acirc: 'â', auml: 'ä', atilde: 'ã', aring: 'å', ccedil: 'ç',
+  eacute: 'é', egrave: 'è', ecirc: 'ê', euml: 'ë', iacute: 'í', igrave: 'ì', icirc: 'î', iuml: 'ï',
+  ntilde: 'ñ', oacute: 'ó', ograve: 'ò', ocirc: 'ô', ouml: 'ö', otilde: 'õ', oslash: 'ø',
+  uacute: 'ú', ugrave: 'ù', ucirc: 'û', uuml: 'ü', szlig: 'ß',
+};
+
+/**
+ * A description as plain text, for every way one enters the library (a
+ * match from Open Library, an EPUB, CSV import, Edit Book): HTML line and
+ * paragraph tags become line breaks, list items dashes, other tags go;
+ * character entities (&rsquo;, &#160;, &#x2014;…) are decoded; a sentence
+ * run into the next ("Bitcoin.Each") gets its space back; spaces and blank
+ * lines are tidied. A lone "&" is left as it is.
+ */
+function cleanSynopsis(text) {
+  if (typeof text !== 'string' || !text) return '';
+  const decoded = text
+    .replace(/<br\s*\/?>/gi, '\n')
+    .replace(/<li\b[^>]*>/gi, '\n- ')
+    .replace(/<\/(p|div|li|ul|ol|h[1-6]|blockquote)\s*>/gi, '\n\n')
+    .replace(/<\/?[a-z][^>]*>/gi, '')
+    .replace(/&#(\d+);/g, (whole, n) => { const c = Number(n); return c > 0 && c < 0x110000 ? String.fromCodePoint(c) : whole; })
+    .replace(/&#x([0-9a-f]+);/gi, (whole, h) => { const c = parseInt(h, 16); return c > 0 && c < 0x110000 ? String.fromCodePoint(c) : whole; })
+    .replace(/&([a-z]+);/gi, (whole, name) => (Object.prototype.hasOwnProperty.call(NAMED_ENTITIES, name.toLowerCase()) ? NAMED_ENTITIES[name.toLowerCase()] : whole))
+    .replace(/\u00a0/g, ' ')
+    .replace(/([a-z][.!?]["”’)]?)([A-Z][a-z])/g, '$1 $2');
+  return decoded
+    .split('\n').map((line) => line.replace(/[ \t]+/g, ' ').trim()).join('\n')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+}
+
 const logicExports = {
   STATUS_ORDER, normalizeStatus, parseFindQuery, filterBooks, groupBooksByStatus,
   buildValueList, buildAuthorsIndex, buildCategoriesIndex, buildSeriesIndex, canonicalValue,
   booksByAuthor, booksByCategory, booksBySeries,
-  isFramed, shouldShowAnnouncement, isHomeScreenApp, isNewerVersion,
+  isFramed, shouldShowAnnouncement, isHomeScreenApp, isNewerVersion, cleanSynopsis,
 };
 
 if (typeof module !== 'undefined' && module.exports) {
