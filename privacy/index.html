@@ -25,7 +25,7 @@
 
 <main class="wrap page">
 <h1>Privacy</h1>
-<p class="updated">Last updated December 8, 2026.</p>
+<p class="updated">Last updated December 9, 2026.</p>
 <p class="lede-text">My Books has no server and no accounts. Your library (your books and their details) and your EPUB files are kept in your browser on each device. If you turn on sync, your library is encrypted with your passphrase before it leaves the device, so GitHub can't read it. EPUB files are never synced.</p>
 
 <h2 id="stored">What is stored, and where</h2>
@@ -33,7 +33,7 @@
   <thead><tr><th>Where</th><th>What</th><th>Who can read it</th></tr></thead>
   <tbody>
     <tr><td data-label="Where">Your browser's storage on each device (<code>book_library</code>)</td><td data-label="What">Your books with all their details, books you deleted (kept as a marker so Restore and sync know), EPUB files you added, and your place in each book.</td><td data-label="Who can read it">You, and anyone who can use this browser on this device. Not encrypted.</td></tr>
-    <tr><td data-label="Where">Your browser's storage on each device (<code>mybooks_sync</code>), with sync on</td><td data-label="What">Your GitHub token, the gist's id, the encryption key and when this device last synced. Your passphrase itself isn't kept. The key can be used on this device but can't be read out of it.</td><td data-label="Who can read it">You, and anyone who can use this browser on this device. The token is not encrypted.</td></tr>
+    <tr><td data-label="Where">Your browser's storage on each device (<code>mybooks_sync</code>), with sync on</td><td data-label="What">Your GitHub token, the gist's id and salt, the encryption key, the synced file's size, a copy of your library as it was last synced (to tell what has changed since), and when this device last synced. Your passphrase itself isn't kept. The key can be used on this device but can't be read out of it.</td><td data-label="Who can read it">You, and anyone who can use this browser on this device. The token is not encrypted.</td></tr>
     <tr><td data-label="Where">Your browser's other storage</td><td data-label="What">Reader settings, which status sections you folded, a dismissed announcement, the app's files for offline use and covers you've seen.</td><td data-label="Who can read it">You, and anyone who can use this browser on this device.</td></tr>
     <tr><td data-label="Where">A secret gist in your GitHub account, with sync on</td><td data-label="What">One file, <code>mybooks-sync.json</code>: your books, deletions and reading positions, compressed and encrypted with your passphrase. GitHub sees the gist's name (“My Books sync (encrypted)”), the file's name and size, and when it changes.</td><td data-label="Who can read it">The contents: only someone with your passphrase. Anyone with the gist's address can download the encrypted file.</td></tr>
     <tr><td data-label="Where">A backup file, wherever you save it</td><td data-label="What">Your whole library as <code>mybooks-backup-YYYY-MM-DD.json</code>. No EPUB files or reading positions.</td><td data-label="Who can read it">Anyone who can open the file. Not encrypted.</td></tr>
