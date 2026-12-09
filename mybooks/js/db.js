@@ -311,6 +311,24 @@ async function removeEpubCopy(bookId) {
   }, [STORE_NAME, EPUB_STORE]);
 }
 
+/**
+ * Unlinks a book from its EPUB: clears the link (name, size, fingerprint),
+ * which syncs, and deletes this device's copy and reading position, in one
+ * transaction. The book's other details stay.
+ */
+async function unlinkEpub(bookId) {
+  return inTransaction('readwrite', (store, done, tx) => {
+    store.get(bookId).onsuccess = (e) => {
+      const book = e.target.result;
+      if (!book || records.isTombstone(book)) { tx.abort(); return; }
+      const link = { epubName: '', epubSize: null, epubHash: '' };
+      store.put(records.applyChanges(book, link, nowIso(), records.localDateString()));
+      tx.objectStore(EPUB_STORE).delete(bookId);
+      done(true);
+    };
+  }, [STORE_NAME, EPUB_STORE]);
+}
+
 /** A copy record with its file let go (old Blob included); name, fingerprint and position stay. */
 function withoutFile(copy) {
   const out = Object.assign({}, copy, { bytes: null });
@@ -394,15 +412,16 @@ async function putPositions(list) {
 
 /**
  * Stores records as they are (Restore's and sync's merge result), all in
- * one transaction. A book that becomes a tombstone loses its EPUB copy on
- * this device, as when it is deleted here.
+ * one transaction. A book that becomes a tombstone, or has no EPUB link,
+ * loses its EPUB copy on this device, as when it is deleted or unlinked here.
  */
 async function putRecords(list) {
   if (!list.length) return undefined;
   return inTransaction('readwrite', (store, done, tx) => {
     list.forEach((record) => {
       store.put(record);
-      if (records.isTombstone(record) && record.id !== undefined) tx.objectStore(EPUB_STORE).delete(record.id);
+      // A deleted book, or one whose EPUB was unlinked elsewhere, loses its copy here.
+      if (record.id !== undefined && (records.isTombstone(record) || !record.epubHash)) tx.objectStore(EPUB_STORE).delete(record.id);
     });
   }, [STORE_NAME, EPUB_STORE]);
 }
@@ -532,6 +551,7 @@ const dbExports = {
   attachEpub,
   addBookWithEpub,
   removeEpubCopy,
+  unlinkEpub,
   convertBlobCopies,
   saveReadingPosition,
   putPositions,

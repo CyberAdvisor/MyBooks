@@ -21,7 +21,7 @@ if (logic.isFramed(window)) {
 
 // App version, shown in the bottom bar and in Settings › About. Bump it,
 // every ?v= in index.html and CHANGELOG.md together on every release.
-const APP_VERSION = 'v1.10.20';
+const APP_VERSION = 'v1.10.21';
 
 // The announcement shown at the top of the Library until dismissed. Give a
 // new announcement a new id so it shows again for people who dismissed the
@@ -451,6 +451,7 @@ async function renderDetailView() {
     book.finished ? fieldRow('Finished', formatDate(book.finished)) : null,
   ]);
 
+  $('unlinkEpubBtn').style.display = epubState === 'none' ? 'none' : '';
   $('detailSynopsis').textContent = book.synopsis || 'No synopsis.';
   $('detailNotes').textContent = book.notes || 'Tap Edit to add notes…';
   $('detailNotes').classList.toggle('empty', !book.notes);
@@ -743,6 +744,23 @@ async function saveEdit() {
   if (finished !== state.editOriginalFinished) changes.finished = finished;
   await db.updateBook(state.currentDetailId, changes);
   await renderDetailView();
+}
+
+/** Unlink EPUB…: asks, then clears the book's EPUB link and this device's copy. */
+async function confirmUnlinkEpub() {
+  const book = await db.getBook(state.currentDetailId);
+  if (!book || !book.epubHash) return;
+  showSheet({
+    title: 'Unlink the EPUB?',
+    body: [
+      el('p', { text: `${book.title || 'This book'} keeps its details. Its link to ${book.epubName || 'its EPUB file'} and your place in it are removed, on all your devices once they sync, and the copy kept on each device is deleted.` }),
+      el('p', { class: 'sheet-note', text: 'The file in your EPUB folder isn’t touched. Add EPUB… links a file again.' }),
+    ],
+    buttons: [
+      { label: 'Unlink', destructive: true, onClick: async () => { await db.unlinkEpub(book.id); await renderDetailView(); } },
+      { label: 'Cancel', secondary: true },
+    ],
+  });
 }
 
 async function deleteCurrentBook() {
@@ -1887,6 +1905,7 @@ function wireEvents() {
   $('editDoneBtn').addEventListener('click', saveEdit);
   $('refreshOnlineBtn').addEventListener('click', refreshCurrentBookFromOnline);
   $('deleteBookBtn').addEventListener('click', deleteCurrentBook);
+  $('unlinkEpubBtn').addEventListener('click', confirmUnlinkEpub);
   $('editCoverFileInput').addEventListener('change', handleCoverFileSelected);
   $('editCover').addEventListener('paste', handleCoverPaste);
   $('editCategory').addEventListener('change', (e) => handleValueSelectChange('category', e));

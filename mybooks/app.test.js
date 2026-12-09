@@ -915,6 +915,49 @@ await test('Read Now on a linked EPUB not here opens the picker first, then the 
   assert.strictEqual(window.openedReader, nextUp);
 });
 
+await test('Unlink EPUB… clears the link and this device\'s copy, keeps the book; shown only for a linked book', async () => {
+  const window = await createApp();
+  const d = window.document;
+  const file = epubFile('pride.epub', 'linked');
+  const bytes = await file.arrayBuffer();
+  const hash = await window.epubs.fingerprint(bytes);
+  const id = await window.db.addBook(Object.assign(window.db.emptyBook(), { title: 'Pride and Prejudice', author: 'Jane Austen', status: 'Reading', source: 'Free', notes: 'Kept' }));
+  await window.openDetail(id);
+  assert.strictEqual(d.getElementById('unlinkEpubBtn').style.display, 'none', 'no EPUB: no Unlink');
+  await window.db.attachEpub(id, bytes, { name: 'pride.epub', size: file.size, hash });
+  await window.db.saveReadingPosition(id, { cfi: 'epubcfi(/6/4)', fraction: 0.42, chapter: 'Chapter 12' });
+  await window.openDetail(id);
+  assert.notStrictEqual(d.getElementById('unlinkEpubBtn').style.display, 'none');
+  d.getElementById('unlinkEpubBtn').click();
+  await wait();
+  assert.strictEqual(d.getElementById('sheetTitle').textContent, 'Unlink the EPUB?');
+  clickSheetButton(window, 'Cancel');
+  await wait();
+  assert.strictEqual((await window.db.getBook(id)).epubHash, hash, 'Cancel changes nothing');
+  d.getElementById('unlinkEpubBtn').click();
+  await wait();
+  clickSheetButton(window, 'Unlink');
+  await wait(60);
+  const book = await window.db.getBook(id);
+  assert.deepStrictEqual([book.epubName, book.epubSize, book.epubHash, book.notes, book.status], ['', null, '', 'Kept', 'Reading']);
+  assert.strictEqual(await window.db.getEpub(id), null, 'copy and position gone');
+  assert.strictEqual(d.getElementById('epubRow').querySelector('.field-value').textContent, 'No EPUBAdd EPUB…');
+  assert.strictEqual(d.getElementById('unlinkEpubBtn').style.display, 'none');
+  assert.deepStrictEqual(bookButtons(d), ['Mark Read'], 'Reading without an EPUB: Mark Read only');
+});
+
+await test('a book unlinked on another device loses its copy here when the merged record arrives', async () => {
+  const window = await createApp();
+  const file = epubFile('pride.epub', 'linked');
+  const bytes = await file.arrayBuffer();
+  const hash = await window.epubs.fingerprint(bytes);
+  const id = await window.db.addBook(Object.assign(window.db.emptyBook(), { title: 'P', author: 'A' }));
+  await window.db.attachEpub(id, bytes, { name: 'pride.epub', size: file.size, hash });
+  const record = await window.db.getBook(id);
+  await window.db.putRecords([Object.assign({}, record, { epubName: '', epubSize: null, epubHash: '' })]);
+  assert.strictEqual(await window.db.getEpub(id), null);
+});
+
 await test('Find… with another file: Use It Anyway links that file instead', async () => {
   const window = await createApp();
   const d = window.document;
