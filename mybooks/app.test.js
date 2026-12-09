@@ -287,7 +287,7 @@ await test('pages carry a Content Security Policy and load nothing inline or fro
     }
     // The shared footer credits the author and links to his site; "What's coming" became "New in 2.0" with 2.0.
     if (website) {
-      assert.ok(html.includes('A free &ldquo;My&rdquo; utility from <a href="https://michaellines.fyi/">Michael Lines</a>'), name + ': footer credit to michaellines.fyi');
+      assert.ok(html.includes('A free &ldquo;My&rdquo; utility from <a href="https://michaellines.fyi/tools">Michael Lines</a>'), name + ': footer credit to michaellines.fyi');
       assert.doesNotMatch(html, /href="\/#whats-coming"/, name + ': links to the old What\'s coming section');
     }
   }
