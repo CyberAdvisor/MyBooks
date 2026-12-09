@@ -1,5 +1,8 @@
 # Changelog
 
+## 1.10.23
+- Clearing Find with the ⓧ button in Safari now brings back every book. Before, the box emptied but the list stayed filtered until the page was reloaded.
+
 ## 1.10.22
 - Descriptions are now saved as plain text, however they arrive: from Open Library when you add or refresh a book, from an EPUB, from a CSV import, or pasted on the Edit screen. Web formatting such as `<p>` and codes such as `&rsquo;` become ordinary text and line breaks, and sentences that ran together get their space back.
 

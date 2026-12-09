@@ -21,7 +21,7 @@ if (logic.isFramed(window)) {
 
 // App version, shown in the bottom bar and in Settings › About. Bump it,
 // every ?v= in index.html and CHANGELOG.md together on every release.
-const APP_VERSION = 'v1.10.22';
+const APP_VERSION = 'v1.10.23';
 
 // The announcement shown at the top of the Library until dismissed. Give a
 // new announcement a new id so it shows again for people who dismissed the
@@ -1868,11 +1868,14 @@ function wireEvents() {
 
   $('announcementDismiss').addEventListener('click', dismissAnnouncement);
 
-  // Find: every view
-  $('searchInput').addEventListener('input', (e) => {
+  // Find: every view. Safari's clear button (ⓧ) fires 'search', not always
+  // 'input', so all three events refresh the list; an unchanged query is skipped.
+  const onFind = (e) => {
+    if (e.target.value === state.searchQuery) return;
     state.searchQuery = e.target.value;
     renderListView();
-  });
+  };
+  ['input', 'search', 'change'].forEach((type) => $('searchInput').addEventListener(type, onFind));
 
   // All / Author / Category / Series
   document.querySelectorAll('#librarySegmented .segment').forEach((seg) => {

@@ -1142,6 +1142,12 @@ await test('Find filters every view, series included, and says when nothing matc
   await wait();
   assert.ok(d.getElementById('listContent').textContent.includes('No books match “zzz”'));
 
+  // Safari's clear button empties the box with a 'search' event only.
+  d.getElementById('searchInput').value = '';
+  d.getElementById('searchInput').dispatchEvent(new window.Event('search', { bubbles: true }));
+  await wait();
+  assert.ok(d.getElementById('listContent').textContent.includes('Frank Herbert') && d.getElementById('listContent').textContent.includes('Jane Austen'), 'clearing shows every book again');
+
   // Field filters through the Find box: epub: uses this device's copies.
   d.querySelector('#librarySegmented .segment[data-mode="status"]').click();
   await window.db.addBook(Object.assign(window.db.emptyBook(), { title: 'Linked Book', author: 'A', source: 'Kindle', epubName: 'x.epub', epubSize: 1, epubHash: 'e'.repeat(64) }));
