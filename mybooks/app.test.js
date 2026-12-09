@@ -257,7 +257,13 @@ await test('pages carry a Content Security Policy and load nothing inline or fro
   const readerHtml = fs.readFileSync(path.join(APP_DIR, 'reader.html'), 'utf8');
   // The website's text pages: each a folder with its index.html, so hosts serve /guide/ without a redirect.
   const sitePages = WEBSITE_PAGES.map((folder) => [folder, fs.readFileSync(path.join(APP_DIR, '..', folder, 'index.html'), 'utf8')]);
+  // The README's headings as GitHub anchors them ("How it's built" -> how-its-built), for links into the README.
+  const readme = fs.readFileSync(path.join(APP_DIR, '..', 'README.md'), 'utf8');
+  const readmeAnchors = Array.from(readme.matchAll(/^#{1,6} (.+)$/gm), (m) => m[1].trim().toLowerCase().replace(/[^a-z0-9 -]/g, '').replace(/ /g, '-'));
   for (const [name, html] of [['app', HTML], ['landing', landing], ['reader', readerHtml]].concat(sitePages)) {
+    for (const [, anchor] of html.matchAll(/href="https:\/\/github\.com\/CyberAdvisor\/MyBooks#([^"]+)"/g)) {
+      assert.ok(readmeAnchors.includes(anchor), `${name}: the link to the README's #${anchor} names no heading there`);
+    }
     const csp = (html.match(/<meta http-equiv="Content-Security-Policy" content="([^"]+)"/) || [])[1];
     assert.ok(csp, name + ': no CSP meta tag');
     assert.match(csp, /default-src 'self'/, name);
