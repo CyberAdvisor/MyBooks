@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.10.24
+- Covers kept inside a book (pasted, uploaded, or taken from an EPUB) are now stored smaller: 360 pixels on the long side instead of 600, at a lower JPEG quality. Covers already stored at the larger size are shrunk once when this version starts. A library with many such covers had made the synced file nearly 7 MB; GitHub serves a gist file in full only up to 10 MB.
+- Settings › Sync shows the size of the synced file, and warns from 8 MB that sync will stop at 10 MB.
+- Risks and limitations explains the limit.
+
 ## 1.10.23
 - Clearing Find with the ⓧ button in Safari now brings back every book. Before, the box emptied but the list stayed filtered until the page was reloaded.
 

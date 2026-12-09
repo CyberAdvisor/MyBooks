@@ -61,11 +61,16 @@ const syncRun = {
       const remote = await sync.openFile(file.content, s.key);
       result = await syncRun.applyRemote(remote.parsed);
       s.seenVersion = file.version;
+      s.fileSize = file.content.length;
       remoteKey = remote.key;
     }
     const content = sync.buildContent(await db.getAllRecords(), now, await syncRun.copies());
     const localKey = sync.libraryKey(content.books, content.deleted, content.positions);
-    if (localKey !== remoteKey) s.seenVersion = await gist.writeFile(s.token, s.gistId, await sync.seal(content, s.key, sync.fromBase64(s.salt)));
+    if (localKey !== remoteKey) {
+      const sealed = await sync.seal(content, s.key, sync.fromBase64(s.salt));
+      s.seenVersion = await gist.writeFile(s.token, s.gistId, sealed);
+      s.fileSize = sealed.length;
+    }
     s.seenKey = localKey;
     s.lastSynced = now;
     await db.saveSyncSettings(s);

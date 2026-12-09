@@ -333,10 +333,24 @@ function statusLine(s, nowMs) {
   return { text: `Synced ${shortTime(Date.parse(s.lastSynced), nowMs)}`, tone: '', tap: 'sync', word: 'On' };
 }
 
+/**
+ * GitHub serves a gist file in full only up to 10 MB; past that this app
+ * can't read the synced library. Settings › Sync warns from SIZE_WARN_BYTES.
+ */
+const SIZE_LIMIT_BYTES = 10 * 1024 * 1024;
+const SIZE_WARN_BYTES = 8 * 1024 * 1024;
+
+/** The warning for a synced file of this many bytes, or '' when it is well under the limit. */
+function sizeWarning(bytes) {
+  if (!(bytes >= SIZE_WARN_BYTES)) return '';
+  return 'Your synced library is close to the 10 MB that GitHub allows for the gist. Past that, sync stops. Covers added from photos or EPUBs take the most space.';
+}
+
 const syncExports = {
   FILE_NAME, GIST_DESCRIPTION, ENVELOPE_FORMAT, ENVELOPE_VERSION, CONTENT_VERSION, KDF_ITERATIONS, MIN_PASSPHRASE,
   SyncError, toBase64, fromBase64, newSalt, deriveKey, positionsOf, mergePositions, buildContent, libraryKey, seal, readEnvelope,
   checkPositions, parseContent, openFile, cleanToken, passphraseProblem, isRateLimited, retryAt, shortTime, statusLine,
+  SIZE_LIMIT_BYTES, SIZE_WARN_BYTES, sizeWarning,
 };
 
 if (typeof module !== 'undefined' && module.exports) {

@@ -21,7 +21,7 @@ if (logic.isFramed(window)) {
 
 // App version, shown in the bottom bar and in Settings › About. Bump it,
 // every ?v= in index.html and CHANGELOG.md together on every release.
-const APP_VERSION = 'v1.10.23';
+const APP_VERSION = 'v1.10.24';
 
 // The announcement shown at the top of the Library until dismissed. Give a
 // new announcement a new id so it shows again for people who dismissed the
@@ -661,7 +661,6 @@ function handleValueSelectChange(field, event) {
  * both go through resizeImageToDataUrl() into state.editCoverValue, which
  * saveEdit() stores. There's deliberately no way to clear a cover.
  */
-const MAX_COVER_DIMENSION = 600; // long-edge cap, in pixels, for uploaded/pasted covers
 
 function updateEditCoverPreview() {
   const node = $('editCover');
@@ -670,35 +669,59 @@ function updateEditCoverPreview() {
 }
 
 /**
- * Downscales an image Blob/File to at most MAX_COVER_DIMENSION on its long
- * edge and re-encodes it as a JPEG data URL, so a full-resolution phone
- * photo doesn't get stored as-is in IndexedDB. Falls back to the original
- * (un-resized) data URL if canvas processing fails for any reason.
+ * Downscales an image Blob/File to at most logic.COVER_MAX_EDGE on its long
+ * edge and re-encodes it as a JPEG data URL (logic.COVER_QUALITY), so a
+ * full-resolution photo isn't stored as-is and covers stay small enough to
+ * sync. Falls back to the original data URL if canvas processing fails.
  */
 function resizeImageToDataUrl(blob) {
   return new Promise((resolve) => {
     const reader = new FileReader();
     reader.onerror = () => resolve('');
-    reader.onload = () => {
-      const original = reader.result;
-      const img = new Image();
-      img.onerror = () => resolve(original);
-      img.onload = () => {
-        const scale = Math.min(1, MAX_COVER_DIMENSION / Math.max(img.width, img.height));
-        const canvas = document.createElement('canvas');
-        canvas.width = Math.round(img.width * scale);
-        canvas.height = Math.round(img.height * scale);
-        canvas.getContext('2d').drawImage(img, 0, 0, canvas.width, canvas.height);
-        try {
-          resolve(canvas.toDataURL('image/jpeg', 0.85));
-        } catch (e) {
-          resolve(original); // canvas tainted/unsupported - use the un-resized image instead
-        }
-      };
-      img.src = original;
-    };
+    reader.onload = () => resizeDataUrl(reader.result).then(resolve);
     reader.readAsDataURL(blob);
   });
+}
+
+/** resizeImageToDataUrl for an image already held as a data URL; the original if it can't be redrawn. */
+function resizeDataUrl(original) {
+  return new Promise((resolve) => {
+    const img = new Image();
+    img.onerror = () => resolve(original);
+    img.onload = () => {
+      const scale = Math.min(1, logic.COVER_MAX_EDGE / Math.max(img.width, img.height));
+      const canvas = document.createElement('canvas');
+      canvas.width = Math.round(img.width * scale);
+      canvas.height = Math.round(img.height * scale);
+      try {
+        canvas.getContext('2d').drawImage(img, 0, 0, canvas.width, canvas.height);
+        resolve(canvas.toDataURL('image/jpeg', logic.COVER_QUALITY));
+      } catch (e) {
+        resolve(original); // canvas tainted/unsupported - keep the image as it was
+      }
+    };
+    img.src = original;
+  });
+}
+
+/**
+ * Shrinks, once, every embedded cover saved at the earlier, larger size
+ * (logic.isLargeCover), so the library and its sync file stay small. A
+ * cover is replaced only when the new one is clearly smaller, so nothing
+ * changes on a later start. `resize` is resizeDataUrl (tests pass their own).
+ * Returns how many covers were shrunk.
+ */
+async function shrinkLargeCovers(resize = resizeDataUrl) {
+  let shrunk = 0;
+  for (const book of await db.getAllBooks()) {
+    if (!logic.isLargeCover(book.coverUrl)) continue;
+    const smaller = await resize(book.coverUrl);
+    if (typeof smaller === 'string' && smaller.startsWith('data:image/') && smaller.length < book.coverUrl.length * 0.8) {
+      await db.updateBook(book.id, { coverUrl: smaller });
+      shrunk++;
+    }
+  }
+  return shrunk;
 }
 
 async function handleCoverFileSelected(event) {
@@ -1548,6 +1571,11 @@ function renderSyncSettingsGroup() {
 function renderSyncView() {
   $('syncStatusValue').textContent = syncStatus().word;
   $('syncLastValue').textContent = lastSyncedText();
+  const size = syncState.settings && syncState.settings.fileSize;
+  $('syncSizeValue').textContent = size ? epubs.formatSize(size) : '—';
+  const warning = sync.sizeWarning(size);
+  $('syncSizeNote').hidden = !warning;
+  $('syncSizeNote').textContent = warning;
   const problem = syncState.problem;
   $('syncProblemNote').hidden = !problem;
   $('syncProblemNote').textContent = problem ? problem.message : '';
@@ -1766,9 +1794,10 @@ async function turnOnSync() {
       const salt = sync.newSalt();
       const key = await sync.deriveKey(pass, salt);
       const content = sync.buildContent(await db.getAllRecords(), now, await syncRun.copies());
-      const created = await gist.createGist(token, await sync.seal(content, key, salt));
+      const sealed = await sync.seal(content, key, salt);
+      const created = await gist.createGist(token, sealed);
       settings = {
-        token, gistId: created.id, salt: sync.toBase64(salt), key,
+        token, gistId: created.id, salt: sync.toBase64(salt), key, fileSize: sealed.length,
         seenVersion: created.version, seenKey: sync.libraryKey(content.books, content.deleted, content.positions), lastSynced: now,
       };
     } else {
@@ -1777,7 +1806,7 @@ async function turnOnSync() {
       const key = await sync.deriveKey(pass, salt);
       const remote = await sync.openFile(file.content, key);
       counts = (await syncRun.applyRemote(remote.parsed)).counts;
-      settings = { token, gistId: found.id, salt: sync.toBase64(salt), key, seenVersion: file.version, seenKey: remote.key, lastSynced: null };
+      settings = { token, gistId: found.id, salt: sync.toBase64(salt), key, fileSize: file.content.length, seenVersion: file.version, seenKey: remote.key, lastSynced: null };
     }
     await db.saveSyncSettings(settings);
     Object.assign(syncState, { settings, problem: null, pausedUntil: 0, unreachable: false });
@@ -2172,6 +2201,7 @@ async function init() {
     await openBookFromAddress();
     startServiceWorker();
     await startSync();
+    shrinkLargeCovers().catch((e) => console.warn('Covers could not be shrunk:', e));
   } catch (err) {
     // Show start-up failures instead of a blank screen. Most common cause:
     // IndexedDB unavailable (e.g. the page opened from disk as file://).

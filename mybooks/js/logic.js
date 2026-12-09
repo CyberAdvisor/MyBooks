@@ -311,6 +311,23 @@ function isNewerVersion(candidate, current) {
   return false;
 }
 
+/**
+ * Covers kept inside a book (uploaded, pasted or from an EPUB) are stored
+ * at most COVER_MAX_EDGE pixels on the long edge, JPEG quality
+ * COVER_QUALITY: enough for the Book page on a sharp screen, small enough
+ * that a library with many such covers stays well under the sync file's
+ * limit. One longer than LARGE_COVER_CHARS was saved at the earlier, larger
+ * size and is shrunk once (app.js shrinkLargeCovers).
+ */
+const COVER_MAX_EDGE = 360;
+const COVER_QUALITY = 0.7;
+const LARGE_COVER_CHARS = 60000;
+
+/** Whether a book's cover is an embedded image larger than covers are now kept. */
+function isLargeCover(url) {
+  return typeof url === 'string' && url.startsWith('data:image/') && url.length > LARGE_COVER_CHARS;
+}
+
 const NAMED_ENTITIES = {
   amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ', ensp: ' ', emsp: ' ', thinsp: ' ',
   mdash: '—', ndash: '–', hellip: '…', lsquo: '‘', rsquo: '’', ldquo: '“', rdquo: '”', laquo: '«', raquo: '»',
@@ -352,6 +369,7 @@ const logicExports = {
   buildValueList, buildAuthorsIndex, buildCategoriesIndex, buildSeriesIndex, canonicalValue,
   booksByAuthor, booksByCategory, booksBySeries,
   isFramed, shouldShowAnnouncement, isHomeScreenApp, isNewerVersion, cleanSynopsis,
+  COVER_MAX_EDGE, COVER_QUALITY, LARGE_COVER_CHARS, isLargeCover,
 };
 
 if (typeof module !== 'undefined' && module.exports) {

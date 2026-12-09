@@ -232,6 +232,14 @@ test('csvToBooks: a synopsis with HTML comes in as plain text', () => {
   assert.strictEqual(books[0].synopsis, 'It’s bold. Next');
 });
 
+test('isLargeCover: only embedded images over the size covers are kept at now', () => {
+  assert.strictEqual(logic.isLargeCover('data:image/jpeg;base64,' + 'a'.repeat(logic.LARGE_COVER_CHARS)), true);
+  assert.strictEqual(logic.isLargeCover('data:image/jpeg;base64,' + 'a'.repeat(1000)), false);
+  assert.strictEqual(logic.isLargeCover('https://covers.openlibrary.org/b/id/1-L.jpg'), false);
+  assert.strictEqual(logic.isLargeCover(''), false);
+  assert.ok(logic.COVER_MAX_EDGE <= 400 && logic.COVER_QUALITY <= 0.75, 'new covers are small');
+});
+
 // ---------- csv.js ----------
 
 test('csv: source keeps one value (a legacy semicolon cell keeps its first), numbers parse', () => {

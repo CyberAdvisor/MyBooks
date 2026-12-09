@@ -1804,6 +1804,41 @@ await test('the first device makes one secret gist holding its library, encrypte
   assert.ok(!('passphrase' in stored), 'the passphrase itself isn\'t kept');
 });
 
+await test('Settings › Sync shows the synced file\'s size, and warns as it nears the 10 MB limit', async () => {
+  const gh = fakeGitHub();
+  const a = await device(gh);
+  await addBook(a, 'Dune', 'Frank Herbert');
+  await setUpSync(a, gh.token, PASS);
+  const stored = await a.db.getSyncSettings();
+  assert.ok(stored.fileSize > 0, 'the size of the file written is kept');
+  a.openSyncView();
+  const d = a.document;
+  assert.match(d.getElementById('syncSizeValue').textContent, /\d+(\.\d+)? (bytes|KB|MB)/);
+  assert.strictEqual(d.getElementById('syncSizeNote').hidden, true);
+  assert.strictEqual(a.sync.sizeWarning(9 * 1024 * 1024).includes('10 MB'), true);
+  assert.strictEqual(a.sync.sizeWarning(2 * 1024 * 1024), '');
+});
+
+await test('covers saved at the old, larger size are shrunk once; small or unchanged ones are left alone', async () => {
+  const window = await createApp();
+  const big = 'data:image/jpeg;base64,' + 'b'.repeat(window.logic.LARGE_COVER_CHARS + 10);
+  const small = 'data:image/jpeg;base64,' + 's'.repeat(500);
+  const a = await window.db.addBook(Object.assign(window.db.emptyBook(), { title: 'Big', author: 'A', coverUrl: big }));
+  const b = await window.db.addBook(Object.assign(window.db.emptyBook(), { title: 'Small', author: 'A', coverUrl: small }));
+  const c = await window.db.addBook(Object.assign(window.db.emptyBook(), { title: 'Web', author: 'A', coverUrl: 'https://example.org/c.jpg' }));
+  const seen = [];
+  const shrunk = await window.shrinkLargeCovers(async (url) => { seen.push(url.length); return 'data:image/jpeg;base64,' + 'n'.repeat(2000); });
+  assert.strictEqual(shrunk, 1);
+  assert.deepStrictEqual(seen, [big.length], 'only the large cover is redrawn');
+  assert.strictEqual((await window.db.getBook(a)).coverUrl.length, 2023);
+  assert.strictEqual((await window.db.getBook(b)).coverUrl, small);
+  assert.strictEqual((await window.db.getBook(c)).coverUrl, 'https://example.org/c.jpg');
+  assert.strictEqual(await window.shrinkLargeCovers(async () => 'data:image/jpeg;base64,x'), 0, 'nothing left to shrink');
+  const d = await window.db.addBook(Object.assign(window.db.emptyBook(), { title: 'Stays', author: 'A', coverUrl: big }));
+  assert.strictEqual(await window.shrinkLargeCovers(async (url) => url), 0, 'a cover that can\'t be made smaller stays');
+  assert.strictEqual((await window.db.getBook(d)).coverUrl, big);
+});
+
 await test('a second device finds the gist, says what changed, and both end up with both libraries', async () => {
   const gh = fakeGitHub();
   const a = await device(gh);
