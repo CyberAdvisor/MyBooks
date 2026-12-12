@@ -301,6 +301,7 @@ async function start() {
 
   } catch (err) {
     console.error('The reader couldn\'t open the book:', err);
+    $('readerSettingsBtn').hidden = true; // no book to set up
     showMissing('This EPUB couldn’t be opened', epubs.openFailureText(logic.problemDetails(err)));
     $('readerMissingBtn').textContent = 'Open Book Page';
   }

@@ -252,6 +252,7 @@ test('a place that can\'t be saved says so at the foot, why, until a save works 
   await expect(page.locator('#readerMissingText')).toContainText('tap Find… and pick the file again');
   await expect(page.locator('#readerMissingText')).toContainText('these details:');
   await expect(page.locator('#readerMissingBtn')).toHaveAttribute('href', `./#book=${broken}`);
+  await expect(page.locator('#readerSettingsBtn')).toBeHidden();
 });
 
 test('an EPUB kept the old way (a Blob) opens in the reader, which keeps it as bytes from then on', async ({ page }) => {

@@ -1,5 +1,8 @@
 # Changelog
 
+## 2.2.1
+- **Reader:** when an EPUB can't be opened, the Aa button (reading settings) no longer shows, since there is no book to set up.
+
 ## 2.2.0 · Reliability and usability
 I reviewed the whole app for the ways things can fail. My Books now checks for more of them, and when one happens, it tells you what's wrong and what to do, instead of saying nothing or blaming the wrong thing.
 
