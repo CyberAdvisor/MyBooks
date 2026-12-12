@@ -11,3 +11,4 @@ cp -R guide privacy security limitations _site/
 cp -R images _site/
 cp -R mybooks/index.html mybooks/reader.html mybooks/style.css mybooks/js mybooks/sample-import.csv mybooks/sw.js mybooks/manifest.webmanifest mybooks/icons _site/mybooks/
 node scripts/stamp-sw.js _site
+node scripts/build-headers.js _site

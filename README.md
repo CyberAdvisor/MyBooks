@@ -84,7 +84,7 @@ e2e/                  Browser tests (Playwright)
 
 ## Hosting your own copy
 
-Serve the folder from any static host over https (a page opened as a `file://` file can't store your library in iOS Safari). Run `npm run build` and publish `_site/`, so the service worker's update check works; a copy served unbuilt still runs, but skips that check. A copy hosted anywhere other than mybooks.fyi counts no visits. Your library stays in your own browser whichever copy you use.
+Serve the folder from any static host over https (a page opened as a `file://` file can't store your library in iOS Safari). Run `npm run build` and publish `_site/`, so the service worker's update check works; a copy served unbuilt still runs, but skips that check. The build also writes `_site/_headers`, the security headers Cloudflare sends (some other hosts read it too). A copy hosted anywhere other than mybooks.fyi counts no visits. Your library stays in your own browser whichever copy you use.
 
 ## Filling in covers in bulk
 

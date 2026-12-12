@@ -141,7 +141,20 @@ test('a tab opened while another waits to upgrade says "Close other My Books tab
   await expect(page.locator('#listContent')).toContainText('No books yet');
 });
 
-test('the app refuses to run inside another page', async ({ page, baseURL }) => {
+test('the browser refuses to show the app inside another page (frame-ancestors header)', async ({ page, baseURL }) => {
+  await page.setContent(`<iframe src="${baseURL}/mybooks/" width="400" height="300"></iframe>`);
+  await page.waitForTimeout(1000);
+  const frame = page.frames().find((f) => f !== page.mainFrame());
+  expect(await frame.evaluate(() => document.title).catch(() => '')).not.toContain('My Books');
+});
+
+test('a copy served without the headers refuses to run inside another page itself', async ({ page, baseURL }) => {
+  await page.route(`${baseURL}/mybooks/`, async (route) => {
+    const response = await route.fetch();
+    const headers = { ...response.headers() };
+    delete headers['content-security-policy'];
+    await route.fulfill({ response, headers });
+  });
   await page.setContent(`<iframe src="${baseURL}/mybooks/" width="400" height="300"></iframe>`);
   const frame = page.frameLocator('iframe');
   await expect(frame.locator('body')).toContainText("can't run inside another page");

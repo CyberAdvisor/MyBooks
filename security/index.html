@@ -25,7 +25,7 @@
 
 <main class="wrap page">
 <h1>Security</h1>
-<p class="updated">Last updated December 9, 2026. My Books is open source: you can check everything below in <a href="https://github.com/CyberAdvisor/MyBooks">its code on GitHub</a>.</p>
+<p class="updated">Last updated December 12, 2026. My Books is open source: you can check everything below in <a href="https://github.com/CyberAdvisor/MyBooks">its code on GitHub</a>.</p>
 
 <h2 id="encryption">Encryption</h2>
 <ul>
@@ -56,8 +56,8 @@
 <ul>
   <li>mybooks.fyi is static files on Cloudflare, with no server code and no database.</li>
   <li>Every page carries a Content Security Policy. Scripts and styles come only from mybooks.fyi. The app connects only to mybooks.fyi, Open Library, GitHub and GoatCounter; the website pages only to mybooks.fyi and GoatCounter. Only the reader allows inline styles, which books bring with them.</li>
+  <li>mybooks.fyi sends each page's policy as a header too, tells browsers to use only https for it, and doesn't let other sites show its pages inside theirs (the app also checks for this itself).</li>
   <li>No scripts or other resources from other sites are loaded on any page. GoatCounter's counting script is a reviewed copy pinned in the code and served from mybooks.fyi; only the counts go to GoatCounter (see <a href="/privacy/#counted">What is counted</a>).</li>
-  <li>My Books refuses to run inside another site's page.</li>
   <li>Everything you type is shown as plain text, never as HTML.</li>
   <li>A backup file is checked field by field before anything changes; a cover must be an https address or an image. CSV import keeps only valid statuses, ratings and dates.</li>
 </ul>
