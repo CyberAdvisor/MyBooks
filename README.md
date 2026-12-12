@@ -2,6 +2,8 @@
 
 A personal book tracker that runs in your browser: what you're reading, what's next, and what you've finished, with ratings, notes and covers. You can read DRM-free EPUB books in it, and keep the same library on all your devices with encrypted sync. No account, no ads, no social feed.
 
+It is part of the "My" family of free utilities from [Michael Lines](https://michaellines.fyi/tools).
+
 Use it at **<https://mybooks.fyi/mybooks/>**. The [Guide](https://mybooks.fyi/guide/) explains every feature; read [Risks and limitations](https://mybooks.fyi/limitations/) before you rely on it.
 
 <p>
