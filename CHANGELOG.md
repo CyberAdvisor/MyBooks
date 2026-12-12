@@ -1,5 +1,23 @@
 # Changelog
 
+## 2.2.0 · Reliability and usability
+I reviewed the whole app for the ways things can fail. My Books now checks for more of them, and when one happens, it tells you what's wrong and what to do, instead of saying nothing or blaming the wrong thing.
+
+- **Sync:**
+  - When GitHub has a problem of its own, the sync line says **GitHub error · will retry**, and My Books tries again every minute. Before, sync stopped until you tapped Sync Now.
+  - GitHub's short-term limit on requests no longer shows as a refused token ("The token needs the gist scope"). Sync now pauses and carries on by itself.
+  - A sync that fails on this device says so: **This device is out of space**, with where to free some, or **Sync failed on this device**, with what to do and Report a Problem. Before, it was reported as a GitHub error, or as the browser's own words.
+  - A deleted gist, or a library that another device set up again with a different passphrase, now comes with the steps to put sync right. A synced library that would be over GitHub's 10 MB limit isn't sent, and My Books says so.
+- **Start-up:** if the browser won't let My Books store data (some private windows, website data blocked, a full device), a page says so, with Try Again, Help in the Guide and Report a Problem. It used to say the page had been opened from a file. The Guide has a new section, [My Books can't store your library in this browser](https://mybooks.fyi/guide/#storage).
+- **Anything that fails without its own message**, such as saving an edit, a delete or a rename, now shows **That didn't finish** with what to do, or **This device is out of space**. Before, nothing was said.
+- **Restore, Replace Library and Import from CSV** say when saving failed on this device, and that nothing changed. A file that can't be read (an iCloud Drive file not yet downloaded, say) is named, with what to do.
+- **Import from CSV:**
+  - Column names can be in any case, and the mark Excel puts at the start of a file is ignored.
+  - A value in quotes can hold line breaks, as the CSV format page says. Before, such a line was split into broken books.
+  - A file without a title column, such as another app's export, is refused with what to do. Before, it added one blank book and listed the rest as already in your library.
+- **Reader:** if your place can't be saved, the line at the foot of the page says so, and why. **This EPUB couldn't be opened** now says what to do.
+- **Updating:** "Update My Books" messages now say how: tap Restart on "Update available", or close My Books completely and open it again.
+
 ## 2.1.1
 - **Find waits for Return:** Find searches when you press Return (the Search key on iPhone and iPad) instead of on every key, so typing no longer lags in a large library. Clearing the box shows every book at once.
 

@@ -27,15 +27,30 @@ async function fetchWithLimit(url, init) {
   }
 }
 
-/** A failed answer from GitHub as a SyncError. */
-function errorFor(res) {
+/** GitHub's reason in a failed answer ({ message }), or ''. */
+async function reasonOf(res) {
+  try {
+    const body = await res.json();
+    return body && typeof body.message === 'string' ? body.message : '';
+  } catch (e) {
+    return '';
+  }
+}
+
+/**
+ * A failed answer from GitHub as a SyncError. Its reason is read too: GitHub
+ * sends its short-term limit as a 403, the same code as a refused token.
+ */
+async function errorFor(res) {
   if (res.status === 401) return new sync.SyncError('auth', 'GitHub didn’t accept the token. It may have expired or been revoked.');
-  if (sync.isRateLimited(res.status, res.headers)) {
+  const reason = res.status === 403 || res.status === 429 ? await reasonOf(res) : '';
+  if (sync.isRateLimited(res.status, res.headers, reason)) {
     return new sync.SyncError('rate', 'GitHub asked My Books to wait.', { until: sync.retryAt(res.headers, Date.now()) });
   }
   if (res.status === 403) return new sync.SyncError('auth', 'GitHub refused the request. The token needs the gist scope.');
   if (res.status === 404) return new sync.SyncError('missing', 'The gist that holds your synced library wasn’t found.');
-  return new sync.SyncError('http', `GitHub returned an error (HTTP ${res.status}). Try again later.`);
+  if (res.status >= 500) return new sync.SyncError('server', `GitHub returned an error (HTTP ${res.status}).`);
+  return new sync.SyncError('http', `GitHub returned an error (HTTP ${res.status}). Tap Sync Now to try again. If it keeps happening, use Report a problem in Settings.`);
 }
 
 /** One request to GitHub's API with the token; resolves the parsed JSON. */
@@ -47,7 +62,7 @@ async function githubRequest(token, path, method, body) {
   };
   if (body) headers['Content-Type'] = 'application/json';
   const res = await fetchWithLimit(GITHUB_API + path, { method: method || 'GET', headers, body: body ? JSON.stringify(body) : undefined });
-  if (!res.ok) throw errorFor(res);
+  if (!res.ok) throw await errorFor(res);
   return { data: await res.json(), headers: res.headers };
 }
 
@@ -84,6 +99,8 @@ function versionOf(gist) {
 
 /** Creates the secret gist with the file's text: { id, version }. */
 async function createGist(token, text) {
+  const tooLarge = sync.sizeProblem(text.length);
+  if (tooLarge) throw tooLarge;
   const { data } = await githubRequest(token, '/gists', 'POST', {
     description: sync.GIST_DESCRIPTION, public: false, files: { [sync.FILE_NAME]: { content: text } },
   });
@@ -107,7 +124,7 @@ async function readFile(token, id) {
   let content = file.content;
   if (file.truncated) {
     const res = await fetchWithLimit(file.raw_url, {});
-    if (!res.ok) throw errorFor(res);
+    if (!res.ok) throw await errorFor(res);
     content = await res.text();
   }
   return { content, version: versionOf(data) };
@@ -115,6 +132,8 @@ async function readFile(token, id) {
 
 /** Writes the sync file's text; resolves the gist's new version. */
 async function writeFile(token, id, text) {
+  const tooLarge = sync.sizeProblem(text.length);
+  if (tooLarge) throw tooLarge;
   const { data } = await githubRequest(token, `/gists/${encodeURIComponent(id)}`, 'PATCH', { files: { [sync.FILE_NAME]: { content: text } } });
   return versionOf(data);
 }

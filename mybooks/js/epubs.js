@@ -90,6 +90,22 @@ function footLabel(chapter, fraction) {
   return parts.join(' · ');
 }
 
+/**
+ * The reader's foot line when your place couldn't be saved: why, and what
+ * to do. `error` is what saving the position failed with.
+ */
+function saveProblemLabel(error) {
+  const isFull = typeof window !== 'undefined' && window.logic ? window.logic.isStorageFull : require('./logic.js').isStorageFull;
+  return isFull(error)
+    ? 'Your place isn’t being saved: this device is out of space.'
+    : 'Your place isn’t being saved on this device. Go back to My Books and open the book again.';
+}
+
+/** What the reader says when a book's EPUB won't open, with what to do and the details. */
+function openFailureText(details) {
+  return `The file may be damaged, or made in a way My Books can’t read. On its Book page, tap Find… and pick the file again. If it still won’t open, use Report a problem in Settings with these details: ${details}`;
+}
+
 /** A file size for people: "740 KB", "8.1 MB". */
 function formatSize(bytes) {
   if (!bytes) return '0 KB';
@@ -388,7 +404,7 @@ function cleanPage(text, type, DOMParserCtor, serializer) {
 }
 
 const epubsExports = {
-  hasFile, epubState, newerPosition, bookActions, percent, progressLabel, footLabel, formatSize, looksLikeEpub, fingerprint, isLinkedFile,
+  hasFile, epubState, newerPosition, bookActions, percent, progressLabel, footLabel, saveProblemLabel, openFailureText, formatSize, looksLikeEpub, fingerprint, isLinkedFile,
   languageText, descriptionText, bookDetailsFromEpub, findBookForEpub, matchEpubs, copiesOnDevice,
   READER_CHOICES, FONT_SIZES, READER_DEFAULTS, normalizeReaderSettings, stepFontSize, readerBarColour, readerLayout, readerCss,
   PAGE_TYPES, stripActiveContent, cleanPage,

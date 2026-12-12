@@ -294,7 +294,7 @@ function parseBackup(text) {
   } else if (data && data.format === BACKUP_FORMAT) {
     version = data.version;
     if (typeof version !== 'number' || version > BACKUP_VERSION) {
-      throw new BackupError('This backup was made by a newer version of My Books. Update My Books, then try again.');
+      throw new BackupError('This backup was made by a newer version of My Books. Update this one first: tap Restart when “Update available” shows at the top of your library, or close My Books completely and open it again. Then try again.');
     }
     if (version !== 2 && version !== BACKUP_VERSION) throw new BackupError("This file isn't a My Books backup.");
     rawBooks = data.books; rawDeleted = data.deleted || [];

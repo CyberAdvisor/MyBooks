@@ -22,6 +22,7 @@ This repo holds the website (the landing page, Guide, Privacy, Security, and Ris
 - **Offline:** after one visit the app opens without a connection, and it can be added to the Home Screen or Dock. Updates wait until you tap Restart.
 - **Free eBooks:** Settings › Books › Free eBooks links to sites with free EPUB files: Project Gutenberg, Standard Ebooks, Wikisource, ManyBooks and epubBooks.
 - **Backup and restore:** Back Up Now saves the library as a JSON file. Restore merges a backup in; Replace Library with Backup swaps the library for the file's.
+- **When something goes wrong:** each message says what happened and what to do (out of space, a refused token, a deleted gist, a browser that won't store data, a file that can't be imported), and sync tries again by itself after a fault at GitHub. The Guide's [Troubleshooting](https://mybooks.fyi/guide/#troubleshooting) lists them.
 - **Upgrading from 1.6:** happens by itself, after offering a backup first. See [Upgrading from My Books 1.6](https://mybooks.fyi/guide/#upgrade).
 
 ## Your data

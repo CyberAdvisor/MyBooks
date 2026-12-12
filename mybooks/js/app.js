@@ -21,7 +21,7 @@ if (logic.isFramed(window)) {
 
 // App version, shown in the bottom bar and in Settings › About. Bump it,
 // every ?v= in index.html and CHANGELOG.md together on every release.
-const APP_VERSION = 'v2.1.1';
+const APP_VERSION = 'v2.2.0';
 
 // The announcement shown at the top of the Library until dismissed. Give a
 // new announcement a new id so it shows again for people who dismissed the
@@ -1427,14 +1427,114 @@ function openDeleteValueSheet(field, name, count, allNames) {
   });
 }
 
+// ---------- Failures on this device ----------
+
+/**
+ * Says that something failed on this device, and what to do: out of space
+ * (where to free some), or anything else (restart, then Report a Problem,
+ * with the details). `lead` says what didn't happen and what that left;
+ * `spaceLead` the same when the device is full.
+ */
+function showDeviceFailure(error, { title, lead, spaceLead }) {
+  console.error(`${title}:`, error);
+  if (logic.isStorageFull(error)) {
+    showSheet({
+      title: 'This device is out of space',
+      body: [
+        el('p', { text: spaceLead || lead }),
+        el('p', { text: 'Free some space: Settings › EPUB books › On this device lists the EPUB copies you can remove, or remove photos or apps you don’t need. Then try again.' }),
+      ],
+      buttons: [{ label: 'OK' }],
+    });
+    return;
+  }
+  showSheet({
+    title,
+    body: [
+      el('p', { text: lead }),
+      el('p', { text: 'If it happens again, close My Books completely and open it again. Still happening? Tap Report a Problem and say what you were doing.' }),
+      el('p', { class: 'sheet-note', text: `Details: ${logic.problemDetails(error)}` }),
+    ],
+    buttons: [{ label: 'OK' }, { label: 'Report a Problem', secondary: true, onClick: openReportPage }],
+  });
+}
+
+const SAME_FAILURE_MS = 5000;
+let lastUnexpected = { text: '', at: 0 };
+
+/**
+ * Anything that failed without its own message (saving an edit, a delete,
+ * a rename, Back Up Now…): says so, with what to do, instead of nothing.
+ * The same failure again within a few seconds isn't said twice. The
+ * browser's ResizeObserver notices aren't failures.
+ */
+function onUnexpectedFailure(error) {
+  if (!error || /ResizeObserver/.test(String(error.message || error))) return;
+  const text = logic.problemDetails(error);
+  if (text === lastUnexpected.text && Date.now() - lastUnexpected.at < SAME_FAILURE_MS) return;
+  lastUnexpected = { text, at: Date.now() };
+  showDeviceFailure(error, {
+    title: 'That didn’t finish',
+    lead: 'My Books couldn’t save what you just did, so it may not have changed. Check your library, then try again.',
+    spaceLead: 'My Books couldn’t save what you just did, because this device has no room left for it.',
+  });
+}
+
+/** Every failure no part of the app caught reaches onUnexpectedFailure. */
+function watchForUnexpectedFailures() {
+  window.addEventListener('unhandledrejection', (event) => onUnexpectedFailure(event.reason));
+  window.addEventListener('error', (event) => { if (event.error) onUnexpectedFailure(event.error); });
+}
+
+/** A picked file's text, or null after saying it couldn't be read (an iCloud file not yet downloaded, say). */
+async function readPickedText(file) {
+  try {
+    return await file.text();
+  } catch (e) {
+    console.error('A picked file couldn’t be read:', e);
+    showSheet({
+      title: 'This file couldn’t be read',
+      body: [
+        el('p', { text: `${file.name || 'The file'} couldn’t be opened on this device. If it’s in iCloud Drive or another cloud folder, open the folder in Files first so the file downloads, then pick it again.` }),
+        el('p', { class: 'sheet-note', text: `Details: ${logic.problemDetails(e)}` }),
+      ],
+      buttons: [{ label: 'OK' }],
+    });
+    return null;
+  }
+}
+
 // ---------- Import (CSV) ----------
 
 async function handleCsvImport(event) {
   const file = event.target.files[0];
   if (!file) return;
-  const text = await file.text();
   event.target.value = ''; // allow re-selecting the same file later
-  const result = await db.bulkAddBooks(csv.csvToBooks(text));
+  const text = await readPickedText(file);
+  if (text === null) return;
+  let books;
+  try {
+    books = csv.csvToBooks(text);
+  } catch (e) {
+    if (!(e instanceof csv.CsvError)) throw e;
+    showSheet({
+      title: 'This file can’t be imported',
+      body: [el('p', { text: e.message }), el('p', { text: 'Nothing was added to your library.' })],
+      buttons: [{ label: 'CSV Format and Example', onClick: () => showView('csvHelpView') }, { label: 'OK', secondary: true }],
+    });
+    return;
+  }
+  let result;
+  try {
+    result = await db.bulkAddBooks(books);
+  } catch (e) {
+    showDeviceFailure(e, {
+      title: 'The books couldn’t be imported',
+      lead: 'My Books couldn’t save the file’s books on this device, so nothing was added. The file itself is fine.',
+      spaceLead: 'The file’s books couldn’t be imported, because this device has no room left for them. Nothing was added.',
+    });
+    return;
+  }
 
   const body = [el('p', { text: `${plural(result.added, 'book')} added.` })];
   if (result.skipped.length > 0) {
@@ -1471,8 +1571,9 @@ async function handleBackupNow() {
 async function handleRestoreFile(event) {
   const file = event.target.files[0];
   if (!file) return;
-  const text = await file.text();
   event.target.value = '';
+  const text = await readPickedText(file);
+  if (text === null) return;
 
   let parsed;
   try {
@@ -1487,7 +1588,16 @@ async function handleRestoreFile(event) {
   }
 
   const { puts, counts } = records.mergeBackup(await db.getAllRecords(), parsed, new Date().toISOString(), () => records.newUid());
-  await db.putRecords(puts);
+  try {
+    await db.putRecords(puts);
+  } catch (e) {
+    showDeviceFailure(e, {
+      title: 'The backup couldn’t be restored',
+      lead: 'My Books couldn’t save the backup’s books on this device. Nothing in your library was changed, and the backup file is fine.',
+      spaceLead: 'The backup couldn’t be restored, because this device has no room left for it. Nothing in your library was changed.',
+    });
+    return;
+  }
   showSheet({
     title: 'Restore complete',
     body: [countsRow(counts), el('p', { class: 'sheet-note', text: 'Newer changes win; a book deleted on this device stays deleted.' })],
@@ -1505,8 +1615,9 @@ async function handleRestoreFile(event) {
 async function handleReplaceFile(event) {
   const file = event.target.files[0];
   if (!file) return;
-  const text = await file.text();
   event.target.value = '';
+  const text = await readPickedText(file);
+  if (text === null) return;
   if (syncState.settings) {
     showSheet({
       title: 'Turn off sync first',
@@ -1539,7 +1650,16 @@ async function handleReplaceFile(event) {
         label: 'Replace Library',
         destructive: true,
         onClick: async () => {
-          await db.replaceLibrary(puts);
+          try {
+            await db.replaceLibrary(puts);
+          } catch (e) {
+            showDeviceFailure(e, {
+              title: 'The library wasn’t replaced',
+              lead: 'My Books couldn’t save the backup’s books on this device. Your library is as it was, and the backup file is fine.',
+              spaceLead: 'The library wasn’t replaced, because this device has no room left for the backup. Your library is as it was.',
+            });
+            return;
+          }
           showSheet({ title: 'Library replaced', body: [el('p', { text: `Your library now holds the ${plural(counts.added, 'book')} from the backup.` })], buttons: [{ label: 'Done' }] });
           renderListView();
         },
@@ -1575,6 +1695,7 @@ const syncState = {
   unreachable: false, // the last try couldn't reach GitHub
   pausedUntil: 0,   // GitHub asked to wait until then (ms)
   problem: null,    // the SyncError that stopped sync, until Sync Now or a new token
+  retrying: null,   // GitHub's own fault (a SyncError 'server'): tried again every syncTiming.retryMs
   timer: null,
   retryTimer: null, // tries waiting changes again (scheduleRetry)
   pending: false,   // this device holds changes the gist hasn't got
@@ -1588,6 +1709,7 @@ function syncStatus() {
     online: navigator.onLine !== false && !syncState.unreachable,
     pausedUntil: syncState.pausedUntil,
     problem: syncState.problem,
+    retrying: Boolean(syncState.retrying),
     lastSynced: syncState.settings && syncState.settings.lastSynced,
     pending: syncState.pending,
   }, Date.now());
@@ -1629,9 +1751,9 @@ function renderSyncView() {
   const warning = sync.sizeWarning(size);
   $('syncSizeNote').hidden = !warning;
   $('syncSizeNote').textContent = warning;
-  const problem = syncState.problem;
-  $('syncProblemNote').hidden = !problem;
-  $('syncProblemNote').textContent = problem ? problem.message : '';
+  const note = sync.problemNote(syncState.problem || syncState.retrying);
+  $('syncProblemNote').hidden = !note;
+  $('syncProblemNote').textContent = note;
   $('syncNowBtn').disabled = syncState.syncing;
 }
 
@@ -1716,6 +1838,7 @@ async function runSync(options) {
     syncState.settings = result ? result.settings : null;
     changed = Boolean(result && (result.changed || result.moved.length));
     syncState.problem = null;
+    syncState.retrying = null;
     syncState.pausedUntil = 0;
     syncState.unreachable = false;
     syncState.pending = false;
@@ -1730,10 +1853,15 @@ async function runSync(options) {
   if (syncState.again) { syncState.again = false; onLibraryChanged(); }
 }
 
-/** What a failed sync leaves: offline, a wait, or a stop with its message (items 16–18). */
+/**
+ * What a failed sync leaves: offline, a wait, a retry after GitHub's own
+ * fault, or a stop with its message. A failure that isn't a SyncError
+ * happened on this device (storage full, the database, a bug): it stops
+ * sync with a message saying so, never one blaming GitHub.
+ */
 function handleSyncError(error) {
-  const e = error instanceof sync.SyncError ? error : new sync.SyncError('http', (error && error.message) || String(error));
-  if (!(error instanceof sync.SyncError)) console.error('Sync failed:', error);
+  const e = error instanceof sync.SyncError ? error : sync.deviceError(error);
+  if (!(error instanceof sync.SyncError)) console.error('Sync failed on this device:', error);
   if (e.kind === 'network') { syncState.unreachable = true; return; }
   if (e.kind === 'rate') {
     syncState.pausedUntil = e.until;
@@ -1741,9 +1869,23 @@ function handleSyncError(error) {
     syncState.timer = setTimeout(() => runSync(), Math.max(1000, e.until - Date.now() + 1000));
     return;
   }
+  if (e.kind === 'server') {
+    syncState.retrying = e;
+    clearTimeout(syncState.timer);
+    syncState.timer = setTimeout(() => runSync({ retry: true }), syncTiming.retryMs);
+    return;
+  }
+  syncState.retrying = null;
   const isNew = !syncState.problem || syncState.problem.kind !== e.kind;
   syncState.problem = e;
   if (isNew) showSyncProblemSheet(e);
+}
+
+const REPORT_URL = 'https://github.com/CyberAdvisor/MyBooks/issues';
+
+/** Report a Problem: GitHub's issues page for My Books, in a new tab (the details stay in the message, to copy). */
+function openReportPage() {
+  window.open(REPORT_URL, '_blank', 'noopener');
 }
 
 function showSyncProblemSheet(e) {
@@ -1758,8 +1900,41 @@ function showSyncProblemSheet(e) {
       title: 'Update My Books to keep syncing',
       body: [
         el('p', { text: 'Another device synced your library with a newer version of My Books. This device stops syncing until it is updated; your changes wait here.' }),
-        el('p', { text: 'When “Update available” shows at the top of your library, tap Restart.' }),
+        el('p', { text: 'When “Update available” shows at the top of your library, tap Restart. If it doesn’t show, close My Books completely and open it again.' }),
       ],
+      buttons: [{ label: 'OK' }],
+    });
+  } else if (e.kind === 'device' || e.kind === 'space') {
+    const space = e.kind === 'space';
+    showSheet({
+      title: space ? 'This device is out of space' : 'Sync failed on this device',
+      body: space
+        ? [el('p', { text: e.message })]
+        : [
+          el('p', { text: 'My Books couldn’t read or save your library on this device, so this sync didn’t finish. Your synced library is safe in your gist.' }),
+          el('p', { text: 'Close My Books completely and open it again, then tap Sync Now. If it happens again, tap Report a Problem and say what you were doing.' }),
+          el('p', { class: 'sheet-note', text: `Details: ${e.details}` }),
+        ],
+      buttons: [{ label: 'Sync Now', onClick: () => runSync({ manual: true }) }]
+        .concat(space ? [] : [{ label: 'Report a Problem', secondary: true, onClick: openReportPage }])
+        .concat([{ label: 'Not Now', secondary: true }]),
+    });
+  } else if (e.kind === 'locked') {
+    showSheet({
+      title: 'Your passphrase no longer opens your synced library',
+      body: [el('p', { text: sync.problemNote(e) })],
+      buttons: [{ label: 'Open Sync Settings', onClick: openSyncView }, { label: 'Not Now', secondary: true }],
+    });
+  } else if (e.kind === 'missing') {
+    showSheet({
+      title: 'Your synced library’s gist wasn’t found',
+      body: [el('p', { text: sync.problemNote(e) })],
+      buttons: [{ label: 'Open Sync Settings', onClick: openSyncView }, { label: 'Not Now', secondary: true }],
+    });
+  } else if (e.kind === 'size') {
+    showSheet({
+      title: 'Your synced library is too large',
+      body: [el('p', { text: e.message })],
       buttons: [{ label: 'OK' }],
     });
   } else if (e.kind === 'bad') {
@@ -1804,7 +1979,8 @@ async function startSync() {
 
 /** Says why setting up sync failed, in a message sheet or under the form. */
 function showSetupFailure(e) {
-  const err = e instanceof sync.SyncError ? e : new sync.SyncError('http', (e && e.message) || String(e));
+  const err = e instanceof sync.SyncError ? e : sync.deviceError(e);
+  if (!(e instanceof sync.SyncError)) console.error('Turning on sync failed on this device:', e);
   if (err.kind === 'locked') {
     showSheet({
       title: 'This passphrase doesn’t open your library',
@@ -1818,6 +1994,12 @@ function showSetupFailure(e) {
     showSyncProblemSheet(err);
   } else if (err.kind === 'rate') {
     showSetupError(`GitHub asked My Books to wait. Try again after ${sync.shortTime(err.until, Date.now())}.`);
+  } else if (err.kind === 'server') {
+    showSetupError(`${err.message} This is usually brief: try again in a minute.`);
+  } else if (err.kind === 'space') {
+    showSetupError('This device is out of space, so sync wasn’t turned on. Free some space (Settings › EPUB books › On this device lists the copies you can remove), then tap Turn On Sync again.');
+  } else if (err.kind === 'device') {
+    showSetupError(`My Books couldn’t read or save your library on this device, so sync wasn’t turned on. Close My Books completely and open it again, then try again. If it happens again, use Report a problem in Settings. Details: ${err.details}`);
   } else {
     showSetupError(err.message);
   }
@@ -1862,7 +2044,7 @@ async function turnOnSync() {
       settings = { token, gistId: found.id, salt: sync.toBase64(salt), key, fileSize: file.content.length, seenVersion: file.version, seenKey: remote.key, lastSynced: null };
     }
     await db.saveSyncSettings(settings);
-    Object.assign(syncState, { settings, problem: null, pausedUntil: 0, unreachable: false });
+    Object.assign(syncState, { settings, problem: null, retrying: null, pausedUntil: 0, unreachable: false });
     if (found) await runSync({ manual: true });
     renderSync();
     ['syncTokenInput', 'syncPassInput', 'syncPassAgainInput'].forEach((id) => { $(id).value = ''; });
@@ -1909,7 +2091,7 @@ async function replaceToken(token) {
   }
   const settings = Object.assign({}, await db.getSyncSettings(), { token });
   await db.saveSyncSettings(settings);
-  Object.assign(syncState, { settings, problem: null, pausedUntil: 0 });
+  Object.assign(syncState, { settings, problem: null, retrying: null, pausedUntil: 0 });
   await runSync({ manual: true });
 }
 
@@ -1926,7 +2108,7 @@ function confirmTurnOffSync() {
           await db.clearSyncSettings();
           clearTimeout(syncState.timer);
           clearTimeout(syncState.retryTimer);
-          Object.assign(syncState, { settings: null, problem: null, pausedUntil: 0, unreachable: false, pending: false });
+          Object.assign(syncState, { settings: null, problem: null, retrying: null, pausedUntil: 0, unreachable: false, pending: false });
           renderSync();
           await openSettings();
         },
@@ -2253,6 +2435,7 @@ async function init() {
   if (appInitialized) return; // guard against duplicate DOMContentLoaded firings
   appInitialized = true;
 
+  watchForUnexpectedFailures();
   $('versionLink').textContent = APP_VERSION;
   $('settingsVersion').textContent = APP_VERSION;
   renderAnnouncement();
@@ -2264,6 +2447,11 @@ async function init() {
     const stored = await sayBlockedIfSlow(db.peekStoredLibrary());
     if (stored.version === 1 && stored.books.length > 0) await askForBackupFirst(stored.books);
     await sayBlockedIfSlow(db.openDB());
+  } catch (err) {
+    showStartFailure(err, true);
+    return;
+  }
+  try {
     await db.convertBlobCopies(); // EPUBs kept the old way become bytes (see db.js)
     requestPersistentStorage();
     await goToLibrary();
@@ -2272,16 +2460,44 @@ async function init() {
     await startSync();
     shrinkLargeCovers().catch((e) => console.warn('Covers could not be shrunk:', e));
   } catch (err) {
-    // Show start-up failures instead of a blank screen. Most common cause:
-    // IndexedDB unavailable (e.g. the page opened from disk as file://).
-    fill($('listContent'), [el('div', { class: 'empty-state' }, [
-      el('strong', { text: 'Couldn\'t start the app.' }),
-      el('p', { text: err.message || String(err) }),
-      el('p', { text: 'This usually happens when the page is opened directly from a file (file://) rather than served over http/https, where some browsers block storage. Open it from a web address instead.' }),
-    ])]);
-    showView('listView');
-    console.error('App failed to initialize:', err);
+    showStartFailure(err, false);
   }
+}
+
+/**
+ * Start-up failed: a page saying why and what to do, never a blank screen.
+ * `storage`: the library itself couldn't be opened, which means the browser
+ * won't let My Books keep data here (some private windows, website data
+ * blocked, a full device); otherwise something else failed after it opened.
+ */
+function showStartFailure(err, storage) {
+  console.error('My Books couldn’t start:', err);
+  const full = logic.isStorageFull(err);
+  const title = storage ? 'My Books can’t store your library in this browser' : 'My Books couldn’t start';
+  const text = storage
+    ? [
+      full
+        ? 'This device is out of space, so your browser didn’t let My Books open your library.'
+        : 'Your browser didn’t let My Books keep data on this device. This happens in some private windows, when website data is blocked, or when the device is out of space.',
+      full
+        ? 'Free some space (remove photos, files or apps you don’t need), then tap Try Again.'
+        : 'Open My Books in an ordinary window, allow website data for this site, or free some space. Then tap Try Again. The Guide shows where to allow website data in each browser.',
+    ]
+    : [
+      'Something went wrong while opening your library. Your library is still stored on this device.',
+      'Tap Try Again. If it happens again, close My Books completely and open it again; still happening? Tap Report a Problem and say what you were doing.',
+    ];
+  const box = el('div', { class: 'start-failure' }, [el('h2', { class: 'start-failure-title', text: title })]
+    .concat(text.map((t) => el('p', { text: t })))
+    .concat([
+      el('button', { class: 'big-button', id: 'startRetryBtn', text: 'Try Again', onclick: () => location.reload() }),
+      storage ? el('a', { class: 'big-button secondary', href: '../guide/#storage', target: '_blank', rel: 'noopener', text: 'Help in the Guide' }) : null,
+      el('button', { class: 'big-button secondary', text: 'Report a Problem', onclick: openReportPage }),
+      el('p', { class: 'group-note', text: `Details: ${logic.problemDetails(err)}` }),
+    ].filter(Boolean)));
+  $('announcement').hidden = true;
+  fill($('listContent'), [box]);
+  showView('listView');
 }
 
 document.addEventListener('DOMContentLoaded', init);

@@ -364,12 +364,31 @@ function cleanSynopsis(text) {
     .trim();
 }
 
+/**
+ * Whether a failure means this device is out of room for My Books' data:
+ * the browser's QuotaExceededError, or words to that effect (some browsers
+ * wrap it, or name the disk).
+ */
+function isStorageFull(error) {
+  if (!error) return false;
+  if (error.name === 'QuotaExceededError') return true;
+  return /quota|disk (is )?full|not enough (space|storage)|out of (space|storage)/i.test(String(error.message || ''));
+}
+
+/** A failure as one short line for a message's Details: "Name: message". */
+function problemDetails(error) {
+  if (!error) return 'No details.';
+  if (typeof error !== 'object') return String(error);
+  const name = error.name && error.name !== 'Error' ? `${error.name}: ` : '';
+  return (name + (error.message || String(error))).slice(0, 300);
+}
+
 const logicExports = {
   STATUS_ORDER, normalizeStatus, parseFindQuery, filterBooks, groupBooksByStatus,
   buildValueList, buildAuthorsIndex, buildCategoriesIndex, buildSeriesIndex, canonicalValue,
   booksByAuthor, booksByCategory, booksBySeries,
   isFramed, shouldShowAnnouncement, isHomeScreenApp, isNewerVersion, cleanSynopsis,
-  COVER_MAX_EDGE, COVER_QUALITY, LARGE_COVER_CHARS, isLargeCover,
+  COVER_MAX_EDGE, COVER_QUALITY, LARGE_COVER_CHARS, isLargeCover, isStorageFull, problemDetails,
 };
 
 if (typeof module !== 'undefined' && module.exports) {

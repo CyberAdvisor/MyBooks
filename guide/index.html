@@ -128,7 +128,7 @@
 </ul>
 
 <h2 id="csv">Import from a CSV file</h2>
-<p><strong>Settings › Import from CSV…</strong> adds books from a spreadsheet saved as CSV. <strong>CSV format and example</strong> lists the columns (title, author, status, synopsis, source, category, series, seriesNumber, rating, notes, finished) and offers an example file. Books already in your library (same title and author) are skipped, and the summary lists them. Covers don't come across.</p>
+<p><strong>Settings › Import from CSV…</strong> adds books from a spreadsheet saved as CSV. <strong>CSV format and example</strong> lists the columns (title, author, status, synopsis, source, category, series, seriesNumber, rating, notes, finished) and offers an example file. Column names can be in any case, and title is required; a file from another app needs its columns renamed to these first. Books already in your library (same title and author) are skipped, and the summary lists them. Covers don't come across.</p>
 
 <h2 id="backup">Back up and restore</h2>
 <ul>
@@ -206,25 +206,55 @@
 <p>When a new version is ready, <strong>Update available</strong> appears at the top of your library with <strong>Restart</strong>. My Books never reloads by itself. <strong>Change log</strong> in Settings › About lists what changed.</p>
 
 <h2 id="troubleshooting">Troubleshooting</h2>
+<p>Each message says what happened and what to do. When one shows <strong>Details</strong>, include them if you <a href="https://github.com/CyberAdvisor/MyBooks/issues">report a problem</a>.</p>
 <table>
   <thead><tr><th>Message</th><th>What to do</th></tr></thead>
   <tbody>
     <tr><td>Couldn't reach Open Library</td><td>Check your connection, or try again later. <strong>Add Without a Match</strong> still works.</td></tr>
     <tr><td>Close other My Books tabs</td><td>Another My Books tab is holding up an update. Close it, then tap <strong>Try Again</strong>.</td></tr>
     <tr><td>My Books was updated</td><td>This tab runs an older version. Tap <strong>Reload</strong>.</td></tr>
-    <tr><td>This file can't be restored</td><td>The message names the book and field that failed. Nothing changed.</td></tr>
+    <tr><td>My Books can't store your library in this browser</td><td>See <a href="#storage">below</a>.</td></tr>
+    <tr><td>My Books couldn't start</td><td>Tap <strong>Try Again</strong>. If it happens again, close My Books completely and open it again; still happening, tap <strong>Report a Problem</strong>.</td></tr>
+    <tr><td>That didn't finish</td><td>Something you did wasn't saved. Check your library and try again; if it happens again, close My Books completely and open it again.</td></tr>
+    <tr><td>This device is out of space</td><td>Free some space: <strong>Settings › EPUB books › On this device</strong> lists the EPUB copies you can remove. Then try again (or tap <strong>Sync Now</strong>).</td></tr>
+    <tr><td>Not enough space</td><td>Remove EPUBs in <strong>Settings › EPUB books › On this device</strong>.</td></tr>
+    <tr><td>This file can't be restored</td><td>The message names the book and field that failed. Nothing changed. A backup from a newer version: update this one first (tap <strong>Restart</strong> on “Update available”, or close My Books completely and open it again).</td></tr>
+    <tr><td>The backup couldn't be restored, The library wasn't replaced</td><td>Saving failed on this device; your library is as it was. Close My Books completely, open it again and try again.</td></tr>
+    <tr><td>This file can't be imported</td><td>The file isn't in the CSV format My Books reads: its first line must name the columns, including title. Rename another app's columns to <a href="#csv">these</a> first.</td></tr>
+    <tr><td>This file couldn't be read</td><td>If it's in iCloud Drive or another cloud folder, open the folder in Files so the file downloads, then pick it again.</td></tr>
     <tr><td>This file isn't an EPUB</td><td>Pick a file ending in .epub.</td></tr>
     <tr><td>This isn't the linked file</td><td>Tap <strong>Use It Anyway</strong> to use the new file, or <strong>Cancel</strong>.</td></tr>
-    <tr><td>Not enough space</td><td>Remove EPUBs in <strong>Settings › EPUB books › On this device</strong>.</td></tr>
     <tr><td>This book's EPUB isn't on this device</td><td>On its page, tap <strong>Find…</strong> and pick the file.</td></tr>
+    <tr><td>This EPUB couldn't be opened</td><td>The file may be damaged. On the book's page, tap <strong>Find…</strong> and pick the file again.</td></tr>
+    <tr><td>Your place isn't being saved</td><td>Shown at the foot of the reader. Out of space: free some, as above. Otherwise go back to My Books and open the book again.</td></tr>
     <tr><td>This passphrase doesn't open your library</td><td>Use the passphrase you chose on your first device.</td></tr>
+    <tr><td>Your passphrase no longer opens your synced library</td><td>Your gist's library was set up again with another passphrase. <strong>Turn Off Sync…</strong>, then set up sync again with the passphrase your other devices use.</td></tr>
     <tr><td>GitHub didn't accept the token</td><td>It expired or was deleted. Make a new one, then <strong>Replace Token…</strong></td></tr>
-    <tr><td>Update My Books to keep syncing</td><td>Another device has a newer version. Tap <strong>Restart</strong> when “Update available” shows.</td></tr>
+    <tr><td>Your synced library's gist wasn't found</td><td>It may have been deleted. <strong>Turn Off Sync…</strong>, then <strong>Set Up Sync…</strong> again with the same token: your library goes into a new gist. Do the same on your other devices and they join it.</td></tr>
+    <tr><td>Update My Books to keep syncing</td><td>Another device has a newer version. Tap <strong>Restart</strong> when “Update available” shows, or close My Books completely and open it again.</td></tr>
     <tr><td>Your synced library can't be read</td><td>The gist's file failed My Books' checks. Nothing changed and the file wasn't written over. <a href="https://github.com/CyberAdvisor/MyBooks/issues">Report an issue</a>.</td></tr>
+    <tr><td>Your synced library is too large</td><td>It would be over the 10 MB GitHub allows. Your changes stay on this device. <strong>Back Up Now</strong>, and <a href="https://github.com/CyberAdvisor/MyBooks/issues">report an issue</a>.</td></tr>
+    <tr><td>Sync failed on this device</td><td>Close My Books completely, open it again and tap <strong>Sync Now</strong>. Your synced library is safe in your gist.</td></tr>
+    <tr><td>GitHub error · will retry</td><td>GitHub had a problem of its own. My Books tries again every minute; your changes wait on this device.</td></tr>
     <tr><td>Paused until a time</td><td>GitHub asked My Books to wait. It syncs again by itself.</td></tr>
-    <tr><td>Couldn't start the app</td><td>Open My Books from its web address, not from a downloaded file.</td></tr>
   </tbody>
 </table>
+
+<h3 id="storage">My Books can't store your library in this browser</h3>
+<p>My Books keeps your library in your browser's website data. When the browser won't allow that, My Books can't open. The usual causes:</p>
+<ul>
+  <li><strong>A private window</strong> in some browsers. Open My Books in an ordinary window.</li>
+  <li><strong>Website data blocked.</strong> Allow it for this site:
+    <ul>
+      <li>Safari on iPhone and iPad: <strong>Settings › Apps › Safari › Advanced</strong>, turn off <strong>Block All Cookies</strong>.</li>
+      <li>Safari on Mac: <strong>Safari › Settings › Privacy</strong>, turn off <strong>Block all cookies</strong>.</li>
+      <li>Chrome: <strong>Settings › Privacy and security › Site settings › Additional content settings › On-device site data</strong>, allow sites to save data, or add this site as allowed.</li>
+      <li>Firefox: <strong>Settings › Privacy &amp; Security › Cookies and Site Data › Manage Exceptions</strong>, allow this site.</li>
+    </ul>
+  </li>
+  <li><strong>A full device.</strong> Free some space.</li>
+</ul>
+<p>Then tap <strong>Try Again</strong>. Turning off Block All Cookies affects every site, not only My Books.</p>
 </main>
 
 <footer class="site-footer">

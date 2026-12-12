@@ -23,6 +23,7 @@
 
 const syncRecords = (typeof module !== 'undefined' && module.exports) ? require('./records.js') : window.records;
 const syncEpubs = (typeof module !== 'undefined' && module.exports) ? require('./epubs.js') : window.epubs;
+const syncLogic = (typeof module !== 'undefined' && module.exports) ? require('./logic.js') : window.logic;
 
 const FILE_NAME = 'mybooks-sync.json';
 const GIST_DESCRIPTION = 'My Books sync (encrypted)';
@@ -36,10 +37,13 @@ const MIN_PASSPHRASE = 8;
 
 /**
  * Why a sync or its setup stopped. kind: 'network' (GitHub not reached),
- * 'rate' (GitHub asked to wait: `until`, a time in ms), 'auth' (token
- * refused or without the gist scope), 'missing' (the gist is gone), 'http'
- * (another GitHub error), 'locked' (the passphrase doesn't open the file),
- * 'newer' (made by a newer My Books), 'bad' (the file fails the checks).
+ * 'rate' (GitHub asked to wait: `until`, a time in ms), 'server' (GitHub
+ * had a fault of its own: tried again by itself), 'auth' (token refused or
+ * without the gist scope), 'missing' (the gist is gone), 'http' (another
+ * GitHub error), 'locked' (the passphrase doesn't open the file), 'newer'
+ * (made by a newer My Books), 'bad' (the file fails the checks), 'size'
+ * (the file would be over GitHub's limit), 'space' (this device is out of
+ * room), 'device' (anything else that failed on this device: `details`).
  */
 class SyncError extends Error {
   constructor(kind, message, extra) {
@@ -290,10 +294,47 @@ function passphraseProblem(pass, again) {
   return '';
 }
 
-/** True when GitHub's answer says to wait (its rate limit). */
-function isRateLimited(status, headers) {
+/**
+ * True when GitHub's answer says to wait: its hourly limit, or the short
+ * limit it sets after many requests close together, which can come as a
+ * 403 with no limit headers, so its reason (`message`) is read too.
+ */
+function isRateLimited(status, headers, message) {
   if (status === 429) return true;
-  return status === 403 && (headers.get('x-ratelimit-remaining') === '0' || headers.get('retry-after') !== null);
+  if (status !== 403) return false;
+  return headers.get('x-ratelimit-remaining') === '0' || headers.get('retry-after') !== null || /rate limit|abuse/i.test(String(message || ''));
+}
+
+/**
+ * A failure on this device during a sync (storing what came from the gist,
+ * reading the library) as a SyncError: 'space' when the device is out of
+ * room, else 'device' with the browser's words as `details`.
+ */
+function deviceError(error) {
+  if (syncLogic.isStorageFull(error)) {
+    return new SyncError('space', 'This device is out of space, so the changes from your other devices couldn’t be saved here. Free some space (Settings › EPUB books › On this device lists the copies you can remove), then tap Sync Now.');
+  }
+  return new SyncError('device', 'My Books couldn’t read or save your library on this device, so this sync didn’t finish. Your synced library is safe in your gist. Close My Books completely and open it again, then tap Sync Now. If it happens again, use Report a problem in Settings.', { details: syncLogic.problemDetails(error) });
+}
+
+/** The sync file is too large for GitHub's gist: a SyncError('size') saying so, or null. */
+function sizeProblem(bytes) {
+  if (!(bytes > SIZE_LIMIT_BYTES)) return null;
+  return new SyncError('size', `Your synced library would be ${syncEpubs.formatSize(bytes)}, more than the 10 MB GitHub allows for the gist, so sync stopped. Your changes are kept on this device. Covers added from photos or EPUBs take the most space. Back Up Now keeps a copy; use Report a problem in Settings to ask for help.`);
+}
+
+/** What Settings › Sync says about a sync that stopped or will retry: the reason and what to do. */
+function problemNote(e) {
+  if (!e) return '';
+  switch (e.kind) {
+    case 'auth': return `${e.message} Make a new classic token with only the gist scope, then tap Replace Token….`;
+    case 'missing': return `${e.message} It may have been deleted. Turn Off Sync, then Set Up Sync again with the same token: your library goes into a new gist, and your other devices join it when they do the same.`;
+    case 'locked': return 'Your synced library is now locked with another passphrase, set up on another device. Turn Off Sync, then set it up again with the passphrase your other devices use. Your changes wait on this device.';
+    case 'newer': return `${e.message} Tap Restart when “Update available” shows at the top of your library, or close My Books completely and open it again.`;
+    case 'bad': return `${e.message} Nothing on this device changed, and the file wasn’t written over. Back Up Now keeps a copy of this device’s library; use Report a problem in Settings.`;
+    case 'server': return `${e.message} This is usually brief: My Books tries again every minute, and your changes wait on this device.`;
+    default: return e.message;
+  }
 }
 
 /** When to try again after a rate limit, in ms: Retry-After, else the limit's reset, else a minute. */
@@ -315,7 +356,7 @@ function shortTime(ms, nowMs) {
 
 /**
  * The bottom bar's sync line for the state { on, syncing, online,
- * pausedUntil, problem, lastSynced, pending (this device holds changes the
+ * pausedUntil, problem, retrying (GitHub had a fault), lastSynced, pending (this device holds changes the
  * gist hasn't got) }: { text, tone ('' | 'error'), tap
  * ('sync' syncs now, 'open' opens Settings › Sync, 'setup' Set Up Sync),
  * word (the Status on the Sync screen) }.
@@ -328,6 +369,7 @@ function statusLine(s, nowMs) {
     const t = `Paused until ${shortTime(s.pausedUntil, nowMs)}`;
     return { text: t, tone: '', tap: 'open', word: t };
   }
+  if (s.retrying) return { text: 'GitHub error · will retry', tone: '', tap: 'open', word: 'Will retry' };
   if (!s.online) return { text: 'Offline · will sync', tone: '', tap: 'sync', word: 'Offline' };
   if (s.pending || !s.lastSynced) return { text: 'Not synced yet', tone: '', tap: 'sync', word: 'Not synced yet' };
   return { text: `Synced ${shortTime(Date.parse(s.lastSynced), nowMs)}`, tone: '', tap: 'sync', word: 'On' };
@@ -350,7 +392,7 @@ const syncExports = {
   FILE_NAME, GIST_DESCRIPTION, ENVELOPE_FORMAT, ENVELOPE_VERSION, CONTENT_VERSION, KDF_ITERATIONS, MIN_PASSPHRASE,
   SyncError, toBase64, fromBase64, newSalt, deriveKey, positionsOf, mergePositions, buildContent, libraryKey, seal, readEnvelope,
   checkPositions, parseContent, openFile, cleanToken, passphraseProblem, isRateLimited, retryAt, shortTime, statusLine,
-  SIZE_LIMIT_BYTES, SIZE_WARN_BYTES, sizeWarning,
+  SIZE_LIMIT_BYTES, SIZE_WARN_BYTES, sizeWarning, deviceError, sizeProblem, problemNote,
 };
 
 if (typeof module !== 'undefined' && module.exports) {

@@ -46,6 +46,8 @@ const reader = {
   syncing: false,
   syncAgain: false,
   pausedUntil: 0,     // GitHub asked to wait until then (ms)
+  saveProblem: '',    // why your place isn't being saved (the foot line says so until a save works)
+  footText: '',       // the chapter and progress, shown when there's no problem
 };
 
 /** Shows why there is no book to read, with a way back to its Book page. */
@@ -99,7 +101,20 @@ function savePending() {
   const position = reader.pending;
   reader.pending = null;
   if (!position) return Promise.resolve();
-  return db.saveReadingPosition(reader.bookId, position).catch((e) => console.error('Saving the position failed:', e));
+  return db.saveReadingPosition(reader.bookId, position).then(() => {
+    if (reader.saveProblem) { reader.saveProblem = ''; showFoot(); }
+  }, (e) => {
+    console.error('Saving the position failed:', e);
+    reader.saveProblem = epubs.saveProblemLabel(e);
+    showFoot();
+  });
+}
+
+/** The foot line: why your place isn't being saved, else the chapter and progress. */
+function showFoot() {
+  const foot = $('readerFoot');
+  foot.textContent = reader.saveProblem || reader.footText;
+  foot.classList.toggle('problem', Boolean(reader.saveProblem));
 }
 
 /** Saves the position a moment after the last page turn, and syncs a few seconds later. */
@@ -159,7 +174,8 @@ function onRendererRelocate(reason) {
 /** The view moved: the foot line, and Mark Read on the last page. */
 function onRelocate(detail) {
   const place = placeOf(detail);
-  $('readerFoot').textContent = epubs.footLabel(place.chapter, place.fraction);
+  reader.footText = epubs.footLabel(place.chapter, place.fraction);
+  showFoot();
   const renderer = reader.view.renderer;
   if (renderer && renderer.atEnd && !reader.offeredMarkRead && reader.book.status !== 'Read') {
     reader.offeredMarkRead = true;
@@ -285,7 +301,8 @@ async function start() {
 
   } catch (err) {
     console.error('The reader couldn\'t open the book:', err);
-    showMissing('This EPUB couldn’t be opened', err && err.message ? err.message : String(err));
+    showMissing('This EPUB couldn’t be opened', epubs.openFailureText(logic.problemDetails(err)));
+    $('readerMissingBtn').textContent = 'Open Book Page';
   }
 }
 

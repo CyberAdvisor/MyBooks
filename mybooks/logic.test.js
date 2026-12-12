@@ -255,6 +255,18 @@ test('csv: quoted fields keep their commas and doubled quotes', () => {
   assert.strictEqual(book.author, 'Daniel "The Nobel Laureate" Kahneman');
 });
 
+test('csv: a quoted value keeps its line breaks; Excel\'s byte-order mark and column names in any case are read', () => {
+  const books = csv.csvToBooks('\ufeffTitle,AUTHOR,Notes,SeriesNumber\r\nEmma,Jane Austen,"Line one\r\nline two",2\r\n\r\nDune,Frank Herbert,,');
+  assert.deepStrictEqual(books.map((b) => [b.title, b.author, b.notes, b.seriesNumber]), [['Emma', 'Jane Austen', 'Line one\r\nline two', 2], ['Dune', 'Frank Herbert', '', null]]);
+});
+
+test('csv: a file without a title column, or without books, is refused with what to do; empty rows are skipped', () => {
+  assert.throws(() => csv.csvToBooks('Book Name,Writer\nEmma,Jane Austen'), (e) => e instanceof csv.CsvError && /isn’t in a format My Books can import.*CSV format and example/.test(e.message));
+  assert.throws(() => csv.csvToBooks(''), /empty/);
+  assert.throws(() => csv.csvToBooks('title,author\n,\n'), /no books/);
+  assert.strictEqual(csv.csvToBooks('title,author\nEmma,Jane Austen\n,\n').length, 1);
+});
+
 test('csv: missing optional columns default sensibly (blank status is Unread)', () => {
   const [book] = csv.csvToBooks('title,author\nEmma,Jane Austen');
   assert.strictEqual(book.status, 'Unread');
@@ -630,6 +642,54 @@ test('sync: passphrase rules, rate-limit waits, and the sync line for each state
   assert.strictEqual(line({ lastSynced: NOW, pending: true, online: false }).text, 'Offline · will sync');
   assert.match(line({ pausedUntil: now + 60000 }).text, /^Paused until /);
   assert.deepStrictEqual([line({ problem: {} }).text, line({ problem: {} }).tone, line({ problem: {} }).tap], ['Sync stopped', 'error', 'open']);
+});
+
+test('sync: GitHub\'s short-term limit is a wait, not a refused token; a fault of GitHub\'s own retries; the notes say what to do', () => {
+  const h = (o) => new Headers(o);
+  assert.ok(sync.isRateLimited(403, h({}), 'You have exceeded a secondary rate limit. Please wait a few minutes before you try again.'));
+  assert.ok(!sync.isRateLimited(403, h({}), 'Resource not accessible by personal access token'), 'a real refusal stays one');
+  const now = Date.parse(NOW);
+  const line = (s) => sync.statusLine(Object.assign({ on: true, online: true, pausedUntil: 0, lastSynced: NOW }, s), now);
+  assert.deepStrictEqual(line({ retrying: true }), { text: 'GitHub error · will retry', tone: '', tap: 'open', word: 'Will retry' });
+  assert.strictEqual(line({ retrying: true, problem: {} }).text, 'Sync stopped', 'a stop outranks a retry');
+  const note = (kind, message) => sync.problemNote(new sync.SyncError(kind, message || 'Why.'));
+  assert.match(note('missing'), /Turn Off Sync, then Set Up Sync again with the same token/);
+  assert.match(note('locked'), /passphrase your other devices use/);
+  assert.match(note('auth'), /Replace Token…/);
+  assert.match(note('newer'), /Restart .*or close My Books completely/);
+  assert.match(note('server', 'GitHub returned an error (HTTP 502).'), /tries again every minute/);
+  assert.strictEqual(sync.problemNote(null), '');
+});
+
+test('sync: a failure on this device is never blamed on GitHub; a full device says so; a file over 10 MB is refused before it is sent', () => {
+  const full = sync.deviceError(Object.assign(new Error('The quota has been exceeded.'), { name: 'QuotaExceededError' }));
+  assert.strictEqual(full.kind, 'space');
+  assert.match(full.message, /out of space.*On this device/);
+  const other = sync.deviceError(new TypeError('Cannot read properties of undefined'));
+  assert.strictEqual(other.kind, 'device');
+  assert.ok(!/GitHub/.test(other.message.replace('your gist', '')), 'GitHub isn\'t named as the cause');
+  assert.strictEqual(other.details, 'TypeError: Cannot read properties of undefined');
+  assert.strictEqual(sync.sizeProblem(sync.SIZE_LIMIT_BYTES), null);
+  const big = sync.sizeProblem(sync.SIZE_LIMIT_BYTES + 1);
+  assert.strictEqual(big.kind, 'size');
+  assert.match(big.message, /10 MB.*kept on this device/);
+});
+
+test('epubs: the reader says why your place isn\'t being saved, and what to do with a file that won\'t open', () => {
+  assert.match(epubs.saveProblemLabel({ name: 'QuotaExceededError' }), /out of space/);
+  assert.match(epubs.saveProblemLabel(new Error('Transaction aborted')), /open the book again/);
+  assert.match(epubs.openFailureText('TypeError: x'), /Find… and pick the file again.*details: TypeError: x$/);
+});
+
+test('logic: a full device is recognised however the browser words it; details are one short line', () => {
+  assert.ok(logic.isStorageFull({ name: 'QuotaExceededError', message: '' }));
+  assert.ok(logic.isStorageFull(new Error('Disk is full')));
+  assert.ok(!logic.isStorageFull(new Error('Transaction aborted')));
+  assert.ok(!logic.isStorageFull(null));
+  assert.strictEqual(logic.problemDetails(new Error('plain')), 'plain');
+  assert.strictEqual(logic.problemDetails(Object.assign(new Error('gone'), { name: 'NotFoundError' })), 'NotFoundError: gone');
+  assert.strictEqual(logic.problemDetails('x'.repeat(400)).length, 400, 'a string is given as it is');
+  assert.strictEqual(logic.problemDetails(new Error('y'.repeat(400))).length, 300);
 });
 
 // ---------- rating.js ----------

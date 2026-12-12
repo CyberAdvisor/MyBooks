@@ -225,6 +225,35 @@ test('‹ My Books returns to the Book page; a book without its EPUB here says s
   await expect(page.locator('#readerSettingsBtn')).toBeHidden();
 });
 
+test('a place that can\'t be saved says so at the foot, why, until a save works again; an EPUB that won\'t open says what to do', async ({ page }) => {
+  const id = await addBookWithEpub(page, 'Reading');
+  await page.goto(`/mybooks/reader?book=${id}`);
+  await waitForBook(page);
+  await page.evaluate(() => {
+    window.realSave = window.db.saveReadingPosition;
+    window.db.saveReadingPosition = async () => { throw new DOMException('The quota has been exceeded.', 'QuotaExceededError'); };
+  });
+  await page.keyboard.press('ArrowRight');
+  await expect(page.locator('#readerFoot')).toHaveText('Your place isn’t being saved: this device is out of space.');
+  await expect(page.locator('#readerFoot')).toHaveClass(/problem/);
+  await page.evaluate(() => { window.db.saveReadingPosition = window.realSave; });
+  await page.keyboard.press('ArrowRight');
+  await expect(page.locator('#readerFoot')).toHaveText(/^Chapter 1 · \d+%$/);
+  await expect(page.locator('#readerFoot')).not.toHaveClass(/problem/);
+
+  const broken = await page.evaluate(async () => {
+    const bookId = await window.db.addBook(Object.assign(window.db.emptyBook(), { title: 'Broken File', author: 'Claude Test' }));
+    const bytes = new TextEncoder().encode('PK\u0003\u0004 not really a book').buffer;
+    await window.db.attachEpub(bookId, bytes, { name: 'broken.epub', size: bytes.byteLength, hash: 'b'.repeat(64) });
+    return bookId;
+  });
+  await page.goto(`/mybooks/reader?book=${broken}`);
+  await expect(page.locator('#readerMissingTitle')).toHaveText('This EPUB couldn’t be opened');
+  await expect(page.locator('#readerMissingText')).toContainText('tap Find… and pick the file again');
+  await expect(page.locator('#readerMissingText')).toContainText('these details:');
+  await expect(page.locator('#readerMissingBtn')).toHaveAttribute('href', `./#book=${broken}`);
+});
+
 test('an EPUB kept the old way (a Blob) opens in the reader, which keeps it as bytes from then on', async ({ page }) => {
   const problems = watchProblems(page);
   await page.goto('/mybooks/');

@@ -7,11 +7,13 @@
  * it (it answers CORS preflights the way GitHub does).
  *
  * gh.handle(method, url, headers, body) -> { status, headers, body }
- * Switches: gh.down (no connection), gh.rateLimited, gh.scopes (the token's
- * scopes GitHub lists), gh.truncate (the API sends large files truncated).
+ * Switches: gh.down (no connection), gh.rateLimited, gh.shortLimit (GitHub's
+ * short-term limit: a 403 with only its reason), gh.fault (a status such as
+ * 502 for every API request), gh.scopes (the token's scopes GitHub lists),
+ * gh.truncate (the API sends large files truncated).
  */
 function fakeGitHub() {
-  const gh = { token: 'ghp_test', gists: new Map(), calls: [], down: false, rateLimited: false, scopes: 'gist', truncate: false };
+  const gh = { token: 'ghp_test', gists: new Map(), calls: [], down: false, rateLimited: false, shortLimit: false, fault: 0, scopes: 'gist', truncate: false };
   let n = 0;
   const cors = {
     'Access-Control-Allow-Origin': '*',
@@ -49,6 +51,8 @@ function fakeGitHub() {
       const g = gh.gists.get(id);
       return g ? { status: 200, headers: Object.assign({ 'Content-Type': 'text/plain; charset=utf-8' }, cors), body: g.content } : reply(404, { message: 'Not Found' });
     }
+    if (gh.fault) return reply(gh.fault, { message: 'Server Error' });
+    if (gh.shortLimit) return reply(403, { message: 'You have exceeded a secondary rate limit. Please wait a few minutes before you try again.' });
     if (gh.rateLimited) return reply(403, { message: 'API rate limit exceeded' }, { 'X-RateLimit-Remaining': '0', 'X-RateLimit-Reset': String(Math.floor(Date.now() / 1000) + 600) });
     if (headers.authorization !== `Bearer ${gh.token}`) return reply(401, { message: 'Bad credentials' });
     const path = u.pathname.match(/^\/gists(?:\/([^/]+)(\/commits)?)?$/);

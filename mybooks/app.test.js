@@ -104,6 +104,7 @@ function clickSheetButton(window, label) {
 }
 
 const fakeFile = (text) => ({ text: async () => text });
+const isActiveView = (window, id) => window.document.getElementById(id).classList.contains('active');
 
 /** The Book page's big buttons, by label. */
 const bookButtons = (d) => Array.from(d.querySelectorAll('#detailBookActions button')).map((b) => b.textContent);
@@ -160,6 +161,24 @@ const wait = (ms = 20) => new Promise((r) => setTimeout(r, ms));
 
 async function main() {
 // ---------- Startup and the page ----------
+
+await test('a browser that won\'t let My Books store data gets a page saying so and what to do, not a blank screen or "opened from a file"', async () => {
+  const refuse = (name, message) => ({ open() { throw Object.assign(new Error(message), { name }); } });
+  let window = await createApp({ before: (w) => { w.indexedDB = refuse('InvalidStateError', 'A mutation operation was attempted on a database that did not allow mutations.'); } });
+  let d = window.document;
+  assert.strictEqual(d.querySelector('.start-failure-title').textContent, 'My Books can’t store your library in this browser');
+  const text = d.querySelector('.start-failure').textContent;
+  assert.match(text, /private windows.*website data is blocked/);
+  assert.ok(!/file:\/\//.test(text), 'no talk of opening it from a file');
+  assert.match(text, /Details: InvalidStateError: A mutation operation/);
+  assert.ok(d.getElementById('startRetryBtn'));
+  const help = Array.from(d.querySelectorAll('.start-failure a')).find((x) => x.textContent === 'Help in the Guide');
+  assert.strictEqual(help.getAttribute('href'), '../guide/#storage');
+  assert.ok(Array.from(d.querySelectorAll('.start-failure button')).some((x) => x.textContent === 'Report a Problem'));
+  window = await createApp({ before: (w) => { w.indexedDB = refuse('QuotaExceededError', 'The quota has been exceeded.'); } });
+  d = window.document;
+  assert.match(d.querySelector('.start-failure').textContent, /This device is out of space/);
+});
 
 await test('the Library shows the My Books header, Find, the view bar and the version in the bottom bar', async () => {
   const window = await createApp();
@@ -1292,6 +1311,74 @@ await test('Settings: CSV import adds new books, skips ones already in the libra
   assert.ok(d.getElementById('sheetBody').textContent.includes('Dune — Frank Herbert'));
 });
 
+await test('CSV import: another app\'s file is refused with what to do (no blank book); a failure on this device says so and adds nothing', async () => {
+  const window = await createApp();
+  const d = window.document;
+  await window.handleCsvImport({ target: { files: [fakeFile('Book Name,Writer\nEmma,Jane Austen\nDune,Frank Herbert')], value: 'x' } });
+  await wait();
+  assert.strictEqual(d.getElementById('sheetTitle').textContent, 'This file can’t be imported');
+  assert.match(d.getElementById('sheetBody').textContent, /isn’t in a format My Books can import.*Nothing was added/);
+  assert.strictEqual((await window.db.getAllBooks()).length, 0, 'no blank book');
+  clickSheetButton(window, 'CSV Format and Example');
+  assert.ok(isActiveView(window, 'csvHelpView'));
+  window.db.bulkAddBooks = async () => { throw Object.assign(new Error('The quota has been exceeded.'), { name: 'QuotaExceededError' }); };
+  await window.handleCsvImport({ target: { files: [fakeFile('title,author\nEmma,Jane Austen')], value: 'x' } });
+  await wait();
+  assert.strictEqual(d.getElementById('sheetTitle').textContent, 'This device is out of space');
+  assert.match(d.getElementById('sheetBody').textContent, /Nothing was added.*On this device/);
+  window.db.bulkAddBooks = async () => { throw new Error('Transaction aborted'); };
+  await window.handleCsvImport({ target: { files: [fakeFile('title,author\nEmma,Jane Austen')], value: 'x' } });
+  await wait();
+  assert.strictEqual(d.getElementById('sheetTitle').textContent, 'The books couldn’t be imported');
+  assert.match(d.getElementById('sheetBody').textContent, /The file itself is fine.*Details: Transaction aborted/);
+  const unreadable = { name: 'books.csv', text: async () => { throw Object.assign(new Error('The object can not be found here.'), { name: 'NotFoundError' }); } };
+  await window.handleCsvImport({ target: { files: [unreadable], value: 'x' } });
+  await wait();
+  assert.strictEqual(d.getElementById('sheetTitle').textContent, 'This file couldn’t be read');
+  assert.match(d.getElementById('sheetBody').textContent, /iCloud Drive/);
+});
+
+await test('a failure nothing else caught gets a message with what to do; the same one twice in a row is said once', async () => {
+  const window = await createApp();
+  const d = window.document;
+  const fire = (reason) => { const ev = new window.Event('unhandledrejection'); ev.reason = reason; window.dispatchEvent(ev); };
+  fire(Object.assign(new Error('The operation failed.'), { name: 'UnknownError' }));
+  assert.strictEqual(d.getElementById('sheetTitle').textContent, 'That didn’t finish');
+  assert.match(d.getElementById('sheetBody').textContent, /may not have changed.*Report a Problem.*Details: UnknownError: The operation failed\./);
+  clickSheetButton(window, 'OK');
+  fire(Object.assign(new Error('The operation failed.'), { name: 'UnknownError' }));
+  assert.strictEqual(d.getElementById('sheet').hidden, true, 'not said twice');
+  fire(Object.assign(new Error('quota'), { name: 'QuotaExceededError' }));
+  assert.strictEqual(d.getElementById('sheetTitle').textContent, 'This device is out of space');
+  clickSheetButton(window, 'OK');
+  fire(new Error('ResizeObserver loop completed with undelivered notifications.'));
+  assert.strictEqual(d.getElementById('sheet').hidden, true);
+});
+
+await test('Restore and Replace Library: a failure saving on this device says so and that the library is as it was', async () => {
+  const window = await createApp();
+  const d = window.document;
+  await window.db.addBook(Object.assign(window.db.emptyBook(), { title: 'Only here', author: 'A' }));
+  const backup = {
+    format: 'mybooks-backup', version: 2, exportedAt: '2026-12-07T00:00:00.000Z', deleted: [],
+    books: [Object.assign(window.db.emptyBook(), { uid: 'f1', title: 'From Backup', author: 'B', modifiedAt: '2026-12-01T00:00:00.000Z' })],
+  };
+  window.db.putRecords = async () => { throw new Error('Transaction aborted'); };
+  await window.handleRestoreFile({ target: { files: [fakeFile(JSON.stringify(backup))], value: 'x' } });
+  await wait(30);
+  assert.strictEqual(d.getElementById('sheetTitle').textContent, 'The backup couldn’t be restored');
+  assert.match(d.getElementById('sheetBody').textContent, /Nothing in your library was changed/);
+  assert.deepStrictEqual(Array.from(d.querySelectorAll('#sheetButtons button')).map((x) => x.textContent), ['OK', 'Report a Problem']);
+  window.db.replaceLibrary = async () => { throw Object.assign(new Error('quota'), { name: 'QuotaExceededError' }); };
+  await window.handleReplaceFile({ target: { files: [Object.assign(fakeFile(JSON.stringify(backup)), { name: 'b.json' })], value: 'x' } });
+  await wait(30);
+  clickSheetButton(window, 'Replace Library');
+  await wait(30);
+  assert.strictEqual(d.getElementById('sheetTitle').textContent, 'This device is out of space');
+  assert.match(d.getElementById('sheetBody').textContent, /library wasn’t replaced.*as it was/);
+  assert.deepStrictEqual((await window.db.getAllBooks()).map((b) => b.title), ['Only here']);
+});
+
 await test('Settings › Sources: only the values books use, counts per value, a rename to an existing name joins the two, and Delete moves the books to None or another value', async () => {
   const window = await createApp();
   const d = window.document;
@@ -2103,6 +2190,89 @@ await test('rate limit: sync pauses until GitHub\'s reset time', async () => {
   gh.rateLimited = true;
   await syncNow(a);
   assert.match(syncLine(a), /^Paused until /);
+});
+
+await test('GitHub\'s short-term limit pauses sync; it isn\'t shown as a refused token', async () => {
+  const gh = fakeGitHub();
+  const a = await device(gh);
+  await setUpSync(a, gh.token, PASS);
+  gh.shortLimit = true;
+  await syncNow(a);
+  assert.match(syncLine(a), /^Paused until /);
+  assert.strictEqual(a.document.getElementById('sheet').hidden, true, 'no message about the token');
+  assert.notStrictEqual((await a.db.getSyncSettings()).token, '', 'the token is kept');
+});
+
+await test('a fault of GitHub\'s own says "GitHub error · will retry", and syncs again by itself once it clears', async () => {
+  const gh = fakeGitHub();
+  const a = await device(gh);
+  await setUpSync(a, gh.token, PASS);
+  a.syncTiming.retryMs = 60;
+  gh.fault = 502;
+  await addBook(a, 'Dune', 'Frank Herbert');
+  await waitFor(() => syncLine(a) === 'GitHub error · will retry');
+  a.openSyncView();
+  const d = a.document;
+  assert.strictEqual(d.getElementById('syncStatusValue').textContent, 'Will retry');
+  assert.match(d.getElementById('syncProblemNote').textContent, /HTTP 502.*tries again every minute/);
+  assert.strictEqual(d.getElementById('sheet').hidden, true, 'nothing to do, so no message');
+  gh.fault = 0;
+  await waitFor(() => /^Synced /.test(syncLine(a)));
+  assert.strictEqual(d.getElementById('syncProblemNote').hidden, true);
+});
+
+await test('a sync that fails on this device says so, never "GitHub returned an error": out of space, or anything else with its details', async () => {
+  const gh = fakeGitHub();
+  const a = await device(gh);
+  await setUpSync(a, gh.token, PASS);
+  const b = await device(gh);
+  await setUpSync(b, gh.token, PASS);
+  await addBook(b, 'Dune', 'Frank Herbert');
+  await waitFor(() => /^Synced /.test(syncLine(b)) && gh.calls.some((c) => c.startsWith('PATCH')));
+  const realPut = a.db.putRecords;
+  a.db.putRecords = async () => { throw Object.assign(new Error('The quota has been exceeded.'), { name: 'QuotaExceededError' }); };
+  await syncNow(a);
+  const d = a.document;
+  assert.strictEqual(d.getElementById('sheetTitle').textContent, 'This device is out of space');
+  assert.strictEqual(syncLine(a), 'Sync stopped');
+  a.openSyncView();
+  assert.match(d.getElementById('syncProblemNote').textContent, /out of space.*then tap Sync Now/);
+  assert.ok(!/GitHub returned/.test(d.getElementById('syncProblemNote').textContent));
+  a.db.putRecords = async () => { throw new TypeError('x is undefined'); };
+  await syncNow(a);
+  assert.strictEqual(d.getElementById('sheetTitle').textContent, 'Sync failed on this device');
+  assert.match(d.getElementById('sheetBody').textContent, /Close My Books completely.*Details: TypeError: x is undefined/);
+  assert.deepStrictEqual(Array.from(d.querySelectorAll('#sheetButtons button')).map((x) => x.textContent), ['Sync Now', 'Report a Problem', 'Not Now']);
+  a.db.putRecords = realPut;
+  clickSheetButton(a, 'Sync Now');
+  await waitFor(() => /^Synced /.test(syncLine(a)));
+  assert.deepStrictEqual(await titles(a), ['Dune']);
+});
+
+await test('a deleted gist stops sync with the step: Turn Off Sync, then Set Up Sync again', async () => {
+  const gh = fakeGitHub();
+  const a = await device(gh);
+  await setUpSync(a, gh.token, PASS);
+  gh.gists.clear();
+  await syncNow(a);
+  const d = a.document;
+  assert.strictEqual(d.getElementById('sheetTitle').textContent, 'Your synced library’s gist wasn’t found');
+  assert.match(d.getElementById('sheetBody').textContent, /Turn Off Sync, then Set Up Sync again with the same token/);
+  clickSheetButton(a, 'Open Sync Settings');
+  assert.ok(isActive(a, 'syncView'));
+  assert.match(d.getElementById('syncProblemNote').textContent, /Turn Off Sync/);
+});
+
+await test('a synced library over GitHub\'s limit isn\'t sent: sync stops and says so', async () => {
+  const gh = fakeGitHub();
+  const a = await device(gh);
+  await setUpSync(a, gh.token, PASS);
+  const writes = gh.calls.filter((c) => c.startsWith('PATCH')).length;
+  a.sync.sizeProblem = () => new a.sync.SyncError('size', 'Your synced library would be 10.2 MB, more than the 10 MB GitHub allows.');
+  await addBook(a, 'Dune', 'Frank Herbert');
+  await waitFor(() => syncLine(a) === 'Sync stopped');
+  assert.strictEqual(a.document.getElementById('sheetTitle').textContent, 'Your synced library is too large');
+  assert.strictEqual(gh.calls.filter((c) => c.startsWith('PATCH')).length, writes, 'nothing sent');
 });
 
 await test('a sync file too large for the API\'s answer is read from its raw address', async () => {

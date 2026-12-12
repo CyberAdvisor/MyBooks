@@ -210,3 +210,24 @@ test('each page sends one count to GoatCounter, without its query or a book\'s t
   expect(counts.at(-1).searchParams.get('r')).toBe('http://localhost:4173/mybooks/reader');
 });
 
+
+test('a browser that refuses storage gets a page saying so, with Try Again, the Guide and Report a Problem', async ({ page }) => {
+  await page.addInitScript(() => {
+    IDBFactory.prototype.open = function open() { throw new DOMException('The user denied permission to access the database.', 'SecurityError'); };
+  });
+  await page.goto('/mybooks/');
+  await expect(page.locator('.start-failure-title')).toHaveText('My Books can’t store your library in this browser');
+  await expect(page.locator('.start-failure')).toContainText('Details: SecurityError');
+  await expect(page.locator('.start-failure a', { hasText: 'Help in the Guide' })).toHaveAttribute('href', '../guide/#storage');
+  await expect(page.locator('#startRetryBtn')).toBeVisible();
+  const guide = await page.request.get('/guide/');
+  expect(await guide.text()).toContain('id="storage"');
+});
+
+test('a failure nothing else caught shows "That didn’t finish" with what to do', async ({ page }) => {
+  await page.goto('/mybooks/');
+  await expect(page.locator('#versionLink')).toHaveText(/^v\d/);
+  await page.evaluate(() => { setTimeout(() => Promise.reject(new DOMException('The operation failed.', 'UnknownError')), 0); });
+  await expect(page.locator('#sheetTitle')).toHaveText('That didn’t finish');
+  await expect(page.locator('#sheetBody')).toContainText('Details: UnknownError: The operation failed.');
+});

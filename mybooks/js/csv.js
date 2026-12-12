@@ -4,7 +4,7 @@
  * to any external tool's export schema). There is no CSV export: Backup is
  * the way to take a library out.
  *
- * Columns (any order, all optional but title/author are expected):
+ * Columns (any order and case; title is required, the rest optional):
  * title,author,status,synopsis,source,category,series,seriesNumber,rating,notes,finished
  * - "status": one of My Books' statuses; old names map (To Read becomes
  *   Next Up; Waiting and Shelved become Unread); blank or unknown becomes Unread.
@@ -24,59 +24,84 @@ const CSV_COLUMNS = [
   'category', 'series', 'seriesNumber', 'rating', 'notes', 'finished',
 ];
 
-/**
- * Parses a single CSV line into an array of field strings, honoring quoted
- * fields (including embedded commas and escaped double-quotes).
- */
-function parseCsvLine(line) {
-  const fields = [];
-  let current = '';
-  let inQuotes = false;
+/** Why a CSV file can't be imported (no title column, or no books in it). */
+class CsvError extends Error {
+  constructor(message) {
+    super(message);
+    this.name = 'CsvError';
+  }
+}
 
-  for (let i = 0; i < line.length; i++) {
-    const char = line[i];
+/**
+ * Parses CSV text into rows of field strings (RFC 4180): quoted fields keep
+ * their commas, doubled quotes and line breaks; lines end with \r\n, \n or
+ * \r. A byte-order mark at the start (Excel adds one) is dropped. Rows with
+ * nothing in them are left out.
+ */
+function parseCsv(text) {
+  const s = String(text || '').replace(/^\ufeff/, '');
+  const rows = [];
+  let row = [];
+  let field = '';
+  let inQuotes = false;
+  const endRow = () => {
+    row.push(field);
+    if (row.some((f) => f.trim() !== '')) rows.push(row);
+    row = [];
+    field = '';
+  };
+  for (let i = 0; i < s.length; i++) {
+    const char = s[i];
     if (inQuotes) {
       if (char === '"') {
-        if (line[i + 1] === '"') {
-          current += '"';
-          i++; // skip the escaped quote
-        } else {
-          inQuotes = false;
-        }
+        if (s[i + 1] === '"') { field += '"'; i++; } else inQuotes = false;
       } else {
-        current += char;
+        field += char;
       }
     } else if (char === '"') {
       inQuotes = true;
     } else if (char === ',') {
-      fields.push(current);
-      current = '';
+      row.push(field);
+      field = '';
+    } else if (char === '\r' || char === '\n') {
+      if (char === '\r' && s[i + 1] === '\n') i++;
+      endRow();
     } else {
-      current += char;
+      field += char;
     }
   }
-  fields.push(current);
-  return fields;
+  if (field !== '' || row.length) endRow();
+  return rows;
 }
 
+/** One CSV line's fields (parseCsv for a single line). */
+function parseCsvLine(line) {
+  return parseCsv(line)[0] || [''];
+}
+
+const NOT_OUR_FORMAT = `This file isn’t in a format My Books can import. Its first line must name the columns, including title: ${CSV_COLUMNS.join(', ')}. A file from another app needs its columns renamed to these first. Settings › CSV format and example shows how, with an example file.`;
+
 /**
- * Parses a full CSV string (header + rows) into an array of book-shaped
- * objects, following the column rules at the top of this file. Unknown or
- * missing columns are tolerated.
+ * Converts CSV text into book objects. The first row names the columns, in
+ * any order and any case; title is required. Rows with neither a title nor
+ * an author are skipped. Throws a CsvError when the file has no title
+ * column or no books.
  */
 function csvToBooks(csvText) {
-  const lines = csvText.split(/\r\n|\n|\r/).filter((line) => line.trim() !== '');
-  if (lines.length === 0) return [];
-
-  const header = parseCsvLine(lines[0]).map((h) => h.trim());
+  const rows = parseCsv(csvText);
+  if (rows.length === 0) throw new CsvError('This file is empty: it has no books to import.');
+  const known = new Map(CSV_COLUMNS.map((c) => [c.toLowerCase(), c]));
+  const header = rows[0].map((h) => known.get(h.trim().toLowerCase()) || h.trim());
+  if (!header.includes('title')) throw new CsvError(NOT_OUR_FORMAT);
   const books = [];
 
-  for (let i = 1; i < lines.length; i++) {
-    const values = parseCsvLine(lines[i]);
+  for (let i = 1; i < rows.length; i++) {
+    const values = rows[i];
     const record = {};
     header.forEach((col, idx) => {
       record[col] = values[idx] !== undefined ? values[idx] : '';
     });
+    if (!String(record.title || '').trim() && !String(record.author || '').trim()) continue;
 
     books.push({
       title: record.title || '',
@@ -92,11 +117,12 @@ function csvToBooks(csvText) {
       finished: csvRecords.isValidDate(String(record.finished || '').trim()) ? record.finished.trim() : '',
     });
   }
+  if (books.length === 0) throw new CsvError('This file has column names but no books under them.');
 
   return books;
 }
 
-const csvExports = { CSV_COLUMNS, parseCsvLine, csvToBooks };
+const csvExports = { CSV_COLUMNS, CsvError, parseCsv, parseCsvLine, csvToBooks };
 
 if (typeof module !== 'undefined' && module.exports) {
   module.exports = csvExports;
