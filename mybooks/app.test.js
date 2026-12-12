@@ -344,6 +344,11 @@ await test('pages carry a Content Security Policy and load nothing inline or fro
   // The service worker keeps exactly what the page loads, under the same version.
   const sw = require('./sw.js');
   assert.strictEqual(sw.VERSION, appJs.match(/APP_VERSION = '([^']+)'/)[1], 'sw.js VERSION matches APP_VERSION');
+  // Every website page's footer shows the current version, as My Tasks' does.
+  for (const [name, html] of [['landing', landing]].concat(sitePages)) {
+    const shown = (html.match(/<a class="version" href="\/#new"[^>]*>v<span class="site-version-number">([\d.]+)<\/span><\/a>/) || [])[1];
+    assert.strictEqual('v' + shown, appJs.match(/APP_VERSION = '([^']+)'/)[1], name + ': the footer shows the current APP_VERSION');
+  }
   const pageFiles = Array.from((HTML + readerHtml).matchAll(/\s(?:src|href)="((?:js\/|style\.css|manifest|icons\/)[^"]*)"/g), (m) => m[1]);
   assert.ok(sw.appFiles(sw.VERSION).includes('reader'), 'sw.js keeps the reader page');
   const readerJs = fs.readFileSync(path.join(APP_DIR, 'js', 'reader.js'), 'utf8');
