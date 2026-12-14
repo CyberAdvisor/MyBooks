@@ -341,6 +341,19 @@ await test('pages carry a Content Security Policy and load nothing inline or fro
   assert.strictEqual(versions.size, 1, 'every ?v= is the same version');
   assert.strictEqual(Array.from(versions)[0], '?v=' + appJs.match(/APP_VERSION = 'v([\d.]+)'/)[1], '?v= matches APP_VERSION');
 
+  // Questions and ideas go to r/mybooksfyi, as My Shows' go to r/myshows: from Settings, every website footer and the README.
+  const COMMUNITY = 'https://www.reddit.com/r/mybooksfyi/';
+  const community = new JSDOM(HTML).window.document.querySelector(`a.settings-row[href="${COMMUNITY}"]`);
+  assert.ok(community, 'Settings links to r/mybooksfyi');
+  assert.strictEqual([community.querySelector('.settings-label').textContent, community.querySelector('.settings-value').textContent].join(' · '), 'Questions and ideas · r/mybooksfyi', 'Settings: the row reads Questions and ideas, r/mybooksfyi');
+  assert.strictEqual(community.getAttribute('target'), '_blank', 'Settings: r/mybooksfyi opens in a new tab');
+  assert.strictEqual(community.getAttribute('rel'), 'noopener', 'Settings: r/mybooksfyi opens with noopener');
+  for (const [name, html] of [['landing', landing]].concat(sitePages)) {
+    const help = (html.match(/<h2>Help<\/h2>([\s\S]*?)<\/div>/) || [])[1] || '';
+    assert.ok(help.includes(`<a href="${COMMUNITY}">r/mybooksfyi on Reddit</a>`), name + ': the footer\'s Help links to r/mybooksfyi');
+  }
+  assert.ok(readme.includes(`[r/mybooksfyi](${COMMUNITY})`), 'README links to r/mybooksfyi');
+
   // The service worker keeps exactly what the page loads, under the same version.
   const sw = require('./sw.js');
   assert.strictEqual(sw.VERSION, appJs.match(/APP_VERSION = '([^']+)'/)[1], 'sw.js VERSION matches APP_VERSION');

@@ -1,5 +1,8 @@
 # Changelog
 
+## 2.3.0
+- **Questions and ideas** now have a home: [r/mybooksfyi](https://www.reddit.com/r/mybooksfyi/) on Reddit. It's linked from Settings › About, the website's footer, the Guide's Troubleshooting section and Risks and limitations. Bugs still go to [GitHub issues](https://github.com/CyberAdvisor/MyBooks/issues).
+
 ## 2.2.2
 - **Sync:** your place in a book no longer goes back. If you turned a page on a device that hadn't caught up yet, its earlier place could win and take your other devices back with it. Now the furthest place you've read wins. Once you reach the end of a book, the most recent place wins instead, so starting it over carries to your other devices.
 

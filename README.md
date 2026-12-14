@@ -99,6 +99,11 @@ Serve the folder from any static host over https (a page opened as a `file://` f
 
 Python 3.7 or later, no packages needed.
 
+## Questions, ideas and bugs
+
+- Questions, tips and ideas: [r/mybooksfyi](https://www.reddit.com/r/mybooksfyi/) on Reddit.
+- Bugs: [GitHub Issues](https://github.com/CyberAdvisor/MyBooks/issues).
+
 ## License
 
 MIT, see `LICENSE`. foliate-js and GoatCounter's script keep their own licences (MIT and ISC; see PINNED.md in each folder).
