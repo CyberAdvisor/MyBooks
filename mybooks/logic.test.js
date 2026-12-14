@@ -591,7 +591,7 @@ testAsync('sync: reading positions travel in the file (version 2); a version 1 f
   assert.strictEqual(refused([position()]), 'opened');
 });
 
-test('sync: mergePositions: the newer place wins, only for the same file; a book without a copy gets one without its file', () => {
+test('sync: mergePositions: the further place wins (the later one at the end of the book), only for the same file; a book without a copy gets one without its file', () => {
   const copies = [
     { bookId: 1, hash: HASH_A, hasFile: true, cfi: 'epubcfi(/6/4!/4/2)', fraction: 0.42, chapter: 'Ch 3', positionAt: T1 },
     { bookId: 4, hash: HASH_A, hasFile: true, cfi: '', fraction: null, chapter: '', positionAt: '' },
@@ -599,10 +599,13 @@ test('sync: mergePositions: the newer place wins, only for the same file; a book
   const merge = (positions) => sync.mergePositions(copies, positionLibrary, positions, NOW);
   assert.deepStrictEqual(merge([position()]), [{
     bookId: 1, name: 'book.epub', size: 1000, hash: HASH_A, cfi: 'epubcfi(/6/8!/4/2)', fraction: 0.5, chapter: 'Ch 4', positionAt: T2,
-  }], 'newer: taken');
-  assert.deepStrictEqual(merge([position({ at: '2026-12-06T09:00:00.000Z' })]), [], 'older: kept');
-  assert.strictEqual(merge([position({ at: T1, cfi: 'epubcfi(/6/9)' })]).length, 1, 'same time: the larger place wins on every device');
-  assert.deepStrictEqual(merge([position({ at: T1, cfi: 'epubcfi(/6/2)' })]), [], 'same time, smaller place: kept');
+  }], 'further and later: taken');
+  assert.strictEqual(merge([position({ at: '2026-12-06T09:00:00.000Z' })]).length, 1, 'further but earlier: taken');
+  assert.deepStrictEqual(merge([position({ fraction: 0.3 })]), [], 'behind, though later (a page turned before sync arrived): kept');
+  assert.strictEqual(merge([position({ fraction: 0.42, at: T1, cfi: 'epubcfi(/6/9)' })]).length, 1, 'same progress and time: the larger place wins on every device');
+  assert.deepStrictEqual(merge([position({ fraction: 0.42, at: T1, cfi: 'epubcfi(/6/2)' })]), [], 'same progress and time, smaller place: kept');
+  assert.strictEqual(merge([position({ fraction: 0.42 })]).length, 1, 'same progress: the later one');
+  assert.strictEqual(merge([position({ fraction: null })]).length, 1, 'no progress: the later one');
   assert.strictEqual(merge([position({ at: '2030-01-01T00:00:00.000Z' })])[0].positionAt, NOW, 'a future time counts as now');
   assert.deepStrictEqual(merge([position({ uid: 'u3' })]), [{
     bookId: 3, name: 'book.epub', size: 1000, hash: HASH_A, cfi: 'epubcfi(/6/8!/4/2)', fraction: 0.5, chapter: 'Ch 4', positionAt: T2,
@@ -610,8 +613,12 @@ test('sync: mergePositions: the newer place wins, only for the same file; a book
   assert.deepStrictEqual(merge([position({ uid: 'u4', hash: HASH_B })]), [], 'the copy here is another file');
   assert.deepStrictEqual(merge([position({ uid: 'u3', hash: HASH_B })]), [], 'the book links another file');
   assert.deepStrictEqual(merge([position({ uid: 'u2' })]), [], 'a deleted book');
-  assert.ok(epubs.newerPosition({ cfi: 'epubcfi(/2)', positionAt: T1 }, null));
-  assert.ok(!epubs.newerPosition({ cfi: '', positionAt: T2 }, { cfi: 'epubcfi(/2)', positionAt: T1 }), 'no place never wins');
+  assert.ok(epubs.positionWins({ cfi: 'epubcfi(/2)', positionAt: T1 }, null));
+  assert.ok(!epubs.positionWins({ cfi: '', positionAt: T2 }, { cfi: 'epubcfi(/2)', positionAt: T1 }), 'no place never wins');
+  const end = { cfi: 'epubcfi(/6/90)', fraction: 0.995, positionAt: T1 };
+  assert.ok(epubs.positionWins({ cfi: 'epubcfi(/6/4)', fraction: 0.02, positionAt: T2 }, end), 'starting over after the end: the later place wins');
+  assert.ok(!epubs.positionWins({ cfi: 'epubcfi(/6/4)', fraction: 0.02, positionAt: T1 }, Object.assign({}, end, { positionAt: T2 })), 'the end, read later, stays');
+  assert.ok(epubs.positionWins(Object.assign({}, end, { positionAt: T2 }), { cfi: 'epubcfi(/6/4)', fraction: 0.5, positionAt: T1 }), 'reaching the end later wins');
 });
 
 test('sync: cleanToken takes the token out of whatever was pasted', () => {

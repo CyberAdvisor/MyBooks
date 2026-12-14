@@ -1,5 +1,8 @@
 # Changelog
 
+## 2.2.2
+- **Sync:** your place in a book no longer goes back. If you turned a page on a device that hadn't caught up yet, its earlier place could win and take your other devices back with it. Now the furthest place you've read wins. Once you reach the end of a book, the most recent place wins instead, so starting it over carries to your other devices.
+
 ## 2.2.1
 - **Reader:** when an EPUB can't be opened, the Aa button (reading settings) no longer shows, since there is no book to set up.
 

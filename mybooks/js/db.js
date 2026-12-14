@@ -400,7 +400,7 @@ async function putPositions(list) {
       store.get(p.bookId).onsuccess = (e) => {
         const copy = e.target.result;
         if (copy && copy.hash !== p.hash) return;
-        if (!epubs.newerPosition(p, copy)) return;
+        if (!epubs.positionWins(p, copy)) return;
         const position = { cfi: p.cfi, fraction: p.fraction, chapter: p.chapter, positionAt: p.positionAt };
         store.put(copy ? Object.assign({}, copy, position)
           : Object.assign({ bookId: p.bookId, bytes: null, name: p.name, size: p.size, hash: p.hash }, position));

@@ -55,14 +55,24 @@ function bookActions(status, where, place) {
   return [];
 }
 
+const BOOK_END = 0.99; // progress from which a place counts as the end of the book
+
 /**
- * Whether a reading position ({ cfi, positionAt }) is newer than the one
- * kept: a later time wins; at the same time the larger CFI, so every device
- * picks the same. A position without a place never wins.
+ * Whether a reading position ({ cfi, fraction, positionAt }) wins over the
+ * one kept: the further place in the book wins, so a page turned on a device
+ * that hadn't synced yet can't take you back. When either place is at the
+ * end of the book, or either has no progress, the later time wins instead,
+ * so starting a book over carries to every device. At the same progress the
+ * later time, then the larger CFI, so every device picks the same. A
+ * position without a place never wins.
  */
-function newerPosition(incoming, current) {
+function positionWins(incoming, current) {
   if (!incoming || !incoming.cfi) return false;
   if (!current || !current.cfi) return true;
+  const fa = incoming.fraction;
+  const fb = current.fraction;
+  const comparable = [fa, fb].every((f) => typeof f === 'number' && Number.isFinite(f) && f < BOOK_END);
+  if (comparable && fa !== fb) return fa > fb;
   const a = Date.parse(incoming.positionAt) || 0;
   const b = Date.parse(current.positionAt) || 0;
   return a > b || (a === b && incoming.cfi > current.cfi);
@@ -404,7 +414,7 @@ function cleanPage(text, type, DOMParserCtor, serializer) {
 }
 
 const epubsExports = {
-  hasFile, epubState, newerPosition, bookActions, percent, progressLabel, footLabel, saveProblemLabel, openFailureText, formatSize, looksLikeEpub, fingerprint, isLinkedFile,
+  hasFile, epubState, positionWins, bookActions, percent, progressLabel, footLabel, saveProblemLabel, openFailureText, formatSize, looksLikeEpub, fingerprint, isLinkedFile,
   languageText, descriptionText, bookDetailsFromEpub, findBookForEpub, matchEpubs, copiesOnDevice,
   READER_CHOICES, FONT_SIZES, READER_DEFAULTS, normalizeReaderSettings, stepFontSize, readerBarColour, readerLayout, readerCss,
   PAGE_TYPES, stripActiveContent, cleanPage,

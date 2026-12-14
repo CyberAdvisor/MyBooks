@@ -2066,7 +2066,7 @@ await test('a second device finds the gist, says what changed, and both end up w
   assert.strictEqual(gh.calls.filter((c) => c.startsWith('PATCH')).length, writes, 'nothing to write once they match');
 });
 
-await test('reading positions travel: a device without the file shows the progress with Find…; the newer place wins, for the same file', async () => {
+await test('reading positions travel: a device without the file shows the progress with Find…; the further place wins, for the same file', async () => {
   const gh = fakeGitHub();
   const a = await device(gh);
   const bytes = new Uint8Array([1, 2, 3, 4]).buffer;
@@ -2093,7 +2093,17 @@ await test('reading positions travel: a device without the file shows the progre
   await syncNow(b);
   await syncNow(a);
   const back = await a.db.getEpub(aId);
-  assert.deepStrictEqual([back.cfi, back.fraction, back.chapter, back.bytes !== null], ['epubcfi(/6/10)', 0.6, 'Chapter 15', true], 'the newer place, file kept');
+  assert.deepStrictEqual([back.cfi, back.fraction, back.chapter, back.bytes !== null], ['epubcfi(/6/10)', 0.6, 'Chapter 15', true], 'the further place, file kept');
+
+  // A reads on; B, not synced since, turns a page later: B's earlier place doesn't take A back.
+  await wait(5);
+  await a.db.saveReadingPosition(aId, { cfi: 'epubcfi(/6/20)', fraction: 0.8, chapter: 'Chapter 20' });
+  await syncNow(a);
+  await wait(5);
+  await b.db.saveReadingPosition(bId, { cfi: 'epubcfi(/6/11)', fraction: 0.61, chapter: 'Chapter 15' });
+  await syncNow(b);
+  await syncNow(a);
+  assert.deepStrictEqual([(await a.db.getEpub(aId)).cfi, (await b.db.getEpub(bId)).cfi], ['epubcfi(/6/20)', 'epubcfi(/6/20)'], 'the further place on both');
 
   const writes = gh.calls.filter((c) => c.startsWith('PATCH')).length;
   await syncNow(a);

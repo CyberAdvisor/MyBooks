@@ -124,8 +124,9 @@ function positionsOf(copies, allRecords) {
 
 /**
  * The positions from the file that move this device's: for each, the
- * newer one wins (epubs.newerPosition), only for the book's linked file and
- * a copy of that same file; a time in the future counts as now. A book with
+ * further one wins (epubs.positionWins; at the end of the book, the later
+ * one), only for the book's linked file and a copy of that same file; a time
+ * in the future counts as now. A book with
  * no copy here gets a record without the file (name and size from its
  * link), so its Book page shows the progress with Find…. Returns
  * [{ bookId, name, size, hash, cfi, fraction, chapter, positionAt }] for
@@ -143,7 +144,7 @@ function mergePositions(copies, allRecords, positions, nowIso) {
     if (copy && copy.hash !== p.hash) return;
     const at = Math.min(Date.parse(p.at), nowMs);
     const incoming = { cfi: p.cfi, fraction: p.fraction, chapter: p.chapter, positionAt: new Date(at).toISOString() };
-    if (!syncEpubs.newerPosition(incoming, copy)) return;
+    if (!syncEpubs.positionWins(incoming, copy)) return;
     out.push(Object.assign({ bookId: book.id, name: book.epubName, size: book.epubSize, hash: p.hash }, incoming));
   });
   return out;

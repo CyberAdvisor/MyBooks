@@ -10,9 +10,10 @@
  * With sync on, the reader syncs too (syncrun.js): as it opens, 5 seconds
  * after the last page turn, and when the page is hidden. A position is
  * saved only once you have turned a page (not when the page merely settles
- * as the book opens), so opening a book on one device can't win over a
- * newer place read on another; a newer position that arrives before you
- * turn a page takes the reader there. Sync
+ * as the book opens), and sync keeps the further place (epubs.positionWins),
+ * so neither opening a book nor turning a page on a device that hadn't synced
+ * yet takes you back; a further position that arrives before you turn a page
+ * takes the reader there. Sync
  * problems stay in the console here: the Library shows them when it opens.
  *
  * A module, loaded after the classic scripts it uses: logic, records,
@@ -128,7 +129,7 @@ function queuePositionSave(position) {
 
 /**
  * One sync (syncrun.js), if sync is on here and the device is online. When
- * it brings a newer position for this book and you haven't moved yet, the
+ * it brings a further position for this book and you haven't moved yet, the
  * reader goes there.
  */
 async function syncNow() {
