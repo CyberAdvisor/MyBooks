@@ -9,6 +9,7 @@ Use it at **<https://mybooks.fyi/mybooks/>**. The [Guide](https://mybooks.fyi/gu
 <p>
   <img src="images/library.jpg" alt="The MyBooks Library, with books grouped by status" width="260">
   <img src="images/book-page.jpg" alt="A book's page in MyBooks, with its cover, status and details" width="260">
+  <img src="images/reader.jpg" alt="Reading a book in MyBooks: the start of its Introduction, in the dark theme" width="260">
 </p>
 
 This repo holds the website (the landing page, Guide, Privacy, Security, and Risks and limitations) and the app itself in `mybooks/`.
