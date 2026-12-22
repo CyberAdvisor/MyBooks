@@ -1,5 +1,8 @@
 # Changelog
 
+## 2.4.1
+- **Read books** show the date you finished them, on its own line under the source, so the order of the Read section is easy to follow. Only books in the Read section show it.
+
 ## 2.4.0
 - **Read books** are now sorted by the date you finished them, latest first. Books with no Finished date go to the bottom. Books finished on the same day are sorted by rating, then title. The other statuses are sorted as before: by rating, then title.
 

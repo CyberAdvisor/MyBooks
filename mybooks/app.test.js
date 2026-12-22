@@ -884,6 +884,28 @@ await test('rows: the EPUB tag is filled when the file is here, outlined when li
   assert.strictEqual(tag(away), 'epub-tag here|EPUB');
 });
 
+await test('rows: a Read book in the Read section shows its Finished date on a line of its own; nowhere else', async () => {
+  const window = await createApp();
+  const d = window.document;
+  const add = (title, status, finished) => window.db.addBook(Object.assign(window.db.emptyBook(), { title, author: 'Jane Austen', status, finished }));
+  const dated = await add('Emma', 'Read', '2026-11-20');
+  const undated = await add('Persuasion', 'Read', '');
+  const reading = await add('Sanditon', 'Reading', '2024-01-05');
+  await window.renderListView();
+  const date = (id) => { const x = d.querySelector(`#listContent .row[data-book-id="${id}"] .row-finished`); return x && x.textContent; };
+  const shown = new Date(2026, 10, 20).toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' });
+  assert.strictEqual(date(dated), shown);
+  assert.strictEqual(d.querySelector(`.row[data-book-id="${dated}"] .row-finished`).classList.contains('row-meta'), true);
+  assert.strictEqual(date(undated), null);
+  assert.strictEqual(date(reading), null, 'a date left on a book no longer Read is not shown');
+  d.querySelector('#librarySegmented .segment[data-mode="authors"]').click();
+  await wait();
+  d.querySelector('#listContent .row[data-index-value="Jane Austen"]').click();
+  await wait();
+  assert.strictEqual(d.querySelectorAll('#listContent .row').length, 3);
+  assert.strictEqual(date(dated), null, 'an author\'s list mixes statuses, so no dates');
+});
+
 await test('linked but not on this device: Find… with the linked file brings it back; another file asks first', async () => {
   const window = await createApp();
   const d = window.document;

@@ -21,7 +21,7 @@ if (logic.isFramed(window)) {
 
 // App version, shown in the bottom bar and in Settings › About. Bump it,
 // every ?v= in index.html and CHANGELOG.md together on every release.
-const APP_VERSION = 'v2.4.0';
+const APP_VERSION = 'v2.4.1';
 
 // The announcement shown at the top of the Library until dismissed. Give a
 // new announcement a new id so it shows again for people who dismissed the
@@ -252,7 +252,7 @@ function renderStatusMode(books) {
       el('span', { class: 'count', text: String(group.length) }),
     ]));
     nodes.push(el('div', { class: 'section-body' + (isCollapsed ? ' collapsed' : '') },
-      group.length ? [el('div', { class: 'card' }, group.map(buildBookRow))] : []));
+      group.length ? [el('div', { class: 'card' }, group.map((b) => buildBookRow(b, { showFinished: status === 'Read' })))] : []));
   });
   fill($('listContent'), nodes);
 }
@@ -305,7 +305,7 @@ const DRILLDOWN_PARENT_MODE = {
 function renderDrilldownMode(books) {
   const list = DRILLDOWN_LOOKUPS[state.drilldownType](books, state.drilldownValue);
   fill($('listContent'), list.length
-    ? [el('div', { class: 'section-label', text: plural(list.length, 'book') }), el('div', { class: 'card' }, list.map(buildBookRow))]
+    ? [el('div', { class: 'section-label', text: plural(list.length, 'book') }), el('div', { class: 'card' }, list.map((b) => buildBookRow(b)))]
     : [el('div', { class: 'empty-state', text: 'No books here.' })]);
 }
 
@@ -338,9 +338,10 @@ const EPUB_TAG_TITLE = { here: 'EPUB on this device', away: 'EPUB linked, not on
  * A book's Library row: cover, title, author, then series and source lines
  * only when set (the source line also carries the EPUB tag: filled when the
  * file is here, outlined when it is linked but not here), its stars, its
- * status action, and a chevron.
+ * status action, and a chevron. With `showFinished` (the Read section only),
+ * a Read book's Finished date follows on a line of its own.
  */
-function buildBookRow(book) {
+function buildBookRow(book, { showFinished = false } = {}) {
   const cover = el('div', { class: 'cover' });
   setCoverImage(cover, book.coverUrl);
   const where = epubs.epubState(book, state.epubIndex.get(book.id));
@@ -355,6 +356,7 @@ function buildBookRow(book) {
         book.source ? el('span', { class: 'row-source', text: book.source }) : null,
         where !== 'none' ? el('span', { class: `epub-tag ${where}`, text: 'EPUB', title: EPUB_TAG_TITLE[where] }) : null,
       ]) : null,
+      showFinished && book.status === 'Read' && book.finished ? el('div', { class: 'row-meta row-finished', text: formatDate(book.finished) }) : null,
     ]),
     book.rating ? starsElement(book.rating) : null,
     action ? el('button', {
