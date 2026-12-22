@@ -1,5 +1,8 @@
 # Changelog
 
+## 2.4.0
+- **Read books** are now sorted by the date you finished them, latest first. Books with no Finished date go to the bottom. Books finished on the same day are sorted by rating, then title. The other statuses are sorted as before: by rating, then title.
+
 ## 2.3.0
 - **Questions and ideas** now have a home: [r/mybooksfyi](https://www.reddit.com/r/mybooksfyi/) on Reddit. It's linked from Settings › About, the website's footer, the Guide's Troubleshooting section and Risks and limitations. Bugs still go to [GitHub issues](https://github.com/CyberAdvisor/MyBooks/issues).
 

@@ -100,6 +100,21 @@ test('groupBooksByStatus: includes every status even with zero books, sorted by 
   assert.strictEqual(grouped.find((g) => g.status === 'Wanted').books.length, 0);
 });
 
+test('groupBooksByStatus: Read is sorted by Finished, latest first, ties by rating then title, no date last', () => {
+  const books = [
+    { title: 'Undated High', status: 'Read', rating: 5, finished: '' },
+    { title: 'Old', status: 'Read', rating: 5, finished: '2024-03-01' },
+    { title: 'Newest', status: 'Read', rating: 1, finished: '2026-12-01' },
+    { title: 'Same Day B', status: 'Read', rating: 4, finished: '2025-06-10' },
+    { title: 'Same Day A', status: 'Read', rating: 4, finished: '2025-06-10' },
+    { title: 'Same Day Top', status: 'Read', rating: 5, finished: '2025-06-10' },
+    { title: 'Undated Low', status: 'Read', rating: null },
+  ];
+  const read = logic.groupBooksByStatus(books).find((g) => g.status === 'Read');
+  assert.deepStrictEqual(read.books.map((b) => b.title),
+    ['Newest', 'Same Day Top', 'Same Day A', 'Same Day B', 'Old', 'Undated High', 'Undated Low']);
+});
+
 test('groupBooksByStatus: an unrecognized status falls back to "Unread"', () => {
   const grouped = logic.groupBooksByStatus([{ title: 'X', status: 'Not A Real Status' }]);
   assert.strictEqual(grouped.find((g) => g.status === 'Unread').books.length, 1);

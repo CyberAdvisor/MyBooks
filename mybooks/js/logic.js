@@ -77,8 +77,10 @@ function filterBooks(books, query, epubWhere) {
 /**
  * Groups books by Status into the fixed display order, each group's books
  * sorted by rating descending (unrated books last), then by title
- * alphabetically within the same rating. Statuses with zero books are
- * still included (as empty arrays) so the UI can render a "0" count section.
+ * alphabetically within the same rating. Read is sorted first by Finished
+ * (YYYY-MM-DD), latest first, with books that have no date last. Statuses
+ * with zero books are still included (as empty arrays) so the UI can render
+ * a "0" count section.
  */
 function groupBooksByStatus(books) {
   const groups = {};
@@ -91,6 +93,11 @@ function groupBooksByStatus(books) {
 
   STATUS_ORDER.forEach((status) => {
     groups[status].sort((a, b) => {
+      if (status === 'Read') {
+        const af = a.finished || '';
+        const bf = b.finished || '';
+        if (af !== bf) return af < bf ? 1 : -1; // '' sorts below every date
+      }
       const ar = a.rating || 0;
       const br = b.rating || 0;
       if (ar !== br) return br - ar;
