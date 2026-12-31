@@ -64,20 +64,46 @@ test('a cover shown once still shows with no connection', async ({ page, context
   await context.setOffline(false);
 });
 
-test('a book kept on this device opens in the reader with no connection', async ({ page, context }) => {
+async function cacheReaderBook(page) {
   const { buildEpub } = require('./epub-fixture');
   await openWithWorker(page);
-  const id = await page.evaluate(async (b64) => {
+  return page.evaluate(async (b64) => {
     const bytes = Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
     const bookId = await window.db.addBook(Object.assign(window.db.emptyBook(), { title: 'A Test Book', author: 'Claude Test', status: 'Reading' }));
     await window.db.attachEpub(bookId, new Uint8Array(bytes).buffer, { name: 'a-test-book.epub', size: bytes.length, hash: 'a'.repeat(64) });
     return bookId;
   }, buildEpub().toString('base64'));
+}
+
+test('a book kept on this device opens in the reader with no connection', async ({ page, context }) => {
+  const id = await cacheReaderBook(page);
   await context.setOffline(true);
   await page.goto(`/mybooks/reader?book=${id}`);
   await expect(page.locator('#readerFoot')).toHaveText(/^Chapter 1 · \d+%$/);
   await context.setOffline(false);
 });
+
+for (const delay of [0, 150]) {
+  test(`offline page turn survives reload after ${delay} ms`, async ({ page, context }) => {
+    const id = await cacheReaderBook(page);
+    await context.setOffline(true);
+    await page.goto(`/mybooks/reader?book=${id}`);
+    await expect(page.locator('#readerFoot')).toContainText('%');
+    const initial = await page.evaluate(() => window.readerView.lastLocation.cfi);
+    await page.keyboard.press('ArrowRight');
+    // Reload on the visible turn, without waiting for a database write.
+    const moved = await page.waitForFunction(previous => {
+      const current = window.readerView.lastLocation.cfi;
+      return current !== previous && current;
+    }, initial);
+    const expected = await moved.jsonValue();
+    if (delay) await page.waitForTimeout(delay);
+    await page.reload();
+    await expect(page.locator('#readerFoot')).toContainText('%');
+    expect(await page.evaluate(() => window.readerView.lastLocation.cfi)).toBe(expected);
+    expect(await page.evaluate(async key => (await window.db.getEpubMetadata(key)).cfi, id)).toBe(expected);
+  });
+}
 
 test('a new version waits for Restart, then takes over', async ({ page }) => {
   await openWithWorker(page);

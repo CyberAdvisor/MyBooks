@@ -228,7 +228,12 @@ test('reading positions travel: the reader syncs after page turns, and opens at 
       return original(fn, ms, ...args);
     };
   });
+  // Opening the reader runs its own sync. Its snapshot can include an
+  // immediate local save, so measure the minute timer after it finishes.
+  const lastSync = () => a.page.evaluate(async () => (await window.db.getSyncSettings()).lastSynced);
+  const previous = await lastSync();
   await openReader(a.page, aId);
+  await expect.poll(lastSync).not.toBe(previous);
   const before = writes(gh);
   const opened = await place(a.page);
   await a.page.keyboard.press('ArrowRight');

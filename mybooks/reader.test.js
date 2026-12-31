@@ -45,6 +45,8 @@ function fixture() {
     ctx.onRendererRelocate(reason);
   }
   async function tick(ms) {
+    // Let immediate database promises settle before advancing the fake clock.
+    await settle();
     const end = now + ms;
     for (;;) {
       const due = [...timers.entries()].filter(([, t]) => t.at <= end).sort((a, b) => a[1].at - b[1].at)[0];
@@ -63,6 +65,36 @@ function fixture() {
   }
   return { reader, ctx, saves, syncs, move, tick, fire };
 }
+
+test('a turn starts saving immediately without waiting for a timer or departure', async () => {
+  const { move, saves, syncs, reader } = fixture();
+  move('page two');
+  assert.deepEqual(saves, ['page two']);
+  await settle();
+  assert.equal(reader.pending, null);
+  assert.deepEqual(syncs, []);
+});
+
+test('rapid turns during a slow write save the latest place next without overlapping writes', async () => {
+  const { ctx, reader, move, saves, syncs } = fixture();
+  const save = ctx.db.saveReadingPosition;
+  let finish;
+  ctx.db.saveReadingPosition = async (...args) => {
+    await save(...args);
+    await new Promise(resolve => { finish = resolve; });
+  };
+  move('one');
+  move('two');
+  move('three');
+  await settle();
+  assert.deepEqual(saves, ['one']);
+  ctx.db.saveReadingPosition = save;
+  finish();
+  await settle();
+  assert.deepEqual(saves, ['one', 'three']);
+  assert.equal(reader.pending, null);
+  assert.deepEqual(syncs, []);
+});
 
 test('continuous reading flushes the latest saved place once a minute, never while idle', async () => {
   const { saves, syncs, move, tick } = fixture();
@@ -93,11 +125,11 @@ test('opening, layout, duplicate and synced relocations do not create changes, c
   move('reflow', 'anchor');
   move('reflow', 'snap');
   await tick(60000);
-  assert.deepEqual(saves, ['new chapter']);
+  assert.deepEqual(saves, ['new page', 'new chapter']);
   assert.deepEqual(syncs, [60000]);
 });
 
-test('hidden then pagehide saves immediately and publishes once, even before local debounce', async () => {
+test('hidden then pagehide publishes once without duplicating the local save', async () => {
   const { ctx, saves, syncs, move, tick, fire } = fixture();
   move('next');
   await tick(20);

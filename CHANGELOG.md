@@ -1,5 +1,8 @@
 # Changelog
 
+## 2.5.1
+- **Reading progress** starts saving on this device as soon as you turn a page, reducing the risk of losing your place on a quick reload. The sync schedule stays the same.
+
 ## 2.5.0
 - **Contact support** in Settings prepares a question, problem or suggestion in your own mail app. You review and send the draft.
 - **Reading progress** saves on this device as you read. With sync on, the reader sends a changed position at most once a minute during reading and tries again when you leave. Temporary failures are retried.

@@ -23,7 +23,6 @@
 import { makeBook } from './foliate/view.js';
 
 const SETTINGS_KEY = 'mybooks_reader_settings';
-const SAVE_DELAY_MS = 600; // a position is saved this long after the last page turn
 const SYNC_DELAY_MS = 60000; // fixed window from the first change
 // Why the renderer moved, when it was you: a page turn (keys, taps), a swipe
 // or scrolling. The final location after crossing a chapter boundary is
@@ -37,7 +36,7 @@ const reader = {
   book: null,
   view: null,
   settings: null,
-  saveTimer: null,
+  saveRetryTimer: null,
   saving: null,
   savingPosition: null,
   lastPlace: '',
@@ -105,7 +104,7 @@ function changeSetting(key, value) {
 
 /** Saves the position waiting to be saved, now. */
 async function savePending() {
-  clearTimeout(reader.saveTimer);
+  clearTimeout(reader.saveRetryTimer);
   if (reader.saving) {
     const waiting = reader.savingPosition;
     await reader.saving;
@@ -122,8 +121,8 @@ async function savePending() {
     console.error('Saving the position failed:', e);
     reader.saveProblem = epubs.saveProblemLabel(e);
     if (reader.pending === position) {
-      clearTimeout(reader.saveTimer);
-      reader.saveTimer = setTimeout(savePending, SYNC_DELAY_MS);
+      clearTimeout(reader.saveRetryTimer);
+      reader.saveRetryTimer = setTimeout(savePending, SYNC_DELAY_MS);
     }
   }).finally(() => {
     reader.saving = null;
@@ -151,8 +150,9 @@ function scheduleSync() {
 function queuePositionSave(position) {
   reader.pending = position;
   reader.revision++;
-  clearTimeout(reader.saveTimer);
-  reader.saveTimer = setTimeout(savePending, SAVE_DELAY_MS);
+  // Start the local write on the turn. A reload can end the page before a
+  // delayed write or a pagehide handler can finish. Only sync is batched.
+  savePending();
   scheduleSync(); // later turns never move the deadline
 }
 
