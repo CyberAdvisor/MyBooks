@@ -38,6 +38,33 @@ function testAsync(label, fn) {
     (e) => { fail++; console.log('FAIL -', label); console.log('      ', e.message); });
 }
 
+testAsync('EPUB preflight accepts the reader fixture and rejects excessive or invalid declared sizes', async () => {
+  const { buildEpub } = require('../e2e/epub-fixture');
+  await epubs.checkArchive(new Blob([buildEpub()]));
+  await assert.rejects(epubs.checkEntriesSize([{ uncompressedSize: -1 }]), /Invalid EPUB/);
+  await assert.rejects(epubs.checkEntriesSize([{ uncompressedSize: 129 * 1024 ** 2 }]), /too large/);
+  await assert.rejects(epubs.checkEntriesSize(Array(9).fill({ uncompressedSize: 128 * 1024 ** 2 })), /too large/);
+  await assert.rejects(epubs.checkEntriesSize(Array(20001).fill({ uncompressedSize: 1 })), /too large/);
+});
+
+test('support builds a draft with an allowlist of diagnostics and no user library data', () => {
+  const support = require('./js/support');
+  const info = { version: 'v2.5.0', online: true, syncStatus: 'On', token: 'secret_token', title: 'Private Book', log: 'raw error' };
+  const fields = { name: 'Alex', email: 'alex@example.com', type: 'Problem', details: 'Line 1 & ? #\nLine 2 😁' };
+  for (const type of ['Question', 'Problem', 'Suggestion']) {
+    const url = new URL(support.prepare({ ...fields, type }, info).url);
+    assert.strictEqual(url.pathname, 'cyberadvisor@icloud.com');
+    assert.strictEqual(url.searchParams.get('subject'), 'My Books ' + type);
+    const body = url.searchParams.get('body');
+    assert.ok(body.includes('Line 1 & ? #\r\nLine 2 😁'));
+    assert.match(body, /My Books v2.5.0/);
+    assert.doesNotMatch(body, /secret_token|Private Book|raw error/);
+  }
+  assert.strictEqual(support.prepare({ ...fields, type: 'Other' }, info).field, 'Type');
+  assert.strictEqual(support.prepare({ ...fields, details: 'a'.repeat(2001) }, info).field, 'Details');
+  assert.ok(support.prepare({ ...fields, details: 'a'.repeat(2000) }, info).url);
+});
+
 // ---------- logic.js ----------
 
 test('filterBooks: empty query returns everything unchanged', () => {
@@ -247,12 +274,10 @@ test('csvToBooks: a synopsis with HTML comes in as plain text', () => {
   assert.strictEqual(books[0].synopsis, 'It’s bold. Next');
 });
 
-test('isLargeCover: only embedded images over the size covers are kept at now', () => {
-  assert.strictEqual(logic.isLargeCover('data:image/jpeg;base64,' + 'a'.repeat(logic.LARGE_COVER_CHARS)), true);
-  assert.strictEqual(logic.isLargeCover('data:image/jpeg;base64,' + 'a'.repeat(1000)), false);
-  assert.strictEqual(logic.isLargeCover('https://covers.openlibrary.org/b/id/1-L.jpg'), false);
-  assert.strictEqual(logic.isLargeCover(''), false);
-  assert.ok(logic.COVER_MAX_EDGE <= 400 && logic.COVER_QUALITY <= 0.75, 'new covers are small');
+test('sw: evict only the oldest linked covers above the cache limit', () => {
+  const keys = Array.from({ length: 502 }, (_, index) => index);
+  assert.deepStrictEqual(sw.excessCovers(keys), [0, 1]);
+  assert.deepStrictEqual(sw.excessCovers(keys.slice(2)), []);
 });
 
 // ---------- csv.js ----------

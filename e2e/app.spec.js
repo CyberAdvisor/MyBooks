@@ -105,6 +105,7 @@ test('a version-1 library upgrades: backup offered once, statuses mapped, books 
   await page.getByRole('button', { name: 'Back Up Now' }).click();
   expect((await download).suggestedFilename()).toMatch(/^mybooks-backup-\d{4}-\d{2}-\d{2}\.json$/);
 
+  await page.getByRole('button', { name: 'Continue Upgrade' }).click();
   await expect(page.locator('.section-header[data-status="Next Up"] .count')).toHaveText('1');
   await expect(page.locator('.section-header[data-status="Unread"] .count')).toHaveText('2');
   await expect(page.locator('#listContent')).toContainText('Sapiens');
@@ -112,6 +113,40 @@ test('a version-1 library upgrades: backup offered once, statuses mapped, books 
 
   await page.reload();
   await expect(page.locator('#listContent')).toContainText('Dune');
+  await expect(page.locator('#sheet')).toBeHidden();
+  expect(problems).toEqual([]);
+});
+
+test('version 2 EPUB files move to a separate store with their positions preserved', async ({ page }) => {
+  const problems = await watchProblems(page);
+  await page.goto('/');
+  await page.evaluate(() => new Promise((resolve, reject) => {
+    const req = indexedDB.open('book_library', 2);
+    req.onupgradeneeded = () => {
+      const books = req.result.createObjectStore('books', { keyPath: 'id', autoIncrement: true });
+      const copies = req.result.createObjectStore('epubs', { keyPath: 'bookId' });
+      const hash = 'b'.repeat(64);
+      const stamp = '2026-01-01T00:00:00.000Z';
+      books.add({ id: 1, uid: 'volume-1', title: 'Volume One', author: 'Test', status: 'Reading', modifiedAt: stamp,
+        epubHash: hash, epubName: 'book.epub', epubSize: 3, coverUrl: '' });
+      copies.add({ bookId: 1, bytes: new Uint8Array([1, 2, 3]).buffer, name: 'book.epub', size: 3, hash,
+        cfi: 'epubcfi(/6/4)', fraction: 0.42, chapter: 'Chapter 1', positionAt: stamp });
+    };
+    req.onsuccess = () => { req.result.close(); resolve(); };
+    req.onerror = () => reject(req.error);
+  }));
+  await page.goto('/mybooks/');
+  await expect(page.locator('#sheetTitle')).toHaveText('Back up your library first');
+  await page.getByRole('button', { name: 'Continue Without a Backup' }).click();
+  await expect(page.locator('#listContent')).toContainText('Volume One');
+  const result = await page.evaluate(async () => {
+    const { copies } = await window.db.snapshot();
+    const copy = await window.db.getEpub(1);
+    return [copies[0].hasFile, 'bytes' in copies[0], copies[0].fraction, Array.from(new Uint8Array(copy.bytes))];
+  });
+  expect(result).toEqual([true, false, 0.42, [1, 2, 3]]);
+  await page.reload();
+  await expect(page.locator('#listContent')).toContainText('Volume One');
   await expect(page.locator('#sheet')).toBeHidden();
   expect(problems).toEqual([]);
 });

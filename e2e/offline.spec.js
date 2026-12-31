@@ -171,3 +171,20 @@ test('the manifest and its icons are served', async ({ request }) => {
     expect(icon.headers()['content-type']).toBe('image/png');
   }
 });
+
+test('support opens offline on a narrow screen and keeps a draft without invoking Mail', async ({ page, context }) => {
+  await page.setViewportSize({ width: 320, height: 640 });
+  await openWithWorker(page);
+  await context.setOffline(true);
+  await page.reload();
+  await page.locator('#navSettings').click();
+  await page.locator('#supportOpen').click();
+  await page.locator('#supportCreate').click();
+  await expect(page.locator('#supportName')).toBeFocused();
+  await page.locator('#supportDetails').fill('How can I make the text larger?');
+  await page.locator('#supportBack').click();
+  await page.locator('#supportOpen').click();
+  await expect(page.locator('#supportDetails')).toHaveValue('How can I make the text larger?');
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+  await context.setOffline(false);
+});

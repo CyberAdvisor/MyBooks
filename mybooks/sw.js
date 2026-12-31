@@ -4,7 +4,7 @@
  * without a connection, and keeps each cover image once it has been shown.
  *
  * - The app's files live in a cache named after the version
- *   (`mybooks-v2.4.1`); a new version fills its own cache, then waits until
+ *   (`mybooks-v2.5.0`); a new version fills its own cache, then waits until
  *   the app says "go" (Restart on the update bar). It never takes over by
  *   itself. Older version caches are deleted when it takes over.
  * - Covers (images from other https sites) live in `mybooks-covers`, which
@@ -26,10 +26,10 @@
  * The rules below are plain functions, exported for the Node tests.
  */
 
-const VERSION = 'v2.4.1';
+const VERSION = 'v2.5.0';
 const CACHE_PREFIX = 'mybooks-';
 const COVERS_CACHE = CACHE_PREFIX + 'covers';
-const SCRIPTS = ['logic', 'records', 'epubs', 'db', 'api', 'csv', 'rating', 'epubfile', 'sync', 'gist', 'syncrun', 'app', 'readertheme', 'reader', 'counting', 'goatcounter/count'];
+const SCRIPTS = ['logic', 'records', 'epubs', 'db', 'api', 'csv', 'rating', 'epubfile', 'sync', 'gist', 'syncrun', 'support', 'app', 'readertheme', 'reader', 'counting', 'goatcounter/count'];
 // The pinned foliate-js files the reader imports (js/foliate/PINNED.md);
 // they are asked for without ?v=, as the modules import each other.
 const FOLIATE = ['view', 'epub', 'epubcfi', 'paginator', 'fixed-layout', 'progress', 'overlayer', 'text-walker', 'vendor/zip']
@@ -102,7 +102,13 @@ function routeFor(request, scope) {
   return 'network';
 }
 
-const swExports = { VERSION, COVERS_CACHE, FILE_HASHES, appCacheName, appFiles, fileOf, hashMatches, pageFor, cachesToDelete, routeFor };
+// A count limit keeps old linked covers from accumulating forever.
+// Cache.keys() returns entries in insertion order.
+function excessCovers(keys) {
+  return keys.slice(0, Math.max(0, keys.length - 500));
+}
+
+const swExports = { excessCovers, VERSION, COVERS_CACHE, FILE_HASHES, appCacheName, appFiles, fileOf, hashMatches, pageFor, cachesToDelete, routeFor };
 
 if (typeof module !== 'undefined' && module.exports) {
   module.exports = swExports;
@@ -152,7 +158,11 @@ if (typeof module !== 'undefined' && module.exports) {
     const route = routeFor(event.request, self.registration.scope);
     if (route === 'page') event.respondWith(fromCache(event.request, pageFor(event.request.url)));
     else if (route === 'app') event.respondWith(fromCache(event.request, event.request));
-    else if (route === 'cover') event.respondWith(cover(event.request));
+    else if (route === 'cover') {
+      const pending = cover(event.request);
+      event.respondWith(pending.then(({ response }) => response));
+      event.waitUntil(pending.then(({ saved }) => saved).catch(() => {}));
+    }
   });
 
   /** This version's cached copy, else the network. */
@@ -170,14 +180,18 @@ if (typeof module !== 'undefined' && module.exports) {
   async function cover(request) {
     const cache = await caches.open(COVERS_CACHE);
     const hit = await cache.match(request.url);
-    if (hit) return hit;
+    if (hit) return { response: hit };
     let response;
     try {
       response = await fetch(request.url, { mode: 'cors', credentials: 'omit' });
     } catch (e) {
       response = await fetch(request);
     }
-    if (response.ok || response.type === 'opaque') cache.put(request.url, response.clone()).catch(() => {});
-    return response;
+    if (!response.ok && response.type !== 'opaque') return { response };
+    const saved = cache.put(request.url, response.clone()).then(async () => {
+      const stale = excessCovers(await cache.keys());
+      await Promise.all(stale.map((key) => cache.delete(key)));
+    });
+    return { response, saved };
   }
 }

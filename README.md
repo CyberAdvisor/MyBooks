@@ -24,8 +24,10 @@ This repo holds the website (the landing page, Guide, Privacy, Security, and Ris
 - **Sync (optional):** one library and your reading positions on every device, through a secret gist in your own GitHub account, encrypted with your passphrase (AES-GCM, key from PBKDF2) before it leaves the device. Changes merge field by field; for each field, the latest change wins. EPUB files aren't synced.
 - **Offline:** after one visit the app opens without a connection, and it can be added to the Home Screen or Dock. Updates wait until you tap Restart.
 - **Free eBooks:** Settings › Books › Free eBooks links to sites with free EPUB files: Project Gutenberg, Standard Ebooks, Wikisource, ManyBooks and epubBooks.
-- **Backup and restore:** Back Up Now saves the library as a JSON file. Restore merges a backup in; Replace Library with Backup swaps the library for the file's.
+- **Backup and restore:** Back Up Now saves library records and reading positions in a plain JSON file. Restore previews the merge. Replace Library with Backup removes local EPUB copies. Keep the original files separately.
 - **When something goes wrong:** each message says what happened and what to do (out of space, a refused token, a deleted gist, a browser that won't store data, a file that can't be imported), and sync tries again by itself after a fault at GitHub. The Guide's [Troubleshooting](https://mybooks.fyi/guide/#troubleshooting) lists them.
+- **Review Covers:** check the estimated encrypted file size under Settings, or Settings → Sync when connected. Back up before optimizing embedded images. The reader sends changed progress at most once per minute while reading and tries when you leave. Every upload still contains the complete encrypted library. The app warns at 8 MiB and stops above 10 MiB.
+- **Upgrading to 2.5:** each device offers a backup before moving local EPUB files into a separate IndexedDB store. Close other tabs and keep the original EPUBs. Earlier releases cannot open the upgraded database. Existing Gist credentials and sync format remain compatible.
 - **Upgrading from 1.6:** happens by itself, after offering a backup first. See [Upgrading from My Books 1.6](https://mybooks.fyi/guide/#upgrade).
 
 ## Your data
@@ -63,6 +65,7 @@ mybooks/              The app
                       The reader page
   js/foliate/         foliate-js, pinned (see PINNED.md there)
   js/sync.js          Sync rules: the sync file, encryption, comparing and merging
+  js/support.js       Local validation and email draft preparation
   js/syncrun.js       One sync with GitHub, shared by the app and the reader
   js/gist.js          GitHub gist requests
   js/api.js           Open Library search
@@ -79,7 +82,7 @@ e2e/                  Browser tests (Playwright)
 
 ### Tests
 
-`npm ci` and `npx playwright install chromium` once, then `npm test` from the repo root (Node 22 or later). That runs the unit tests (`mybooks/logic.test.js`), the app tests in a simulated browser (`mybooks/app.test.js`) and the browser tests in `e2e/`.
+`npm ci` and `npx playwright install chromium` once, then `npm test` from the repo root (Node 22 or later). That runs the unit tests (`mybooks/logic.test.js`), the app tests in a simulated browser (`mybooks/app.test.js`) the reader scheduling tests (`mybooks/reader.test.js`) and the browser tests in `e2e/`. Use `npm run test:unit` for the first three groups.
 
 ### How mybooks.fyi is published
 
@@ -101,6 +104,10 @@ Serve the folder from any static host over https (a page opened as a `file://` f
 Python 3.7 or later, no packages needed.
 
 ## Questions, ideas and bugs
+
+Choose **Settings → Questions, Problems, Suggestions? → Contact support**. Enter your name, contact email, message type and details. **Create Email** opens a draft to cyberadvisor@icloud.com in your mail app. Review the message and send it yourself. If no mail app opens, you can write directly to that address.
+
+The draft includes My Books version, connection state and sync status. Automatic diagnostics exclude book details, notes, account identifiers, passwords, tokens and raw errors. Keep private information out of descriptions and screenshots.
 
 - Questions, tips and ideas: [r/mybooksfyi](https://www.reddit.com/r/mybooksfyi/) on Reddit.
 - Bugs: [GitHub Issues](https://github.com/CyberAdvisor/MyBooks/issues).

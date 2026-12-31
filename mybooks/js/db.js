@@ -4,13 +4,12 @@
  * DOM/UI code lives here; the record rules (ids, change times, Finished,
  * tombstones, backups) are in records.js.
  *
- * Database `book_library`, version 2:
+ * Database `book_library`, version 3:
  * - store `books` (auto-increment `id`): live books and tombstones of
  *   deleted ones; indexes title, author, category, status, uid (unique).
- * - store `epubs` (key `bookId`): each EPUB kept on this device, with its
- *   reading position: { bookId, bytes, name, size, hash, cfi, fraction,
- *   chapter, positionAt } (see epubs.js). `bytes` is the file as an
- *   ArrayBuffer, or null when the file isn't kept here. Never in backups.
+ * - store `epubs` (key `bookId`): EPUB metadata and reading position.
+ * - store `epubFiles` (key `bookId`): local ArrayBuffers, never backed up.
+ *   Reading an index or updating a position never requests a file.
  *   Copies once kept the file as a Blob (`blob`); Safari keeps a Blob in a
  *   separate file beside the database and can lose it, so they are
  *   converted to bytes (convertBlobCopies).
@@ -20,9 +19,11 @@
  */
 
 const DB_NAME = 'book_library';
-const DB_VERSION = 2;
+const DB_VERSION = 3;
 const STORE_NAME = 'books';
 const EPUB_STORE = 'epubs';
+const FILE_STORE = 'epubFiles';
+const LIBRARY_STORES = [STORE_NAME, EPUB_STORE, FILE_STORE];
 
 let dbPromise = null;
 
@@ -39,11 +40,11 @@ const nowIso = () => new Date().toISOString();
 
 /**
  * Upgrades the database from whatever version it is at (0: new; 1: the
- * original books store) to version 2, in the upgrade's own transaction:
+ * original books store; 2: combined EPUB records) to version 3, in the upgrade's own transaction:
  * creates what is missing, then brings every version-1 record up to date
  * (records.migrateV1Record).
  */
-function upgrade(db, tx, oldVersion) {
+function upgrade(db, tx, oldVersion, guard) {
   const store = db.objectStoreNames.contains(STORE_NAME)
     ? tx.objectStore(STORE_NAME)
     : db.createObjectStore(STORE_NAME, { keyPath: 'id', autoIncrement: true });
@@ -53,14 +54,28 @@ function upgrade(db, tx, oldVersion) {
   if (!store.indexNames.contains('uid')) store.createIndex('uid', 'uid', { unique: true });
   if (!db.objectStoreNames.contains(EPUB_STORE)) db.createObjectStore(EPUB_STORE, { keyPath: 'bookId' });
 
+  const files = db.createObjectStore(FILE_STORE);
+  if (oldVersion === 2) {
+    // Move one file at a time. A failed upgrade rolls back both stores.
+    // Leave legacy Blobs in place until convertBlobCopies can read them.
+    tx.objectStore(EPUB_STORE).openCursor().onsuccess = guard((event) => {
+      const cursor = event.target.result;
+      if (!cursor) return;
+      const { bytes, ...metadata } = cursor.value;
+      if (bytes) files.put(bytes, metadata.bookId);
+      if (!metadata.blob) cursor.update({ ...metadata, hasFile: Boolean(bytes) });
+      cursor.continue();
+    });
+  }
+
   if (oldVersion >= 1 && oldVersion < 2) {
     const stamp = nowIso();
-    store.openCursor().onsuccess = (event) => {
+    store.openCursor().onsuccess = guard((event) => {
       const cursor = event.target.result;
       if (!cursor) return;
       cursor.update(records.migrateV1Record(cursor.value, stamp, records.newUid()));
       cursor.continue();
-    };
+    });
   }
 }
 
@@ -76,7 +91,23 @@ function openDB() {
     const request = indexedDB.open(DB_NAME, DB_VERSION);
     let wasBlocked = false;
 
-    request.onupgradeneeded = (event) => upgrade(event.target.result, event.target.transaction, event.oldVersion);
+    // A thrown cursor error would reach the global error dialog and then
+    // surface as a generic AbortError at startup. Roll back explicitly and
+    // let the open request report the original cause once rollback finishes.
+    let upgradeError;
+    request.onupgradeneeded = (event) => {
+      const tx = request.transaction;
+      tx.onabort = () => { upgradeError = upgradeError || tx.error; };
+      const guard = (work) => (e) => {
+        try {
+          work(e);
+        } catch (error) {
+          upgradeError = error;
+          tx.abort();
+        }
+      };
+      guard(() => upgrade(request.result, tx, event.oldVersion, guard))();
+    };
     request.onblocked = () => { wasBlocked = true; events.blocked(); };
     request.onsuccess = (event) => {
       const db = event.target.result;
@@ -90,7 +121,7 @@ function openDB() {
     };
     request.onerror = (event) => {
       dbPromise = null;
-      reject(event.target.error);
+      reject(upgradeError || event.target.error);
     };
   });
 
@@ -98,9 +129,8 @@ function openDB() {
 }
 
 /**
- * Looks at the stored database without upgrading it: its version, and its
- * books when it is still at version 1 (for the one-time backup before the
- * upgrade). Resolves { version, books }; version 0 when there is none.
+ * Offer a pre-upgrade backup without advancing the database version.
+ * Scan older combined EPUB records one by one, retaining no file contents.
  */
 function peekStoredLibrary() {
   return new Promise((resolve, reject) => {
@@ -110,14 +140,24 @@ function peekStoredLibrary() {
     request.onsuccess = (event) => {
       const db = event.target.result;
       const version = created ? 0 : db.version;
-      if (version !== 1 || !db.objectStoreNames.contains(STORE_NAME)) {
+      const result = { version, books: [], copies: [] };
+      if (![1, 2].includes(version) || !db.objectStoreNames.contains(STORE_NAME)) {
         db.close();
-        resolve({ version, books: [] });
+        resolve(result);
         return;
       }
-      const req = db.transaction(STORE_NAME, 'readonly').objectStore(STORE_NAME).getAll();
-      req.onsuccess = () => { db.close(); resolve({ version, books: req.result || [] }); };
-      req.onerror = () => { db.close(); reject(req.error); };
+      const scan = version === 2 && db.objectStoreNames.contains(EPUB_STORE);
+      const tx = db.transaction(scan ? [STORE_NAME, EPUB_STORE] : STORE_NAME, 'readonly');
+      tx.objectStore(STORE_NAME).getAll().onsuccess = (e) => { result.books = e.target.result; };
+      if (scan) tx.objectStore(EPUB_STORE).openCursor().onsuccess = (e) => {
+        const cursor = e.target.result;
+        if (!cursor) return;
+        const { bytes, blob, ...metadata } = cursor.value;
+        result.copies.push({ ...metadata, hasFile: Boolean(bytes || blob) });
+        cursor.continue();
+      };
+      tx.oncomplete = () => { db.close(); resolve(result); };
+      tx.onabort = () => { db.close(); reject(tx.error || new Error('Backup scan aborted')); };
     };
     request.onerror = (event) => reject(event.target.error);
   });
@@ -131,7 +171,7 @@ function peekStoredLibrary() {
  * transaction stays open on every browser. A failed transaction rejects
  * with its error (a QuotaExceededError when the device is out of room).
  */
-async function inTransaction(mode, work, storeName) {
+async function inTransaction(mode, work, storeName, notify = true) {
   const db = await openDB();
   const names = storeName ? [].concat(storeName) : [STORE_NAME];
   return new Promise((resolve, reject) => {
@@ -139,11 +179,15 @@ async function inTransaction(mode, work, storeName) {
     let result;
     tx.oncomplete = () => {
       resolve(result);
-      if (mode === 'readwrite' && names.includes(STORE_NAME)) events.changed();
+      if (notify && result !== false && mode === 'readwrite' && names.includes(STORE_NAME)) events.changed();
     };
-    tx.onerror = () => reject(tx.error);
     tx.onabort = () => reject(tx.error || new Error('Transaction aborted'));
-    work(tx.objectStore(names[0]), (value) => { result = value; }, tx);
+    try {
+      work(tx.objectStore(names[0]), (value) => { result = value; }, tx);
+    } catch (err) {
+      tx.abort();
+      reject(err);
+    }
   });
 }
 
@@ -196,10 +240,14 @@ async function getAllBooks() {
 }
 
 /** Applies a partial update to a book (records.applyChanges: change time, Finished). */
-async function updateBook(id, changes) {
+async function updateBook(id, changes, expectedCover) {
   return inTransaction('readwrite', (store, done, tx) => {
     store.get(id).onsuccess = (e) => {
       const existing = e.target.result;
+      if (expectedCover !== undefined && (!existing || records.isTombstone(existing) || existing.coverUrl !== expectedCover)) {
+        done(false);
+        return;
+      }
       if (!existing || records.isTombstone(existing)) { tx.abort(); return; }
       const merged = records.applyChanges(existing, changes, nowIso(), records.localDateString());
       store.put(merged).onsuccess = () => done(merged);
@@ -217,18 +265,44 @@ async function deleteBook(id) {
       const existing = e.target.result;
       if (existing && !records.isTombstone(existing)) store.put(records.makeTombstone(existing, nowIso()));
     };
-    tx.objectStore(EPUB_STORE).delete(id);
-  }, [STORE_NAME, EPUB_STORE]);
+    dropCopy(tx, id);
+  }, LIBRARY_STORES);
 }
 
 // ---------- EPUB copies on this device ----------
 
-/** The book's EPUB record on this device (file and reading position), or null. */
-async function getEpub(bookId) {
-  const record = await inTransaction('readonly', (store, done) => {
-    store.get(bookId).onsuccess = (e) => done(e.target.result);
+function dropCopy(tx, bookId) {
+  tx.objectStore(EPUB_STORE).delete(bookId);
+  tx.objectStore(FILE_STORE).delete(bookId);
+}
+
+function getEpubMetadata(bookId) {
+  return inTransaction('readonly', (store, done) => {
+    store.get(bookId).onsuccess = (e) => done(e.target.result || null);
   }, EPUB_STORE);
-  return record || null;
+}
+
+/** Retrieve a single file and its metadata in the same snapshot. */
+function getEpub(bookId) {
+  return inTransaction('readonly', (store, done, tx) => {
+    store.get(bookId).onsuccess = (e) => {
+      const copy = e.target.result;
+      if (!copy) { done(null); return; }
+      tx.objectStore(FILE_STORE).get(bookId).onsuccess = (ev) => {
+        done({ ...copy, bytes: ev.target.result || null, hasFile: Boolean(ev.target.result) });
+      };
+    };
+  }, [EPUB_STORE, FILE_STORE]);
+}
+
+/** Read the book and position sets consistently, without local files. */
+function snapshot() {
+  return inTransaction('readonly', (store, done, tx) => {
+    const result = {};
+    store.getAll().onsuccess = (e) => { result.allRecords = e.target.result; };
+    tx.objectStore(EPUB_STORE).getAll().onsuccess = (e) => { result.copies = e.target.result; };
+    done(result);
+  }, [STORE_NAME, EPUB_STORE]);
 }
 
 /**
@@ -241,7 +315,7 @@ async function getEpubIndex() {
     store.getAll().onsuccess = (e) => done(e.target.result || []);
   }, EPUB_STORE);
   return new Map(list.map((r) => [r.bookId, {
-    name: r.name, size: r.size, hash: r.hash, hasFile: Boolean(r.bytes),
+    name: r.name, size: r.size, hash: r.hash, hasFile: Boolean(r.hasFile),
     cfi: r.cfi || '', fraction: r.fraction, chapter: r.chapter, positionAt: r.positionAt || '',
   }]));
 }
@@ -263,13 +337,14 @@ async function attachEpub(bookId, bytes, info) {
       epubStore.get(bookId).onsuccess = (ev) => {
         const old = ev.target.result || {};
         const copy = Object.assign({ cfi: '', fraction: null, chapter: '', positionAt: '' }, old,
-          { bookId, bytes, name: info.name, size: info.size, hash: info.hash });
+          { bookId, hasFile: true, name: info.name, size: info.size, hash: info.hash });
         delete copy.blob;
+        tx.objectStore(FILE_STORE).put(bytes, bookId);
         epubStore.put(copy);
         done(true);
       };
     };
-  }, [STORE_NAME, EPUB_STORE]);
+  }, LIBRARY_STORES);
 }
 
 /**
@@ -282,12 +357,13 @@ async function addBookWithEpub(book, bytes, info) {
     const linked = Object.assign({}, book, { epubName: info.name, epubSize: info.size, epubHash: info.hash });
     store.add(records.stampNewBook(linked, nowIso(), records.newUid())).onsuccess = (e) => {
       const bookId = e.target.result;
+      tx.objectStore(FILE_STORE).put(bytes, bookId);
       tx.objectStore(EPUB_STORE).put({
-        bookId, bytes, name: info.name, size: info.size, hash: info.hash, cfi: '', fraction: null, chapter: '', positionAt: '',
+        bookId, hasFile: true, name: info.name, size: info.size, hash: info.hash, cfi: '', fraction: null, chapter: '', positionAt: '',
       });
       done(bookId);
     };
-  }, [STORE_NAME, EPUB_STORE]);
+  }, LIBRARY_STORES);
 }
 
 /**
@@ -303,12 +379,13 @@ async function removeEpubCopy(bookId) {
       epubStore.get(bookId).onsuccess = (ev) => {
         const copy = ev.target.result;
         if (!copy) return;
+        tx.objectStore(FILE_STORE).delete(bookId);
         if (!book || records.isTombstone(book)) epubStore.delete(bookId);
         else epubStore.put(withoutFile(copy));
         done(true);
       };
     };
-  }, [STORE_NAME, EPUB_STORE]);
+  }, LIBRARY_STORES);
 }
 
 /**
@@ -323,15 +400,16 @@ async function unlinkEpub(bookId) {
       if (!book || records.isTombstone(book)) { tx.abort(); return; }
       const link = { epubName: '', epubSize: null, epubHash: '' };
       store.put(records.applyChanges(book, link, nowIso(), records.localDateString()));
-      tx.objectStore(EPUB_STORE).delete(bookId);
+      dropCopy(tx, bookId);
       done(true);
     };
-  }, [STORE_NAME, EPUB_STORE]);
+  }, LIBRARY_STORES);
 }
 
 /** A copy record with its file let go (old Blob included); name, fingerprint and position stay. */
 function withoutFile(copy) {
-  const out = Object.assign({}, copy, { bytes: null });
+  const out = Object.assign({}, copy, { hasFile: false });
+  delete out.bytes;
   delete out.blob;
   return out;
 }
@@ -358,60 +436,37 @@ async function convertBlobCopies() {
     } catch (e) {
       console.warn(`The EPUB kept for book ${bookId} can't be read any more (${e.name}: ${e.message}); it is now Not on this device.`);
     }
-    await inTransaction('readwrite', (store) => {
+    await inTransaction('readwrite', (store, done, tx) => {
       store.get(bookId).onsuccess = (ev) => {
         const current = ev.target.result;
         if (!current || !current.blob) return; // changed meanwhile (another tab)
-        store.put(bytes ? Object.assign(withoutFile(current), { bytes }) : withoutFile(current));
+        if (bytes) tx.objectStore(FILE_STORE).put(bytes, bookId);
+        else tx.objectStore(FILE_STORE).delete(bookId);
+        store.put({ ...withoutFile(current), hasFile: Boolean(bytes) });
       };
-    }, EPUB_STORE);
+    }, [EPUB_STORE, FILE_STORE]);
     counts[bytes ? 'converted' : 'lost']++;
   }
   return counts;
 }
 
 /** Saves where the reader is in a book on this device. */
-async function saveReadingPosition(bookId, position) {
-  return inTransaction('readwrite', (store) => {
+async function saveReadingPosition(bookId, position, expectedHash) {
+  const saved = await inTransaction('readwrite', (store, done) => {
     store.get(bookId).onsuccess = (e) => {
       const record = e.target.result;
-      if (!record) return;
+      if (expectedHash && (!record || record.hash !== expectedHash)) { done(false); return; }
+      if (!record || (position.cfi === record.cfi && record.positionAt)) return;
       store.put(Object.assign({}, record, {
         cfi: position.cfi || '', fraction: position.fraction, chapter: position.chapter || '', positionAt: nowIso(),
       }));
     };
   }, EPUB_STORE);
+  if (saved === false) throw new Error('The linked EPUB changed. Reopen this book.');
 }
 
 /**
- * Stores reading positions that came with sync (sync.mergePositions:
- * { bookId, name, size, hash, cfi, fraction, chapter, positionAt }), in one
- * transaction on the copies only (no `changed`: the books didn't change).
- * Each is checked again against the copy as it is now, so a page turned
- * meanwhile isn't overwritten; a book with no copy gets a record without
- * its file. Returns the ids of the books whose position moved.
- */
-async function putPositions(list) {
-  if (!list.length) return [];
-  return inTransaction('readwrite', (store, done) => {
-    const moved = [];
-    done(moved); // filled in as the requests succeed, before the transaction completes
-    list.forEach((p) => {
-      store.get(p.bookId).onsuccess = (e) => {
-        const copy = e.target.result;
-        if (copy && copy.hash !== p.hash) return;
-        if (!epubs.positionWins(p, copy)) return;
-        const position = { cfi: p.cfi, fraction: p.fraction, chapter: p.chapter, positionAt: p.positionAt };
-        store.put(copy ? Object.assign({}, copy, position)
-          : Object.assign({ bookId: p.bookId, bytes: null, name: p.name, size: p.size, hash: p.hash }, position));
-        moved.push(p.bookId);
-      };
-    });
-  }, EPUB_STORE);
-}
-
-/**
- * Stores records as they are (Restore's and sync's merge result), all in
+ * Stores prebuilt records for bulk import, all in
  * one transaction. A book that becomes a tombstone, or has no EPUB link,
  * loses its EPUB copy on this device, as when it is deleted or unlinked here.
  */
@@ -421,23 +476,53 @@ async function putRecords(list) {
     list.forEach((record) => {
       store.put(record);
       // A deleted book, or one whose EPUB was unlinked elsewhere, loses its copy here.
-      if (record.id !== undefined && (records.isTombstone(record) || !record.epubHash)) tx.objectStore(EPUB_STORE).delete(record.id);
+      if (record.id !== undefined && (records.isTombstone(record) || !record.epubHash)) dropCopy(tx, record.id);
     });
-  }, [STORE_NAME, EPUB_STORE]);
+  }, LIBRARY_STORES);
 }
 
 /**
- * Replace Library with Backup: empties the library and this device's EPUB
- * copies, then stores `list` (records.mergeBackup's result against an empty
- * library), all in one transaction: if anything fails, nothing changes.
+ * Read, merge and apply under one IndexedDB write lock. The metadata
+ * request runs after all the book writes supply their generated ids.
+ * All reads and writes use request callbacks so Safari keeps the tx open.
  */
-async function replaceLibrary(list) {
-  return inTransaction('readwrite', (store, done, tx) => {
-    store.clear();
-    tx.objectStore(EPUB_STORE).clear();
-    list.forEach((record) => store.put(record));
-    done(true);
-  }, [STORE_NAME, EPUB_STORE]);
+function mergeLibrary(parsed, replace = false, notify = true) {
+  return inTransaction('readwrite', (books, done, tx) => {
+    const copies = tx.objectStore(EPUB_STORE);
+    const stamp = nowIso();
+    if (replace) {
+      books.clear();
+      copies.clear();
+      tx.objectStore(FILE_STORE).clear();
+    }
+    books.getAll().onsuccess = (event) => {
+      const local = event.target.result;
+      const { puts, counts } = records.mergeBackup(local, parsed, stamp, () => records.newUid());
+      const result = { counts, changed: replace || puts.length > 0, moved: [] };
+      done(result);
+      const merged = new Map(local.map((book) => [book.id, book]));
+      for (const record of puts) {
+        const prior = merged.get(record.id);
+        if (prior && (records.isTombstone(record) || !record.epubHash)) {
+          dropCopy(tx, record.id);
+        }
+        books.put(record).onsuccess = (e) => {
+          const id = e.target.result;
+          merged.set(id, { ...record, id });
+        };
+      }
+      if (!parsed.positions || !parsed.positions.length) return;
+      copies.getAll().onsuccess = (indexed) => {
+        const current = new Map(indexed.target.result.map((copy) => [copy.bookId, copy]));
+        const updates = sync.mergePositions(indexed.target.result, Array.from(merged.values()), parsed.positions, stamp);
+        for (const update of updates) {
+          const copy = current.get(update.bookId);
+          copies.put({ hasFile: false, ...copy, ...update });
+          result.moved.push(update.bookId);
+        }
+      };
+    };
+  }, LIBRARY_STORES, notify);
 }
 
 // ---------- Sync settings on this device ----------
@@ -488,8 +573,24 @@ async function getSyncSettings() {
   return (await syncRequest('readonly', (store) => store.get(SYNC_KEY))) || null;
 }
 
-async function saveSyncSettings(settings) {
-  await syncRequest('readwrite', (store) => store.put(settings, SYNC_KEY));
+// Compare and update in one transaction, even without Web Locks. A late
+// completion cannot restore a deleted token or overwrite a replacement.
+async function saveSyncSettings(settings, expected) {
+  let saved = false;
+  await syncRequest('readwrite', (store) => {
+    const req = store.get(SYNC_KEY);
+    req.addEventListener('success', () => {
+      const current = req.result;
+      if (expected === null && current) return;
+      if (expected && (!current || current.session !== expected.session ||
+          current.token !== expected.token || current.gistId !== expected.gistId ||
+          current.seenVersion !== expected.seenVersion)) return;
+      store.put(settings, SYNC_KEY);
+      saved = true;
+    });
+    return req;
+  });
+  return saved;
 }
 
 /** Turns sync off on this device: the token, key and gist id are forgotten. */
@@ -561,15 +662,16 @@ const dbExports = {
   updateBook,
   deleteBook,
   getEpub,
+  getEpubMetadata,
+  snapshot,
+  mergeLibrary,
   getEpubIndex,
   attachEpub,
   addBookWithEpub,
   removeEpubCopy,
   unlinkEpub,
-  replaceLibrary,
   convertBlobCopies,
   saveReadingPosition,
-  putPositions,
   putRecords,
   getSyncSettings,
   saveSyncSettings,

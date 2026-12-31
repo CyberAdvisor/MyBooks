@@ -25,7 +25,7 @@
 
 <main class="wrap page">
 <h1>Risks and limitations</h1>
-<p class="updated">Last updated December 14, 2026. Read this before you rely on My Books; Set Up Sync links here.</p>
+<p class="updated">Last updated December 31, 2026. Read this before you rely on My Books; Set Up Sync links here.</p>
 <nav class="toc" aria-label="On this page">
   <h2>On this page</h2>
   <ol>
@@ -56,10 +56,10 @@
 <p>The passphrase <strong>can't be recovered</strong>, by anyone. Without it, a new device can't join, and the gist can't be read. It can't be changed in place either: a new passphrase means a new gist, and the old gist's history stays encrypted with the old one until you delete the gist. <strong>What to do:</strong> use a long, unique passphrase and keep it in a password manager.</p>
 
 <h2 id="conflicts">5. Editing on two devices</h2>
-<p>Sync compares each book field by field: when the same field of a book changed on two devices before they synced, the most recent change wins and the other device's change to that field is lost. Changes to different fields both survive. A deletion beats an edit. Changes made offline wait on the device; if it never comes back online, they never reach the others. <strong>What to do:</strong> let a device sync (the bottom bar says Synced, not Not synced yet) before you edit the same field elsewhere. See <a href="/guide/#two-devices">the Guide</a>.</p>
+<p>Sync compares each book field by field: when the same field of a book changed on two devices before they synced, the most recent change wins and the other device's change to that field is lost. My Books merges separate fields and checks for competing updates before and after upload. Two simultaneous uploads can still overwrite one another. Let both devices finish syncing before clearing either device. A deletion beats an edit. Changes made offline wait on the device; if it never comes back online, they never reach the others. <strong>What to do:</strong> let a device sync (the bottom bar says Synced, not Not synced yet) before you edit the same field elsewhere. See <a href="/guide/#two-devices">the Guide</a>.</p>
 
 <h2 id="epub">6. EPUB books</h2>
-<p>My Books reads only DRM-free EPUB files; books from Kindle, Kobo or public library loans can be tracked but not read here. EPUB files are kept on each device and are in <strong>neither sync nor backups</strong>: a new device, or one whose storage was cleared, gets them back only through Match EPUBs, from your own folder. Large books take space on every device that keeps them. Reading positions sync, but only for the same file. <strong>What to do:</strong> keep your EPUBs together in one folder in iCloud Drive.</p>
+<p>My Books reads only DRM-free EPUB files; books from Kindle, Kobo or public library loans can be tracked but not read here. EPUB files are kept on each device and are in <strong>neither sync nor backups</strong>: a new device, or one whose storage was cleared, gets them back only through Match EPUBs, from your own folder. Large books take space on every device that keeps them. Reading positions sync for matching files. A device can suspend the reader before a final upload finishes. Check the Library sync status before changing devices. My Books checks the archive directory before opening a book and refuses more than 20,000 entries, any single entry over 128 MiB or a declared total over 1 GiB. <strong>What to do:</strong> keep your EPUBs together in one folder in iCloud Drive.</p>
 
 <h2 id="open-library">7. Book details from Open Library</h2>
 <p>Search and Refresh from Online Sources use Open Library only. A book missing from it, a wrong cover or a missing synopsis comes through as it is, and when Open Library is down, search fails. <strong>What to do:</strong> use Add Without a Match and edit the details yourself.</p>
@@ -71,7 +71,7 @@
 <p>My Books is tested in Safari on a Mac and an iPhone, and by automated tests in Chrome. Other current browsers should work but aren't checked by hand. It is in English only, and it hasn't been tested with screen readers.</p>
 
 <h2 id="no-warranty">10. No guarantees</h2>
-<p>My Books is free and open source under the <a href="https://github.com/CyberAdvisor/MyBooks/blob/main/LICENSE">MIT licence</a>: it comes with no warranty and no promised support. Questions and ideas: <a href="https://www.reddit.com/r/mybooksfyi/">r/mybooksfyi on Reddit</a>. Bugs: <a href="https://github.com/CyberAdvisor/MyBooks/issues">GitHub issues</a>. You can also run <a href="https://github.com/CyberAdvisor/MyBooks#hosting-your-own-copy">your own copy</a>.</p>
+<p>My Books is free and open source under the <a href="https://github.com/CyberAdvisor/MyBooks/blob/main/LICENSE">MIT licence</a>: it comes with no warranty and no promised support. For a private question, choose Settings › Contact support and review the draft before sending. Questions and ideas: <a href="https://www.reddit.com/r/mybooksfyi/">r/mybooksfyi on Reddit</a>. Bugs: <a href="https://github.com/CyberAdvisor/MyBooks/issues">GitHub issues</a>. You can also run <a href="https://github.com/CyberAdvisor/MyBooks#hosting-your-own-copy">your own copy</a>.</p>
 </main>
 
 <footer class="site-footer">
@@ -102,7 +102,7 @@
     <a href="/security/">Security</a>
     <span>Open source, <a href="https://github.com/CyberAdvisor/MyBooks/blob/main/LICENSE">MIT licence</a></span>
     <span>A free &ldquo;My&rdquo; utility from <a href="https://michaellines.fyi/tools">Michael Lines</a></span>
-    <a class="version" href="/#new" title="What&rsquo;s new">v<span class="site-version-number">2.4.1</span></a>
+    <a class="version" href="/#new" title="What&rsquo;s new">v<span class="site-version-number">2.5.0</span></a>
   </div>
 </footer>
 

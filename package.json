@@ -8,7 +8,7 @@
   },
   "scripts": {
     "test": "npm run test:unit && npm run test:e2e",
-    "test:unit": "node mybooks/logic.test.js && node mybooks/app.test.js",
+    "test:unit": "node mybooks/logic.test.js && node mybooks/app.test.js && node mybooks/reader.test.js",
     "test:e2e": "playwright test",
     "build": "bash scripts/build-site.sh",
     "deploy:draft": "npm test && npm run build && npx --yes wrangler@4.171.1 versions upload --preview-alias draft",

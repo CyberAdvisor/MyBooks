@@ -27,7 +27,7 @@
 <h1>Guide</h1>
 <p class="updated">Last updated December 22, 2026, for My Books 2.4.</p>
 <p class="lede-text">How to set up My Books, add your books, read EPUBs, and keep the same library on all your devices. Before you rely on it, read <a href="/limitations/">Risks and limitations</a>.</p>
-<p><strong>Library and EPUB files.</strong> In My Books, your <strong>library</strong> is your books and their details: title, author, status, rating, notes, cover and the date you finished. Your <strong>EPUB files</strong> are the books themselves, kept separately on each device. Backups and sync carry your library, never your EPUB files; sync also carries your place in each book. A book’s link to its EPUB file is part of your library, so it syncs: on your other devices the book shows Not on this device until you pick the file with Read Now, Find… or Match EPUBs.</p>
+<p><strong>Library and EPUB files.</strong> In My Books, your <strong>library</strong> is your books and their details: title, author, status, rating, notes, cover and the date you finished. Your <strong>EPUB files</strong> are the books themselves, kept separately on each device. Backups and sync carry your library and saved reading positions. Keep the original EPUB files separately. A book’s link to its EPUB file is part of your library, so it syncs: on your other devices the book shows Not on this device until you pick the file with Read Now, Find… or Match EPUBs.</p>
 <nav class="toc" aria-label="On this page">
   <h2>On this page</h2>
   <ol>
@@ -70,10 +70,13 @@
 </table>
 <p><strong>On iPhone and iPad, the Home Screen app keeps its own library and EPUB files, apart from Safari's.</strong> To bring a Safari library across: in Safari, <strong>Settings › Back Up Now</strong>; then in the Home Screen app, <strong>Settings › Restore from Backup…</strong>, and <strong>Match EPUBs…</strong> for your EPUB files. With sync on, both join the same synced library instead; EPUB files still come across with Match EPUBs.</p>
 
+<h2 id="upgrade-storage">Upgrading to My Books 2.5</h2>
+<p>My Books now keeps EPUB files separate from their reading positions, so checking your progress no longer loads every book file. When prompted, choose <strong>Back Up Now</strong> before upgrading. Verify that the JSON file was saved, then tap <strong>Continue Upgrade</strong>. Keep your original EPUBs in their own folder. Close other My Books tabs, allow the upgrade to finish and reopen each device’s library. Earlier versions cannot open the upgraded database. Your Gist setup stays the same.</p>
+
 <h2 id="upgrade">Upgrading from My Books 1.6</h2>
 <p>If you used My Books before version 2.0, your library moves across by itself the next time you open it. There's nothing to install or sign up for, and it stays at the same address.</p>
 <ol>
-  <li><strong>Back up first.</strong> Before anything changes, My Books shows <strong>Back up your library first</strong>. Tap <strong>Back Up Now</strong> and keep the file.</li>
+  <li><strong>Back up first.</strong> Before anything changes, My Books shows <strong>Back up your library first</strong>. Tap <strong>Back Up Now</strong> and check the saved file before choosing <strong>Continue Upgrade</strong>.</li>
   <li><strong>Close other tabs.</strong> If another My Books tab or window is open, you'll see <strong>Close other My Books tabs</strong>. Close it, then tap <strong>Try Again</strong>.</li>
   <li><strong>What changes.</strong> Your books, ratings, notes and covers stay. To Read becomes <strong>Next Up</strong>, and Waiting and Shelved become <strong>Unread</strong>. A book with more than one source keeps the first. Read books have no Finished date until you set one.</li>
   <li><strong>No going back.</strong> Once upgraded, version 1.6 can't open the library. If something looks wrong, <strong>Settings › Replace Library with Backup…</strong> with the file from step 1 puts back your books as they were in it.</li>
@@ -103,7 +106,7 @@
 <ul>
   <li>Tap a book to see its cover, status button, details, synopsis and notes.</li>
   <li><strong>Edit</strong> changes every field: title, author, series and number, category, status, Finished date, rating (1 to 5 stars), source, synopsis and notes. <strong>Cancel</strong> undoes the whole edit; <strong>Done</strong> saves it.</li>
-  <li><strong>Cover:</strong> while editing, tap the cover and paste an image, or tap <strong>Upload Photo</strong>. Images are resized to 360 pixels on the long side, which keeps the library small enough to sync. A cover can be replaced but not removed.</li>
+  <li><strong>Cover:</strong> while editing, tap the cover and paste an image, or tap <strong>Upload Photo</strong>. New embedded covers are resized to at most 360 pixels on the long side and 15 KiB. To clear a cover, tap <strong>Remove Cover</strong> and then <strong>Done</strong>. Cancel leaves it in place.</li>
   <li><strong>Refresh from Online Sources</strong> searches Open Library again and fills only an empty synopsis, category or cover from the match you pick.</li>
   <li><strong>Delete Book</strong> removes the book and its EPUB from this device; with sync on, from your other devices too.</li>
 </ul>
@@ -134,9 +137,9 @@
 <ul>
   <li><strong>Settings › Back Up Now</strong> downloads your library (not your EPUB files) as <code>mybooks-backup-YYYY-MM-DD.json</code>. <strong>The backup file is not encrypted.</strong></li>
   <li><strong>Restore from Backup…</strong> checks the whole file first. A file that fails is refused, naming the book and field, and nothing changes.</li>
-  <li>Restore adds and updates books; it doesn't replace your library. For each field of a book, the newer change wins, and a book deleted on this device stays deleted. The summary counts books added, updated, removed and unchanged.</li>
+  <li>Review the proposed counts before tapping <strong>Restore</strong>. This merges books and saved reading positions. Deletions can remove local EPUB copies. For each field of a book, the newer change wins, and a book deleted on this device stays deleted. The summary counts books added, updated, removed and unchanged.</li>
   <li><strong>Replace Library with Backup…</strong> swaps the library on this device for the backup's, exactly as it is in the file: books not in the backup are removed, and so are the EPUB files kept on this device. It asks first, and works only while sync is off on this device. Use it to move a library to a new browser or address without mixing in what was there.</li>
-  <li>Backups don't hold EPUB files or reading positions.</li>
+  <li>Backups made in 2.5 include saved positions for linked EPUBs. Older backups without positions still work. Use Match EPUBs to bring back the files.</li>
 </ul>
 
 <h2 id="sync">Sync between your devices</h2>
@@ -168,11 +171,15 @@
 <h3 id="when">When it syncs</h3>
 <ul>
   <li>When My Books opens, when you come back to it (at most once a minute), a few seconds after each change, and when you tap <strong>Sync Now</strong> or the sync line. While changes on this device haven't reached GitHub yet, My Books tries again every minute and each time you come back to it.</li>
-  <li>The reader syncs a few seconds after you stop turning pages, and when you leave it.</li>
+  <li>The reader checks for a newer position when you open a book. It saves changes locally as you read and syncs changed positions at most once per minute during reading. It also tries when you leave. If your device suspends the reader, open the Library and check for <strong>Synced</strong> before switching devices.</li>
   <li>Offline, changes wait on the device and sync when you're back online.</li>
-  <li><strong>Settings › Sync</strong> shows the size of the synced file. GitHub serves a gist file in full only up to 10 MB, so My Books warns from 8 MB, and sync stops past 10 MB. Covers kept inside books (from photos or EPUBs) take the most space.</li>
+  <li><strong>Settings › Sync</strong> shows the last synced file and the estimated size of the current library on this device. My Books warns at 8 MiB and stops above 10 MiB because it needs to retrieve the entire Gist file. File sizes shown in MB are rounded decimal values.</li>
   <li>The line under the version in the bottom bar says <strong>Synced</strong> with the time, <strong>Syncing…</strong>, <strong>Not synced yet</strong> (this device has changes GitHub hasn't got yet), <strong>Offline · will sync</strong>, <strong>Paused until</strong> a time (GitHub asked My Books to wait), <strong>Sync stopped</strong>, or <strong>Sync off</strong>.</li>
 </ul>
+
+<h3 id="covers">Review covers and recover space</h3>
+<p>Open <strong>Settings › Sync › Review Covers…</strong>, or <strong>Settings › Review Covers…</strong> before setup. The size check runs on your device. Review the largest embedded covers. If <strong>Optimize Covers…</strong> is available, choose <strong>Back Up Now</strong> first. Confirm only after saving the backup. Each replacement reduces image quality or size and can sync to your other devices. You can also remove individual covers in Edit.</p>
+<p>Check the new estimate and tap <strong>Sync Now</strong> or retry setup. <strong>Clear Downloaded Covers…</strong> frees local space only. Linked images load again online. The offline cache keeps up to 500 recently downloaded images.</p>
 
 <h3 id="replace">Replace Token… and Turn Off Sync…</h3>
 <ul>
@@ -206,7 +213,10 @@
 <p>When a new version is ready, <strong>Update available</strong> appears at the top of your library with <strong>Restart</strong>. My Books never reloads by itself. <strong>Change log</strong> in Settings › About lists what changed.</p>
 
 <h2 id="troubleshooting">Troubleshooting</h2>
-<p>Each message says what happened and what to do. When one shows <strong>Details</strong>, include them if you <a href="https://github.com/CyberAdvisor/MyBooks/issues">report a problem</a>. Questions and ideas are welcome in <a href="https://www.reddit.com/r/mybooksfyi/">r/mybooksfyi</a> on Reddit.</p>
+<h3 id="support">Questions, Problems, Suggestions?</h3>
+<p>Choose <strong>Settings › Contact support</strong>. Enter your name, contact email, message type and up to 2,000 characters of details. <strong>Report a Problem</strong> on an error message starts a problem report with a short description. My Books asks before replacing details you already entered.</p>
+<p>Choose <strong>Create Email</strong> to open your own mail app. Review the draft, add any relevant screenshots after checking them for private information, and send it yourself. If no draft opens, check your default mail app or write to cyberadvisor@icloud.com. Keep passwords, tokens, backup files and private notes out of messages and attachments.</p>
+<p>You can also <a href="https://github.com/CyberAdvisor/MyBooks/issues">report a public issue on GitHub</a> or visit <a href="https://www.reddit.com/r/mybooksfyi/">r/mybooksfyi</a>. Please <a href="/security/#report">report security problems privately</a>.</p>
 <table>
   <thead><tr><th>Message</th><th>What to do</th></tr></thead>
   <tbody>
@@ -233,7 +243,7 @@
     <tr><td>Your synced library's gist wasn't found</td><td>It may have been deleted. <strong>Turn Off Sync…</strong>, then <strong>Set Up Sync…</strong> again with the same token: your library goes into a new gist. Do the same on your other devices and they join it.</td></tr>
     <tr><td>Update My Books to keep syncing</td><td>Another device has a newer version. Tap <strong>Restart</strong> when “Update available” shows, or close My Books completely and open it again.</td></tr>
     <tr><td>Your synced library can't be read</td><td>The gist's file failed My Books' checks. Nothing changed and the file wasn't written over. <a href="https://github.com/CyberAdvisor/MyBooks/issues">Report an issue</a>.</td></tr>
-    <tr><td>Your synced library is too large</td><td>It would be over the 10 MB GitHub allows. Your changes stay on this device. <strong>Back Up Now</strong>, and <a href="https://github.com/CyberAdvisor/MyBooks/issues">report an issue</a>.</td></tr>
+    <tr><td>Your synced library is too large</td><td>Your changes stay on this device. Choose <strong>Back Up Now</strong>, then <a href="#covers">Review Covers</a> and retry sync.</td></tr>
     <tr><td>Sync failed on this device</td><td>Close My Books completely, open it again and tap <strong>Sync Now</strong>. Your synced library is safe in your gist.</td></tr>
     <tr><td>GitHub error · will retry</td><td>GitHub had a problem of its own. My Books tries again every minute; your changes wait on this device.</td></tr>
     <tr><td>Paused until a time</td><td>GitHub asked My Books to wait. It syncs again by itself.</td></tr>
@@ -285,7 +295,7 @@
     <a href="/security/">Security</a>
     <span>Open source, <a href="https://github.com/CyberAdvisor/MyBooks/blob/main/LICENSE">MIT licence</a></span>
     <span>A free &ldquo;My&rdquo; utility from <a href="https://michaellines.fyi/tools">Michael Lines</a></span>
-    <a class="version" href="/#new" title="What&rsquo;s new">v<span class="site-version-number">2.4.1</span></a>
+    <a class="version" href="/#new" title="What&rsquo;s new">v<span class="site-version-number">2.5.0</span></a>
   </div>
 </footer>
 

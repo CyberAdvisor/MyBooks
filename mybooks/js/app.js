@@ -21,15 +21,15 @@ if (logic.isFramed(window)) {
 
 // App version, shown in the bottom bar and in Settings › About. Bump it,
 // every ?v= in index.html and CHANGELOG.md together on every release.
-const APP_VERSION = 'v2.4.1';
+const APP_VERSION = 'v2.5.0';
 
 // The announcement shown at the top of the Library until dismissed. Give a
 // new announcement a new id so it shows again for people who dismissed the
 // last one; set ANNOUNCEMENT to null to show none.
 const ANNOUNCEMENT = {
   id: '2026-12-mybooks-2',
-  title: 'MyBooks is updated to 2.0',
-  text: 'Simpler statuses, Find by field, and works offline. You can also read EPUB books here and sync your devices: both optional.',
+  title: 'My Books 2.5',
+  text: 'Backups now include your reading positions. Review Covers in Settings shows how much space your cover images use.',
   linkText: 'Read the guide',
   url: '/guide/',
 };
@@ -68,7 +68,7 @@ const state = {
   previewContext: null,     // 'add' | 'refresh' - which flow opened the preview
   refreshMatches: [],       // last set of match candidates from Refresh from Online Sources
   editCoverValue: '',       // working copy of coverUrl while editing (may be a data: URI)
-  editOriginalFinished: '', // Finished as it was when Edit opened (unchanged: Read sets today)
+  originalEdit: null, // normalized form values when Edit opened
   editValueLists: { category: [], source: [] }, // options in Edit's selects, incl. values added there
   searchQuery: '',
   listMode: 'status',       // 'status' | 'authors' | 'categories' | 'series' | 'drilldown'
@@ -175,7 +175,7 @@ function hideSheet() {
 
 // ---------- View switching ----------
 
-const SETTINGS_VIEWS = ['settingsView', 'listsView', 'csvHelpView', 'freeBooksView', 'matchView', 'deviceView', 'syncSetupView', 'syncView'];
+const SETTINGS_VIEWS = ['settingsView', 'supportView', 'listsView', 'csvHelpView', 'freeBooksView', 'matchView', 'deviceView', 'syncSetupView', 'syncView'];
 
 function showView(viewId) {
   document.querySelectorAll('.view').forEach((v) => v.classList.toggle('active', v.id === viewId));
@@ -194,8 +194,9 @@ async function goToLibrary() {
 /** Top-level entry point: shows the right nav bar, then renders the current mode. */
 async function renderListView() {
   updateLibraryNavBar();
-  const allBooks = await db.getAllBooks();
-  state.epubIndex = await db.getEpubIndex();
+  const { allRecords, copies } = await db.snapshot();
+  const allBooks = allRecords.filter((record) => !records.isTombstone(record));
+  state.epubIndex = new Map(copies.map((copy) => [copy.bookId, copy]));
   const container = $('listContent');
 
   if (allBooks.length === 0) {
@@ -422,7 +423,7 @@ const EPUB_STATE_TEXT = { here: 'On this device', away: 'Not on this device', no
 async function renderDetailView() {
   const book = await db.getBook(state.currentDetailId);
   if (!book) { await goToLibrary(); return; }
-  const copy = await db.getEpub(book.id);
+  const copy = await db.getEpubMetadata(book.id);
   const epubState = epubs.epubState(book, copy);
 
   setDetailMode('view');
@@ -600,6 +601,8 @@ async function enterEditMode() {
 
   setDetailMode('edit');
 
+  coverRequest++;
+  $('editDoneBtn').disabled = false;
   state.editCoverValue = book.coverUrl || '';
   updateEditCoverPreview();
   $('editTitle').value = book.title || '';
@@ -608,8 +611,7 @@ async function enterEditMode() {
   $('editSeriesNumber').value = book.seriesNumber || '';
   $('editSynopsis').value = book.synopsis || '';
   $('editNotes').value = book.notes || '';
-  state.editOriginalFinished = book.finished || '';
-  $('editFinished').value = state.editOriginalFinished;
+  $('editFinished').value = book.finished || '';
 
   Object.keys(LIST_FIELDS).forEach((field) => {
     state.editValueLists[field] = logic.buildValueList(allBooks, field, LIST_FIELDS[field].seeds).map((v) => v.name);
@@ -617,6 +619,7 @@ async function enterEditMode() {
   });
   buildSelect('editStatus', STATUS_OPTIONS, book.status, false);
   buildSelect('editRating', RATING_OPTIONS, book.rating, true, '—', plainStarsLabel);
+  state.originalEdit = editValues();
 }
 
 function buildSelect(elementId, options, selectedValue, allowBlank, blankLabel, labelFn) {
@@ -657,92 +660,116 @@ function handleValueSelectChange(field, event) {
   buildValueSelect(field, name);
 }
 
-/**
- * Cover image editing (Edit Book). A cover can be set by clicking the
- * thumbnail and pasting (Cmd/Ctrl+V) a copied image, or with Upload Photo;
- * both go through resizeImageToDataUrl() into state.editCoverValue, which
- * saveEdit() stores. There's deliberately no way to clear a cover.
- */
+// Covers stay in the edit form until Done. A failed replacement keeps the previous image.
+const COVER_TARGET_BYTES = 15 * 1024;
+let coverRequest = 0;
 
 function updateEditCoverPreview() {
   const node = $('editCover');
   setCoverImage(node, state.editCoverValue);
   node.classList.toggle('no-cover', !state.editCoverValue);
+  $('removeCoverBtn').hidden = !state.editCoverValue;
 }
 
-/**
- * Downscales an image Blob/File to at most logic.COVER_MAX_EDGE on its long
- * edge and re-encodes it as a JPEG data URL (logic.COVER_QUALITY), so a
- * full-resolution photo isn't stored as-is and covers stay small enough to
- * sync. Falls back to the original data URL if canvas processing fails.
- */
+/** Size of the image payload, excluding the data URL prefix and Base64 expansion. */
+function coverBytes(url) {
+  if (!url || !url.startsWith('data:image/')) return 0;
+  const comma = url.indexOf(',');
+  if (comma < 0) return 0;
+  if (!url.slice(0, comma).endsWith(';base64')) return new TextEncoder().encode(url.slice(comma + 1)).length;
+  const padding = url.endsWith('==') ? 2 : url.endsWith('=') ? 1 : 0;
+  return Math.max(0, Math.floor((url.length - comma - 1) * 3 / 4) - padding);
+}
+
 function resizeImageToDataUrl(blob) {
   return new Promise((resolve) => {
     const reader = new FileReader();
-    reader.onerror = () => resolve('');
-    reader.onload = () => resizeDataUrl(reader.result).then(resolve);
+    reader.onerror = reader.onabort = () => resolve('');
+    reader.onload = () => resolve(resizeDataUrl(reader.result));
     reader.readAsDataURL(blob);
   });
 }
 
-/** resizeImageToDataUrl for an image already held as a data URL; the original if it can't be redrawn. */
+/** Keep the original resolution up to 360 px where possible, then try smaller dimensions. */
 function resizeDataUrl(original) {
   return new Promise((resolve) => {
     const img = new Image();
-    img.onerror = () => resolve(original);
+    img.onerror = () => resolve('');
     img.onload = () => {
-      const scale = Math.min(1, logic.COVER_MAX_EDGE / Math.max(img.width, img.height));
-      const canvas = document.createElement('canvas');
-      canvas.width = Math.round(img.width * scale);
-      canvas.height = Math.round(img.height * scale);
       try {
-        canvas.getContext('2d').drawImage(img, 0, 0, canvas.width, canvas.height);
-        resolve(canvas.toDataURL('image/jpeg', logic.COVER_QUALITY));
-      } catch (e) {
-        resolve(original); // canvas tainted/unsupported - keep the image as it was
-      }
+        const canvas = document.createElement('canvas');
+        for (const edge of [logic.COVER_MAX_EDGE, 300, 240, 180, 120]) {
+          const scale = Math.min(1, edge / Math.max(img.width, img.height));
+          canvas.width = Math.max(1, Math.round(img.width * scale));
+          canvas.height = Math.max(1, Math.round(img.height * scale));
+          canvas.getContext('2d').drawImage(img, 0, 0, canvas.width, canvas.height);
+          for (const quality of [logic.COVER_QUALITY, 0.6, 0.5]) {
+            const url = canvas.toDataURL('image/jpeg', quality);
+            if (url.startsWith('data:image/jpeg;base64,') && coverBytes(url) && coverBytes(url) <= COVER_TARGET_BYTES) {
+              resolve(url);
+              return;
+            }
+          }
+        }
+      } catch (e) { /* unsupported or unavailable canvas */ }
+      resolve('');
     };
     img.src = original;
   });
 }
 
-/**
- * Shrinks, once, every embedded cover saved at the earlier, larger size
- * (logic.isLargeCover), so the library and its sync file stay small. A
- * cover is replaced only when the new one is clearly smaller, so nothing
- * changes on a later start. `resize` is resizeDataUrl (tests pass their own).
- * Returns how many covers were shrunk.
- */
-async function shrinkLargeCovers(resize = resizeDataUrl) {
+// Work on the reviewed images only. The final check is inside the database write transaction.
+async function shrinkLargeCovers(resize = resizeDataUrl, books, progress) {
+  const candidates = (books || await db.getAllBooks()).filter((b) => coverBytes(b.coverUrl) > COVER_TARGET_BYTES);
   let shrunk = 0;
-  for (const book of await db.getAllBooks()) {
-    if (!logic.isLargeCover(book.coverUrl)) continue;
+  for (const [i, book] of candidates.entries()) {
+    if (progress) progress.textContent = `Checking cover ${i + 1} of ${candidates.length}…`;
     const smaller = await resize(book.coverUrl);
-    if (typeof smaller === 'string' && smaller.startsWith('data:image/') && smaller.length < book.coverUrl.length * 0.8) {
-      await db.updateBook(book.id, { coverUrl: smaller });
-      shrunk++;
+    const size = coverBytes(smaller);
+    if (size && size <= COVER_TARGET_BYTES && smaller.length < book.coverUrl.length * 0.8) {
+      if (await db.updateBook(book.id, { coverUrl: smaller }, book.coverUrl)) shrunk++;
     }
   }
   return shrunk;
 }
 
+async function setEditCover(file) {
+  const request = ++coverRequest;
+  $('editDoneBtn').disabled = true;
+  let image;
+  try {
+    image = await resizeImageToDataUrl(file);
+  } catch (e) {
+    image = '';
+  } finally {
+    if (request === coverRequest) $('editDoneBtn').disabled = false;
+  }
+  if (request !== coverRequest || $('editModeBlock').style.display === 'none') return;
+  if (!image) {
+    showSheet({
+      title: 'Cover unchanged',
+      body: [el('p', { text: 'This image couldn’t be resized. Try a smaller JPEG or PNG.' })],
+      buttons: [{ label: 'OK' }],
+    });
+    return;
+  }
+  state.editCoverValue = image;
+  updateEditCoverPreview();
+}
+
 async function handleCoverFileSelected(event) {
   const file = event.target.files[0];
-  event.target.value = ''; // allow re-selecting the same file later
-  if (!file) return;
-  state.editCoverValue = await resizeImageToDataUrl(file);
-  updateEditCoverPreview();
+  event.target.value = '';
+  if (file) await setEditCover(file);
 }
 
 async function handleCoverPaste(event) {
   const items = (event.clipboardData && event.clipboardData.items) || [];
-  const imageItem = Array.from(items).find((item) => item.type.indexOf('image/') === 0);
-  if (!imageItem) return; // no image on the clipboard - nothing to do
+  const image = Array.from(items).find((item) => item.type.startsWith('image/'));
+  if (!image) return;
   event.preventDefault();
-  const file = imageItem.getAsFile();
-  if (!file) return;
-  state.editCoverValue = await resizeImageToDataUrl(file);
-  updateEditCoverPreview();
+  const file = image.getAsFile();
+  if (file) await setEditCover(file);
 }
 
 /**
@@ -750,7 +777,7 @@ async function handleCoverPaste(event) {
  * Status that becomes Read with Finished untouched gets today
  * (records.applyChanges).
  */
-async function saveEdit() {
+function editValues() {
   const seriesNumberRaw = $('editSeriesNumber').value;
   const changes = {
     title: $('editTitle').value.trim(),
@@ -765,9 +792,16 @@ async function saveEdit() {
     synopsis: logic.cleanSynopsis($('editSynopsis').value),
     notes: $('editNotes').value,
   };
-  const finished = $('editFinished').value;
-  if (finished !== state.editOriginalFinished) changes.finished = finished;
-  await db.updateBook(state.currentDetailId, changes);
+  changes.finished = $('editFinished').value;
+  return changes;
+}
+
+async function saveEdit() {
+  const changes = editValues();
+  for (const field of Object.keys(changes)) {
+    if (changes[field] === state.originalEdit[field]) delete changes[field];
+  }
+  if (Object.keys(changes).length) await db.updateBook(state.currentDetailId, changes);
   await renderDetailView();
 }
 
@@ -1560,9 +1594,25 @@ function downloadJson(value, fileName) {
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
+// Positions are an optional addition to version 3. Older clients can
+// still restore the books. No EPUB bytes or credentials enter the file.
+function backupWithPositions(allRecords, copies) {
+  const backup = records.buildBackup(allRecords, new Date().toISOString());
+  backup.positions = sync.positionsOf(copies, allRecords);
+  return backup;
+}
+
+function checkedBackup(text) {
+  const parsed = records.parseBackup(text);
+  if (parsed.version === 3 && parsed.positions !== undefined) {
+    parsed.positions = sync.checkPositions(parsed.positions, parsed.books);
+  }
+  return parsed;
+}
+
 async function handleBackupNow() {
-  const backup = records.buildBackup(await db.getAllRecords(), new Date().toISOString());
-  downloadJson(backup, records.backupFileName(new Date()));
+  const { allRecords, copies } = await db.snapshot();
+  downloadJson(backupWithPositions(allRecords, copies), records.backupFileName(new Date()));
 }
 
 /**
@@ -1579,7 +1629,7 @@ async function handleRestoreFile(event) {
 
   let parsed;
   try {
-    parsed = records.parseBackup(text);
+    parsed = checkedBackup(text);
   } catch (e) {
     showSheet({
       title: 'This file can\'t be restored',
@@ -1589,9 +1639,18 @@ async function handleRestoreFile(event) {
     return;
   }
 
-  const { puts, counts } = records.mergeBackup(await db.getAllRecords(), parsed, new Date().toISOString(), () => records.newUid());
+  const { counts } = records.mergeBackup(await db.getAllRecords(), parsed, new Date().toISOString(), () => records.newUid());
+  showSheet({
+    title: 'Restore from backup?',
+    body: [countsRow(counts), el('p', { class: 'sheet-note', text: 'These counts are based on your current library. Restore merges changes and reading positions. Deletions can remove local EPUB copies.' })],
+    buttons: [{ label: 'Restore', onClick: () => restoreChecked(parsed) }, { label: 'Cancel', secondary: true }],
+  });
+}
+
+async function restoreChecked(parsed) {
+  let counts;
   try {
-    await db.putRecords(puts);
+    ({ counts } = await db.mergeLibrary(parsed));
   } catch (e) {
     showDeviceFailure(e, {
       title: 'The backup couldn’t be restored',
@@ -1630,7 +1689,7 @@ async function handleReplaceFile(event) {
   }
   let parsed;
   try {
-    parsed = records.parseBackup(text);
+    parsed = checkedBackup(text);
   } catch (e) {
     showSheet({
       title: 'This file can\'t be restored',
@@ -1639,7 +1698,7 @@ async function handleReplaceFile(event) {
     });
     return;
   }
-  const { puts, counts } = records.mergeBackup([], parsed, new Date().toISOString(), () => records.newUid());
+  const { counts } = records.mergeBackup([], parsed, new Date().toISOString(), () => records.newUid());
   const current = (await db.getAllBooks()).length;
   showSheet({
     title: 'Replace your library?',
@@ -1653,7 +1712,15 @@ async function handleReplaceFile(event) {
         destructive: true,
         onClick: async () => {
           try {
-            await db.replaceLibrary(puts);
+            const replaced = await syncRun.exclusive(async () => {
+              if (await db.getSyncSettings()) return false;
+              await db.mergeLibrary(parsed, true);
+              return true;
+            });
+            if (!replaced) {
+              showSheet({ title: 'Turn off sync first', body: [el('p', { text: 'Sync was switched on in another window. Your library has not changed.' })], buttons: [{ label: 'OK' }] });
+              return;
+            }
           } catch (e) {
             showDeviceFailure(e, {
               title: 'The library wasn’t replaced',
@@ -1736,6 +1803,7 @@ function lastSyncedText() {
 function renderSyncSettingsGroup() {
   const on = Boolean(syncState.settings);
   $('syncSetupRow').hidden = on;
+  $('reviewLocalCoversRow').hidden = on;
   $('syncOpenRow').hidden = !on;
   $('syncNowRow').hidden = !on;
   $('syncSettingsValue').textContent = syncStatus().word;
@@ -1750,7 +1818,7 @@ function renderSyncView() {
   $('syncLastValue').textContent = lastSyncedText();
   const size = syncState.settings && syncState.settings.fileSize;
   $('syncSizeValue').textContent = size ? epubs.formatSize(size) : '—';
-  const warning = sync.sizeWarning(size);
+  const warning = localWarning === null ? sync.sizeWarning(size) : localWarning;
   $('syncSizeNote').hidden = !warning;
   $('syncSizeNote').textContent = warning;
   const note = sync.problemNote(syncState.problem || syncState.retrying);
@@ -1773,8 +1841,141 @@ function openSyncSetup() {
   showView('syncSetupView');
 }
 
+// Calculate locally, even before setup. An ephemeral key gives the same envelope
+// length without reading credentials, contacting GitHub or changing the library.
+async function coverReport() {
+  const { allRecords, copies } = await db.snapshot();
+  const books = allRecords.filter((book) => !records.isTombstone(book));
+  const images = books.map((book) => ({ book, bytes: coverBytes(book.coverUrl) }))
+    .filter((item) => item.bytes).sort((a, b) => b.bytes - a.bytes);
+  const total = images.reduce((sum, item) => sum + item.bytes, 0);
+  const external = books.filter((b) => (b.coverUrl || '').startsWith('https://')).length;
+  let bytes = 0;
+  let warning = '';
+  try {
+    const key = await crypto.subtle.generateKey({ name: 'AES-GCM', length: 256 }, false, ['encrypt']);
+    const content = sync.buildContent(allRecords, new Date().toISOString(), copies);
+    bytes = (await sync.seal(content, key, sync.newSalt())).length;
+    warning = bytes > sync.SIZE_LIMIT_BYTES
+      ? 'This library exceeds the 10 MB sync limit. Review embedded covers before trying again.'
+      : sync.sizeWarning(bytes);
+  } catch (e) {
+    warning = e.kind === 'size' ? e.message : 'Unable to estimate the sync size on this device.';
+  }
+  return { images, total, external, bytes, warning };
+}
+
+let capacityRequest = 0;
+let localWarning = null;
+async function refreshCapacity() {
+  const request = ++capacityRequest;
+  localWarning = null;
+  $('localSyncSize').textContent = $('localCoverCount').textContent = '…';
+  try {
+    const report = await coverReport();
+    if (request !== capacityRequest) return;
+    $('localSyncSize').textContent = report.bytes ? epubs.formatSize(report.bytes) : '—';
+    $('localCoverCount').textContent = String(report.images.length);
+    localWarning = report.warning;
+    renderSyncView();
+  } catch (e) {
+    if (request !== capacityRequest) return;
+    $('localSyncSize').textContent = $('localCoverCount').textContent = 'Unavailable';
+  }
+}
+
+async function reviewCovers() {
+  const status = el('p', { role: 'status', text: 'Checking the library on this device…' });
+  showSheet({ title: 'Review Covers', body: [status], buttons: [{ label: 'Cancel', secondary: true }] });
+  let report;
+  try {
+    report = await coverReport();
+  } catch (e) {
+    status.textContent = 'The library couldn’t be read. Close My Books and try again.';
+    return;
+  }
+  if (!status.isConnected || $('sheet').hidden) return;
+  const { images, total, external, bytes, warning } = report;
+  const large = images.filter((item) => item.bytes > COVER_TARGET_BYTES).map((item) => item.book);
+  const body = [
+    el('p', { text: `${images.length} embedded · ${epubs.formatSize(total)} of images. ${external} linked online.` }),
+    el('p', { text: 'To remove or replace one cover, open the book and tap Edit.' }),
+  ];
+  if (bytes) body.unshift(el('p', { text: `Estimated sync file on this device: ${epubs.formatSize(bytes)}.` }));
+  if (warning) body.push(el('p', { text: warning }));
+  if (images.length) {
+    body.push(el('p', { class: 'sheet-group-label', text: 'Largest embedded covers' }),
+      el('ol', { class: 'sheet-list' }, images.slice(0, 5).map((item) =>
+        el('li', { text: `${item.book.title || 'Untitled'} · ${epubs.formatSize(item.bytes)}` }))));
+  }
+  const buttons = [{ label: 'Done', secondary: true }];
+  if ('caches' in window) buttons.unshift({ label: 'Clear Downloaded Covers…', onClick: confirmClearCovers });
+  if (large.length) buttons.unshift({ label: 'Optimize Covers…', onClick: () => confirmCoverOptimization(large) });
+  showSheet({ title: 'Review Covers', body, buttons });
+}
+
+function confirmClearCovers() {
+  showSheet({
+    title: 'Clear downloaded covers?',
+    body: [el('p', { text: 'Linked covers will load again when you view them online. Embedded covers, books, reading positions and EPUB files stay on this device.' })],
+    buttons: [
+      { label: 'Clear Downloaded Covers', destructive: true, onClick: async () => {
+        try {
+          await window.caches.delete('mybooks-covers');
+          showSheet({ title: 'Downloaded covers cleared', buttons: [{ label: 'Done' }] });
+        } catch (e) {
+          showSheet({ title: 'Covers couldn’t be cleared', body: [el('p', { text: 'Reopen My Books and try again.' })], buttons: [{ label: 'OK' }] });
+        }
+      } },
+      { label: 'Cancel', secondary: true },
+    ],
+  });
+}
+
+function confirmCoverOptimization(large) {
+  let backingUp = false;
+  showSheet({
+    title: 'Optimize covers?',
+    body: [
+      el('p', { text: `Check ${plural(large.length, 'large cover')} for smaller copies. Replacing an image can reduce detail on every synced device. The original EPUB files stay unchanged.` }),
+      el('p', { class: 'sheet-note', text: 'Back up first to keep the originals. The backup includes private notes and isn’t encrypted.' }),
+    ],
+    buttons: [
+      { label: 'Back Up Now', keepOpen: true, onClick: async () => {
+        if (backingUp) return;
+        backingUp = true;
+        const buttons = $('sheetButtons').querySelectorAll('button');
+        buttons.forEach((button) => { button.disabled = true; });
+        try {
+          await handleBackupNow();
+        } finally {
+          backingUp = false;
+          buttons.forEach((button) => { button.disabled = false; });
+        }
+      } },
+      { label: 'Optimize Covers', onClick: async () => {
+        const status = el('p', { role: 'status' });
+        showSheet({ title: 'Optimizing covers', body: [status], buttons: [] });
+        let message;
+        try {
+          const count = await shrinkLargeCovers(resizeDataUrl, large, status);
+          message = `${plural(count, 'cover')} optimized. ${large.length - count} left unchanged. Review the size again before syncing.`;
+        } catch (e) {
+          message = 'Optimization stopped. Earlier changes were saved. Review your covers and available storage before trying again.';
+        }
+        if ($('syncView').classList.contains('active')) refreshCapacity();
+        if (!status.isConnected || $('sheet').hidden) return;
+        showSheet({ title: 'Cover review', body: [el('p', { text: message })],
+          buttons: [{ label: 'Review Covers…', onClick: reviewCovers }, { label: 'Done', secondary: true }] });
+      } },
+      { label: 'Cancel', secondary: true },
+    ],
+  });
+}
+
 function openSyncView() {
   if (!syncState.settings) { openSyncSetup(); return; }
+  refreshCapacity();
   renderSyncView();
   showView('syncView');
 }
@@ -1788,8 +1989,8 @@ function showSetupError(text) {
 async function checkPending() {
   const s = syncState.settings;
   if (!s) { syncState.pending = false; return; }
-  const content = sync.buildContent(await db.getAllRecords(), new Date().toISOString(), await syncRun.copies());
-  syncState.pending = sync.libraryKey(content.books, content.deleted, content.positions) !== s.seenKey;
+  const content = await syncRun.content(new Date().toISOString());
+  syncState.pending = await syncRun.key(content) !== await syncRun.previous(s.seenKey);
 }
 
 /**
@@ -1808,10 +2009,11 @@ function scheduleRetry() {
 
 /** db.js says the books changed: sync a few seconds after the last change. */
 function onLibraryChanged() {
-  if (!syncState.settings || syncRun.applying) return;
+  if (!syncState.settings) return;
   syncState.pending = true;
   renderSync();
   if (syncState.syncing) { syncState.again = true; return; }
+  if (syncState.pausedUntil > Date.now() || syncState.retrying) return;
   clearTimeout(syncState.timer);
   syncState.timer = setTimeout(() => runSync(), syncTiming.delayMs);
 }
@@ -1851,7 +2053,10 @@ async function runSync(options) {
   }
   renderSync();
   if (!syncState.problem && !(syncState.pausedUntil > Date.now())) scheduleRetry();
-  if (changed) await refreshAfterSync();
+  if (changed) {
+    await refreshAfterSync();
+    if ($('syncView').classList.contains('active')) refreshCapacity();
+  }
   if (syncState.again) { syncState.again = false; onLibraryChanged(); }
 }
 
@@ -1883,11 +2088,44 @@ function handleSyncError(error) {
   if (isNew) showSyncProblemSheet(e);
 }
 
-const REPORT_URL = 'https://github.com/CyberAdvisor/MyBooks/issues';
+// Keep typed details in the page only, including when returning to Settings.
+let supportReturn = 'settingsView';
+function openSupport(summary = '') {
+  if (summary && $('supportDetails').value.trim() &&
+      !window.confirm('Replace your current details with this problem?')) return;
+  if (summary) {
+    $('supportType').value = 'Problem';
+    $('supportDetails').value = summary + '\n\nWhat I was doing: ';
+  }
+  const current = document.querySelector('.view.active');
+  if (current && current.id !== 'supportView') supportReturn = current.id;
+  $('supportBack').textContent = supportReturn === 'settingsView' ? '‹ Settings' : '‹ Back';
+  $('supportError').hidden = $('supportFallback').hidden = true;
+  showView('supportView');
+  $('supportTitle').focus();
+}
 
-/** Report a Problem: GitHub's issues page for My Books, in a new tab (the details stay in the message, to copy). */
 function openReportPage() {
-  window.open(REPORT_URL, '_blank', 'noopener');
+  openSupport('Something went wrong while using My Books.');
+}
+
+function createSupportEmail() {
+  const draft = bookSupport.prepare({
+    name: $('supportName').value, email: $('supportEmail').value,
+    type: $('supportType').value, details: $('supportDetails').value,
+  }, {
+    version: APP_VERSION, online: navigator.onLine !== false,
+    syncStatus: $('startRetryBtn') ? 'Unavailable' : syncStatus().word,
+  });
+  if (draft.error) {
+    $('supportError').textContent = draft.error;
+    $('supportError').hidden = false;
+    $('support' + draft.field).focus();
+    return;
+  }
+  $('supportError').hidden = true;
+  $('supportFallback').hidden = false;
+  location.href = draft.url;
 }
 
 function showSyncProblemSheet(e) {
@@ -1918,7 +2156,7 @@ function showSyncProblemSheet(e) {
           el('p', { class: 'sheet-note', text: `Details: ${e.details}` }),
         ],
       buttons: [{ label: 'Sync Now', onClick: () => runSync({ manual: true }) }]
-        .concat(space ? [] : [{ label: 'Report a Problem', secondary: true, onClick: openReportPage }])
+        .concat(space ? [] : [{ label: 'Report a Problem', secondary: true, onClick: () => openSupport('My Books could not sync on this device.') }])
         .concat([{ label: 'Not Now', secondary: true }]),
     });
   } else if (e.kind === 'locked') {
@@ -1937,7 +2175,7 @@ function showSyncProblemSheet(e) {
     showSheet({
       title: 'Your synced library is too large',
       body: [el('p', { text: e.message })],
-      buttons: [{ label: 'OK' }],
+      buttons: [{ label: 'Review Covers…', onClick: reviewCovers }, { label: 'OK', secondary: true }],
     });
   } else if (e.kind === 'bad') {
     showSheet({
@@ -1954,6 +2192,7 @@ function showSyncProblemSheet(e) {
 /** After a sync changed the library: show it as it is now (never during an edit). */
 async function refreshAfterSync() {
   if ($('listView').classList.contains('active')) await renderListView();
+  else if ($('syncView').classList.contains('active')) refreshCapacity();
   else if ($('detailView').classList.contains('active') && $('viewNavRow').style.display !== 'none' && state.currentDetailId) await renderDetailView();
 }
 
@@ -1992,7 +2231,7 @@ function showSetupFailure(e) {
       ],
       buttons: [{ label: 'Try Again', onClick: () => { $('syncPassInput').value = ''; $('syncPassAgainInput').value = ''; $('syncPassInput').focus(); } }],
     });
-  } else if (err.kind === 'newer' || err.kind === 'bad') {
+  } else if (err.kind === 'newer' || err.kind === 'bad' || err.kind === 'size') {
     showSyncProblemSheet(err);
   } else if (err.kind === 'rate') {
     showSetupError(`GitHub asked My Books to wait. Try again after ${sync.shortTime(err.until, Date.now())}.`);
@@ -2001,7 +2240,7 @@ function showSetupFailure(e) {
   } else if (err.kind === 'space') {
     showSetupError('This device is out of space, so sync wasn’t turned on. Free some space (Settings › EPUB books › On this device lists the copies you can remove), then tap Turn On Sync again.');
   } else if (err.kind === 'device') {
-    showSetupError(`My Books couldn’t read or save your library on this device, so sync wasn’t turned on. Close My Books completely and open it again, then try again. If it happens again, use Report a problem in Settings. Details: ${err.details}`);
+    showSetupError(`My Books couldn’t read or save your library on this device, so sync wasn’t turned on. Close My Books completely and open it again, then try again. If it happens again, use Contact support in Settings. Details: ${err.details}`);
   } else {
     showSetupError(err.message);
   }
@@ -2023,35 +2262,41 @@ async function turnOnSync() {
   button.disabled = true;
   button.textContent = 'Turning On…';
   try {
-    const found = await gist.findSyncGist(token);
-    const now = new Date().toISOString();
-    let settings;
-    let counts = null;
-    if (!found) {
-      const salt = sync.newSalt();
-      const key = await sync.deriveKey(pass, salt);
-      const content = sync.buildContent(await db.getAllRecords(), now, await syncRun.copies());
-      const sealed = await sync.seal(content, key, salt);
-      const created = await gist.createGist(token, sealed);
-      settings = {
-        token, gistId: created.id, salt: sync.toBase64(salt), key, fileSize: sealed.length,
-        seenVersion: created.version, seenKey: sync.libraryKey(content.books, content.deleted, content.positions), lastSynced: now,
-      };
-    } else {
-      const file = await gist.readFile(token, found.id);
-      const salt = sync.readEnvelope(file.content).salt;
-      const key = await sync.deriveKey(pass, salt);
-      const remote = await sync.openFile(file.content, key);
-      counts = (await syncRun.applyRemote(remote.parsed)).counts;
-      settings = { token, gistId: found.id, salt: sync.toBase64(salt), key, fileSize: file.content.length, seenVersion: file.version, seenKey: remote.key, lastSynced: null };
-    }
-    await db.saveSyncSettings(settings);
+    const { settings, counts, found } = await syncRun.exclusive(async () => {
+      if (await db.getSyncSettings()) throw new sync.SyncError('http', 'Sync is already set up. Reopen My Books.');
+      const found = await gist.findSyncGist(token);
+      const now = new Date().toISOString();
+      let settings;
+      let counts = null;
+      if (!found) {
+        const salt = sync.newSalt();
+        const key = await sync.deriveKey(pass, salt);
+        const content = await syncRun.content(now);
+        const sealed = await sync.seal(content, key, salt);
+        const created = await gist.createGist(token, sealed);
+        settings = {
+          token, gistId: created.id, salt: sync.toBase64(salt), key, fileSize: sealed.length,
+          seenVersion: created.version, seenKey: await syncRun.key(content), lastSynced: now,
+        };
+      } else {
+        const file = await gist.readFile(token, found.id);
+        const salt = sync.readEnvelope(file.content).salt;
+        const key = await sync.deriveKey(pass, salt);
+        const remote = await sync.openFile(file.content, key);
+        counts = (await syncRun.applyRemote(remote.parsed)).counts;
+        settings = { token, gistId: found.id, salt: sync.toBase64(salt), key, fileSize: file.content.length, seenVersion: file.version, seenKey: await sync.digest(remote.key), lastSynced: null };
+      }
+      settings.session = records.newUid();
+      if (!await db.saveSyncSettings(settings, null)) throw new sync.SyncError('http', 'Sync was set up in another tab. Reopen My Books.');
+      return { settings, counts, found };
+    });
     Object.assign(syncState, { settings, problem: null, retrying: null, pausedUntil: 0, unreachable: false });
     if (found) await runSync({ manual: true });
+    else { await checkPending(); if (syncState.pending) onLibraryChanged(); }
     renderSync();
     ['syncTokenInput', 'syncPassInput', 'syncPassAgainInput'].forEach((id) => { $(id).value = ''; });
     openSyncView();
-    if (counts) {
+    if (counts && !syncState.problem && !syncState.retrying && !syncState.unreachable && !syncState.pausedUntil) {
       showSheet({
         title: 'Sync is on',
         body: [countsRow(counts), el('p', { class: 'sheet-note', text: 'Your synced library and this device’s are now one. Newer changes won; a book deleted on either side stays deleted.' })],
@@ -2083,7 +2328,17 @@ function openReplaceTokenSheet() {
 async function replaceToken(token) {
   if (!token || !syncState.settings) return;
   try {
-    await gist.latestVersion(token, syncState.settings.gistId);
+    const expected = syncState.settings;
+    const settings = await syncRun.exclusive(async () => {
+      const current = await db.getSyncSettings();
+      if (!current || current.session !== expected.session || current.gistId !== expected.gistId) return null;
+      const match = await gist.findSyncGist(token, current.gistId);
+      if (!match || match.id !== current.gistId) throw new sync.SyncError('missing', 'Use the same GitHub account.');
+      const next = { ...current, token, session: records.newUid() };
+      return await db.saveSyncSettings(next, current) ? next : null;
+    });
+    if (!settings) { await openSettings(); return; }
+    Object.assign(syncState, { settings, problem: null, retrying: null, pausedUntil: 0 });
   } catch (e) {
     const text = e.kind === 'missing'
       ? 'This token can’t see the gist that holds your synced library. Use a token from the same GitHub account.'
@@ -2091,9 +2346,6 @@ async function replaceToken(token) {
     showSheet({ title: 'The token wasn’t replaced', body: [el('p', { text })], buttons: [{ label: 'OK' }] });
     return;
   }
-  const settings = Object.assign({}, await db.getSyncSettings(), { token });
-  await db.saveSyncSettings(settings);
-  Object.assign(syncState, { settings, problem: null, retrying: null, pausedUntil: 0 });
   await runSync({ manual: true });
 }
 
@@ -2107,7 +2359,7 @@ function confirmTurnOffSync() {
         label: 'Turn Off Sync',
         destructive: true,
         onClick: async () => {
-          await db.clearSyncSettings();
+          await syncRun.exclusive(() => db.clearSyncSettings());
           clearTimeout(syncState.timer);
           clearTimeout(syncState.retryTimer);
           Object.assign(syncState, { settings: null, problem: null, retrying: null, pausedUntil: 0, unreachable: false, pending: false });
@@ -2123,6 +2375,13 @@ function confirmTurnOffSync() {
 // ---------- Wiring ----------
 
 function wireEvents() {
+  $('supportOpen').addEventListener('click', () => openSupport());
+  $('supportBack').addEventListener('click', () => {
+    showView(supportReturn);
+    if (supportReturn === 'settingsView') $('supportOpen').focus();
+  });
+  $('supportCreate').addEventListener('click', createSupportEmail);
+  $('supportView').addEventListener('input', () => { $('supportError').hidden = true; });
   $('navAdd').addEventListener('click', () => showView('addView'));
   $('navSettings').addEventListener('click', openSettings);
   $('addBackBtn').addEventListener('click', goToLibrary);
@@ -2194,6 +2453,14 @@ function wireEvents() {
   $('refreshOnlineBtn').addEventListener('click', refreshCurrentBookFromOnline);
   $('deleteBookBtn').addEventListener('click', deleteCurrentBook);
   $('unlinkEpubBtn').addEventListener('click', confirmUnlinkEpub);
+  $('removeCoverBtn').addEventListener('click', () => {
+    coverRequest++;
+    $('editDoneBtn').disabled = false;
+    state.editCoverValue = '';
+    updateEditCoverPreview();
+  });
+  $('reviewCoversRow').addEventListener('click', reviewCovers);
+  $('reviewLocalCoversRow').addEventListener('click', reviewCovers);
   $('editCoverFileInput').addEventListener('change', handleCoverFileSelected);
   $('editCover').addEventListener('paste', handleCoverPaste);
   $('editCategory').addEventListener('change', (e) => handleValueSelectChange('category', e));
@@ -2347,20 +2614,32 @@ function restartIntoUpdate() {
 // ---------- Start-up ----------
 
 /**
- * Once, before the database moves to version 2: offers to back up the
+ * Once, before the database moves to version 3: offers to back up the
  * library as it is. Resolves when the user has chosen (after the download
  * when they back up).
  */
-function askForBackupFirst(v1Books) {
+function askForBackupFirst(backup) {
   return new Promise((resolve) => {
-    showSheet({
+    // Starting a download doesn't prove it was saved (especially on iOS).
+    const offer = () => showSheet({
       title: 'Back up your library first',
-      body: [el('p', { text: 'My Books is changing how it keeps your library. Your books stay as they are, but a backup lets you restore them if anything goes wrong.' })],
+      body: [el('p', { text: 'My Books is updating storage on this device. Older versions cannot open the updated library. Back up first and keep the original EPUB files separately.' })],
       buttons: [
-        { label: 'Back Up Now', onClick: () => { downloadJson(v1Books, records.backupFileName(new Date())); resolve(); } },
+        { label: 'Back Up Now', onClick: () => {
+          showSheet({
+            title: 'Check your backup',
+            body: [el('p', { text: 'Make sure the JSON file was saved before updating this library. The file contains private reading data and is unencrypted.' })],
+            buttons: [
+              { label: 'Continue Upgrade', onClick: resolve },
+              { label: 'Back', secondary: true, onClick: offer },
+            ],
+          });
+          downloadJson(backup, records.backupFileName(new Date()));
+        } },
         { label: 'Continue Without a Backup', secondary: true, onClick: resolve },
       ],
     });
+    offer();
   });
 }
 
@@ -2448,6 +2727,7 @@ async function init() {
   try {
     const stored = await sayBlockedIfSlow(db.peekStoredLibrary());
     if (stored.version === 1 && stored.books.length > 0) await askForBackupFirst(stored.books);
+    if (stored.version === 2 && stored.books.length > 0) await askForBackupFirst(backupWithPositions(stored.books, stored.copies));
     await sayBlockedIfSlow(db.openDB());
   } catch (err) {
     showStartFailure(err, true);
@@ -2460,7 +2740,6 @@ async function init() {
     await openBookFromAddress();
     startServiceWorker();
     await startSync();
-    shrinkLargeCovers().catch((e) => console.warn('Covers could not be shrunk:', e));
   } catch (err) {
     showStartFailure(err, false);
   }
@@ -2494,7 +2773,7 @@ function showStartFailure(err, storage) {
     .concat([
       el('button', { class: 'big-button', id: 'startRetryBtn', text: 'Try Again', onclick: () => location.reload() }),
       storage ? el('a', { class: 'big-button secondary', href: '../guide/#storage', target: '_blank', rel: 'noopener', text: 'Help in the Guide' }) : null,
-      el('button', { class: 'big-button secondary', text: 'Report a Problem', onclick: openReportPage }),
+      el('button', { class: 'big-button secondary', text: 'Report a Problem', onclick: () => openSupport('My Books could not open the library on this device.') }),
       el('p', { class: 'group-note', text: `Details: ${logic.problemDetails(err)}` }),
     ].filter(Boolean)));
   $('announcement').hidden = true;

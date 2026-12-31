@@ -76,19 +76,26 @@ function checkScopes(headers) {
 }
 
 /**
- * The token owner's gist holding the sync file: { id } of the most
- * recently updated one, or null when there is none.
+ * The token owner's gist holding the sync file: { id } of the only
+ * matching secret gist, or null when there is none.
  */
-async function findSyncGist(token) {
+async function findSyncGist(token, expectedId) {
   const found = [];
   for (let page = 1; page <= LIST_PAGES; page++) {
     const { data, headers } = await githubRequest(token, `/gists?per_page=100&page=${page}`);
     if (page === 1) checkScopes(headers);
-    if (!Array.isArray(data)) break;
+    if (!Array.isArray(data)) throw new sync.SyncError('bad', 'GitHub did not return a list of gists.');
+    if (expectedId) {
+      const existing = data.find((g) => g.id === expectedId && g.files && g.files[sync.FILE_NAME]);
+      if (existing && existing.public === false) return { id: existing.id };
+    }
+    if (page === LIST_PAGES && data.length === 100) throw new sync.SyncError('http', 'Too many gists to identify the correct library safely.');
     data.filter((g) => g && g.files && g.files[sync.FILE_NAME]).forEach((g) => found.push(g));
     if (data.length < 100) break;
   }
-  found.sort((a, b) => String(b.updated_at).localeCompare(String(a.updated_at)));
+  if (expectedId) return null;
+  if (found.length > 1) throw new sync.SyncError('http', 'More than one gist contains mybooks-sync.json. Check your gists before setting up sync.');
+  if (found.length && found[0].public !== false) throw new sync.SyncError('http', 'The matching gist must be secret. Check its visibility in GitHub.');
   return found.length ? { id: found[0].id } : null;
 }
 
@@ -119,6 +126,7 @@ async function latestVersion(token, id) {
  */
 async function readFile(token, id) {
   const { data } = await githubRequest(token, `/gists/${encodeURIComponent(id)}`);
+  if (data.public !== false) throw new sync.SyncError('http', 'The sync gist must be secret. Check its visibility in GitHub.');
   const file = data.files && data.files[sync.FILE_NAME];
   if (!file) throw new sync.SyncError('missing', 'The gist no longer holds your synced library.');
   let content = file.content;

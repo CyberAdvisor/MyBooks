@@ -19,7 +19,7 @@ const { IDBFactory, IDBKeyRange } = require('fake-indexeddb');
 const APP_DIR = __dirname;
 const WEBSITE_PAGES = ['guide', 'privacy', 'security', 'limitations'];
 const HTML = fs.readFileSync(path.join(APP_DIR, 'index.html'), 'utf8');
-const JS_FILES = ['js/logic.js', 'js/records.js', 'js/epubs.js', 'js/db.js', 'js/api.js', 'js/csv.js', 'js/rating.js', 'js/epubfile.js', 'js/sync.js', 'js/gist.js', 'js/syncrun.js', 'js/app.js'];
+const JS_FILES = ['js/logic.js', 'js/records.js', 'js/epubs.js', 'js/db.js', 'js/api.js', 'js/csv.js', 'js/rating.js', 'js/epubfile.js', 'js/sync.js', 'js/gist.js', 'js/syncrun.js', 'js/support.js', 'js/app.js'];
 
 let pass = 0, fail = 0;
 const failures = [];
@@ -380,7 +380,7 @@ await test('pages carry a Content Security Policy and load nothing inline or fro
   manifest.icons.forEach((icon) => assert.ok(sw.appFiles(sw.VERSION).includes(icon.src), `sw.js doesn't keep ${icon.src}`));
 });
 
-// ---------- Database version 2: the upgrade from version 1 ----------
+// ---------- Database version 3: upgrades from versions 1 and 2 ----------
 
 await test('upgrade from a version-1 library: backup offered once, statuses mapped, ids and change times added, nothing else changed', async () => {
   const factory = await v1Factory([
@@ -395,6 +395,9 @@ await test('upgrade from a version-1 library: backup offered once, statuses mapp
   assert.strictEqual(d.getElementById('sheetTitle').textContent, 'Back up your library first');
 
   clickSheetButton(window, 'Back Up Now');
+  assert.strictEqual(window.document.getElementById('sheetTitle').textContent, 'Check your backup');
+  assert.ok((await window.db.peekStoredLibrary()).version < 3, 'upgrade waits for confirmation');
+  clickSheetButton(window, 'Continue Upgrade');
   await wait(30);
   assert.strictEqual(window.downloads.length, 1);
   const saved = JSON.parse(await window.downloads[0].text());
@@ -415,11 +418,142 @@ await test('upgrade from a version-1 library: backup offered once, statuses mapp
   assert.ok(d.getElementById('listContent').textContent.includes('Dune'));
 
   const conn = await window.db.openDB();
-  assert.strictEqual(conn.version, 2);
+  assert.strictEqual(conn.version, 3);
   assert.ok(conn.objectStoreNames.contains('epubs'));
 
   const again = await createApp({ factory });
   assert.strictEqual(again.document.getElementById('sheet').hidden, true, 'asked once: an upgraded library is not asked again');
+});
+
+await test('version 2 upgrade backs up positions, splits file storage and leaves position-only records intact', async () => {
+  const factory = new IDBFactory();
+  const stamp = '2026-01-01T00:00:00.000Z';
+  const hash = 'a'.repeat(64);
+  await new Promise((resolve, reject) => {
+    const req = factory.open('book_library', 2);
+    req.onupgradeneeded = () => {
+      const books = req.result.createObjectStore('books', { keyPath: 'id', autoIncrement: true });
+      const copies = req.result.createObjectStore('epubs', { keyPath: 'bookId' });
+      for (const id of [1, 2]) {
+        books.add(v1Book({ id, title: 'Volume ' + id, author: 'Test', uid: 'volume-' + id, status: 'Reading',
+          modifiedAt: stamp, epubHash: hash, epubName: 'book.epub', epubSize: 3 }));
+        copies.add({ bookId: id, bytes: id === 1 ? new Uint8Array([9, 8, 7]).buffer : null, hash, name: 'book.epub',
+          size: 3, cfi: 'epubcfi(/6/2)', fraction: 0.3, chapter: 'Introduction', positionAt: stamp });
+      }
+    };
+    req.onsuccess = () => { req.result.close(); resolve(); };
+    req.onerror = () => reject(req.error);
+  });
+  const window = await createApp({ factory });
+  assert.strictEqual(window.document.getElementById('sheetTitle').textContent, 'Back up your library first');
+  clickSheetButton(window, 'Back Up Now');
+  assert.strictEqual(window.document.getElementById('sheetTitle').textContent, 'Check your backup');
+  assert.ok((await window.db.peekStoredLibrary()).version < 3, 'upgrade waits for confirmation');
+  clickSheetButton(window, 'Continue Upgrade');
+  await wait(50);
+  const backup = JSON.parse(await window.downloads[0].text());
+  assert.strictEqual(backup.books.length, 2);
+  assert.strictEqual(backup.positions.length, 2);
+  assert.ok(!JSON.stringify(backup).includes('"bytes"'));
+  const { allRecords, copies } = await window.db.snapshot();
+  assert.strictEqual(allRecords.length, 2);
+  assert.ok(copies.every((copy) => !('bytes' in copy) && !('blob' in copy) && copy.positionAt === stamp));
+  assert.deepStrictEqual(Array.from(copies, (c) => c.hasFile), [true, false]);
+  assert.strictEqual((await window.db.getEpub(2)).bytes, null);
+  await window.db.saveReadingPosition(1, { cfi: 'epubcfi(/6/4)', fraction: 0.5, chapter: 'Middle' });
+  assert.deepStrictEqual(Array.from(new Uint8Array((await window.db.getEpub(1)).bytes)), [9, 8, 7]);
+  const again = await createApp({ factory });
+  assert.strictEqual(again.document.getElementById('sheet').hidden, true);
+  assert.strictEqual((await again.db.getEpubMetadata(1)).fraction, 0.5);
+  await again.db.removeEpubCopy(1);
+  assert.strictEqual((await again.db.getEpub(1)).bytes, null);
+  assert.strictEqual((await again.db.getEpubMetadata(1)).fraction, 0.5);
+});
+
+await test('a different EPUB linked remotely leaves the local file intact until explicit unlink or deletion', async () => {
+  const window = await createApp();
+  const db = window.db;
+  const info = { name: 'a.epub', size: 1, hash: 'a'.repeat(64) };
+  const id = await db.addBookWithEpub({ ...db.emptyBook(), title: 'Original', author: 'Test' }, new Uint8Array([99]).buffer, info);
+  const current = await db.getBook(id);
+  await wait(5);
+  const stamp = new Date().toISOString();
+  const remote = window.records.applyChanges(current, { epubHash: 'b'.repeat(64), epubName: 'b.epub' }, stamp);
+  const parsed = window.sync.parseContent(window.sync.buildContent([remote], stamp, [])).parsed;
+  await db.mergeLibrary(parsed, false, false);
+  assert.strictEqual((await db.getBook(id)).epubHash, remote.epubHash);
+  const local = await db.getEpub(id);
+  assert.strictEqual(local.hash, info.hash);
+  assert.deepStrictEqual(Array.from(new Uint8Array(local.bytes)), [99]);
+  await db.unlinkEpub(id);
+  assert.strictEqual(await db.getEpub(id), null);
+});
+
+await test('a stale reader cannot overwrite a replacement file, and a failed position write rolls back replacement', async () => {
+  const window = await createApp();
+  const db = window.db;
+  const info = { name: 'a.epub', size: 1, hash: 'a'.repeat(64) };
+  const id = await db.addBookWithEpub({ ...db.emptyBook(), title: 'Original', author: 'Test' }, new Uint8Array([99]).buffer, info);
+  const place = { cfi: 'epubcfi(/6/4)', fraction: 0.4, chapter: 'Middle' };
+  await db.saveReadingPosition(id, place, info.hash);
+  const stamp = (await db.getEpubMetadata(id)).positionAt;
+  await wait(5);
+  await db.saveReadingPosition(id, place, info.hash);
+  assert.strictEqual((await db.getEpubMetadata(id)).positionAt, stamp, 'no redundant timestamp');
+  const { allRecords, copies } = await db.snapshot();
+  const parsed = window.sync.parseContent(window.sync.buildContent(allRecords, new Date().toISOString(), copies)).parsed;
+  await db.attachEpub(id, new Uint8Array([77]).buffer, { ...info, hash: 'b'.repeat(64) });
+  await assert.rejects(db.saveReadingPosition(id, { ...place, cfi: 'epubcfi(/6/8)' }, info.hash), /linked EPUB changed/);
+  assert.strictEqual((await db.getEpubMetadata(id)).cfi, place.cfi, 'confirmed file replacement retains the old place');
+  const conn = await db.openDB();
+  // Abort the transaction after both old stores have been cleared and the new book inserted.
+  const transaction = conn.transaction.bind(conn);
+  conn.transaction = (...args) => {
+    const tx = transaction(...args);
+    const store = tx.objectStore('epubs');
+    const put = store.put.bind(store);
+    store.put = (row) => {
+      const req = put(row);
+      req.onsuccess = () => tx.abort();
+      return req;
+    };
+    return tx;
+  };
+  try { await assert.rejects(db.mergeLibrary(parsed, true)); } finally { conn.transaction = transaction; }
+  assert.strictEqual((await db.getBook(id)).epubHash, 'b'.repeat(64));
+  assert.deepStrictEqual(Array.from(new Uint8Array((await db.getEpub(id)).bytes)), [77]);
+  const result = await db.mergeLibrary(parsed, true);
+  const restored = (await db.getAllBooks())[0];
+  assert.deepStrictEqual(Array.from(result.moved), [restored.id]);
+  const copy = await db.getEpub(restored.id);
+  assert.strictEqual(copy.cfi, place.cfi);
+  assert.strictEqual(copy.bytes, null);
+});
+
+await test('an aborted upgrade leaves the old library intact and the next attempt upgrades once', async () => {
+  const factory = await v1Factory(Array.from({ length: 500 }, (_, i) => v1Book({ title: 'Story ' + i, author: 'Test' })));
+  const open = factory.open.bind(factory);
+  factory.open = (name, version) => {
+    const req = open(name, version);
+    if (name === 'book_library' && version === 3) {
+      req.addEventListener('upgradeneeded', () => {
+        const tx = req.transaction;
+        tx.objectStore('books').get(1).onsuccess = () => tx.abort();
+      });
+    }
+    return req;
+  };
+  const window = await createApp({ factory });
+  clickSheetButton(window, 'Continue Without a Backup');
+  await waitFor(() => window.document.getElementById('startRetryBtn'));
+  const old = await window.db.peekStoredLibrary();
+  assert.strictEqual(old.version, 1);
+  assert.ok(old.books.every((b) => !b.uid && b.status === 'To Read'));
+  factory.open = open;
+  const upgraded = await window.db.getAllBooks();
+  assert.strictEqual(upgraded.length, 500);
+  assert.strictEqual(new Set(upgraded.map((book) => book.uid)).size, 500);
+  assert.ok(upgraded.every((book) => book.status === 'Next Up'));
 });
 
 await test('upgrade: Continue Without a Backup upgrades without a download', async () => {
@@ -447,7 +581,7 @@ await test('upgrade waits for another tab: "Close other My Books tabs", then car
 await test('a newer version in another tab: this tab lets the database go and says "My Books was updated"', async () => {
   const factory = new IDBFactory();
   const window = await createApp({ factory });
-  await new Promise((resolve) => { const r = factory.open('book_library', 3); r.onsuccess = () => { r.result.close(); resolve(); }; });
+  await new Promise((resolve) => { const r = factory.open('book_library', 4); r.onsuccess = () => { r.result.close(); resolve(); }; });
   const d = window.document;
   assert.strictEqual(d.getElementById('sheetTitle').textContent, 'My Books was updated');
   assert.deepStrictEqual(Array.from(d.querySelectorAll('#sheetButtons button')).map((b) => b.textContent), ['Reload']);
@@ -1153,6 +1287,7 @@ await test('backups carry the EPUB link (not the file); Restore brings the link 
   const d = window.document;
   const id = await window.db.addBook(Object.assign(window.db.emptyBook(), { title: 'Dune', author: 'Frank Herbert' }));
   await window.db.attachEpub(id, await epubFile('dune.epub').arrayBuffer(), { name: 'dune.epub', size: 10, hash: 'c'.repeat(64) });
+  await window.db.saveReadingPosition(id, { cfi: 'epubcfi(/6/4)', fraction: 0.35, chapter: 'Two' });
   await window.handleBackupNow();
   const backup = JSON.parse(await window.downloads[0].text());
   assert.deepStrictEqual([backup.books[0].epubName, backup.books[0].epubSize, backup.books[0].epubHash], ['dune.epub', 10, 'c'.repeat(64)]);
@@ -1160,8 +1295,11 @@ await test('backups carry the EPUB link (not the file); Restore brings the link 
 
   const other = await createApp();
   await other.handleRestoreFile({ target: { files: [fakeFile(JSON.stringify(backup))], value: 'x' } });
+  assert.strictEqual(other.document.getElementById('sheetTitle').textContent, 'Restore from backup?');
+  clickSheetButton(other, 'Restore');
   await wait(30);
   const restored = (await other.db.getAllBooks())[0];
+  assert.strictEqual((await other.db.getEpub(restored.id)).fraction, 0.35);
   await other.openDetail(restored.id);
   assert.strictEqual(other.document.getElementById('epubRow').querySelector('.field-value').textContent, 'Not on this deviceFind…');
 });
@@ -1276,10 +1414,10 @@ await test('Categories: built from the books, Uncategorized when some book has n
   await window.db.addBook(Object.assign(window.db.emptyBook(), { title: 'Has Category', author: 'A', category: 'Fiction' }));
   await window.db.addBook(Object.assign(window.db.emptyBook(), { title: 'No Category', author: 'B' }));
   d.querySelector('#librarySegmented .segment[data-mode="categories"]').click();
-  await wait();
+  await waitFor(() => d.querySelector('#listContent .row[data-index-value="Uncategorized"]'));
   assert.deepStrictEqual(Array.from(d.querySelectorAll('#listContent .row')).map((r) => r.dataset.indexValue), ['Fiction', 'Uncategorized']);
   d.querySelector('#listContent .row[data-index-value="Uncategorized"]').click();
-  await wait();
+  await waitFor(() => d.querySelector('#listContent .row[data-book-id] .row-title'));
   assert.ok(d.getElementById('listContent').textContent.includes('No Category'));
   assert.ok(!d.getElementById('listContent').textContent.includes('Has Category'));
   assert.strictEqual(d.getElementById('libraryDrilldownBackBtn').textContent, '‹ Category');
@@ -1403,13 +1541,15 @@ await test('Restore and Replace Library: a failure saving on this device says so
     format: 'mybooks-backup', version: 2, exportedAt: '2026-12-07T00:00:00.000Z', deleted: [],
     books: [Object.assign(window.db.emptyBook(), { uid: 'f1', title: 'From Backup', author: 'B', modifiedAt: '2026-12-01T00:00:00.000Z' })],
   };
-  window.db.putRecords = async () => { throw new Error('Transaction aborted'); };
+  window.db.mergeLibrary = async () => { throw new Error('Transaction aborted'); };
   await window.handleRestoreFile({ target: { files: [fakeFile(JSON.stringify(backup))], value: 'x' } });
+  assert.strictEqual(window.document.getElementById('sheetTitle').textContent, 'Restore from backup?');
+  clickSheetButton(window, 'Restore');
   await wait(30);
   assert.strictEqual(d.getElementById('sheetTitle').textContent, 'The backup couldn’t be restored');
   assert.match(d.getElementById('sheetBody').textContent, /Nothing in your library was changed/);
   assert.deepStrictEqual(Array.from(d.querySelectorAll('#sheetButtons button')).map((x) => x.textContent), ['OK', 'Report a Problem']);
-  window.db.replaceLibrary = async () => { throw Object.assign(new Error('quota'), { name: 'QuotaExceededError' }); };
+  window.db.mergeLibrary = async () => { throw Object.assign(new Error('quota'), { name: 'QuotaExceededError' }); };
   await window.handleReplaceFile({ target: { files: [Object.assign(fakeFile(JSON.stringify(backup)), { name: 'b.json' })], value: 'x' } });
   await wait(30);
   clickSheetButton(window, 'Replace Library');
@@ -1482,7 +1622,7 @@ await test('Settings › Categories: a category no book uses disappears; rename 
 
 // ---------- Backup and Restore ----------
 
-await test('Back Up Now downloads a version-2 backup with books and deletions', async () => {
+await test('Back Up Now downloads a version-3 backup with books and deletions', async () => {
   const window = await createApp();
   window.confirm = () => true;
   await window.db.addBook(Object.assign(window.db.emptyBook(), { title: 'Kept', author: 'A' }));
@@ -1504,6 +1644,8 @@ await test('Restore merges book by book and shows what changed; the library is n
     books: [Object.assign(window.db.emptyBook(), { uid: 'f1', title: 'From Backup', author: 'B', status: 'Read', finished: '2026-11-30', modifiedAt: '2026-12-01T00:00:00.000Z' })],
   };
   await window.handleRestoreFile({ target: { files: [fakeFile(JSON.stringify(backup))], value: 'x' } });
+  assert.strictEqual(window.document.getElementById('sheetTitle').textContent, 'Restore from backup?');
+  clickSheetButton(window, 'Restore');
   await wait(30);
   assert.strictEqual(d.getElementById('sheetTitle').textContent, 'Restore complete');
   assert.deepStrictEqual(Array.from(d.querySelectorAll('.sheet-count-value')).map((x) => x.textContent), ['1', '0', '0', '0']);
@@ -1513,6 +1655,8 @@ await test('Restore merges book by book and shows what changed; the library is n
   assert.strictEqual(books.find((b) => b.uid === 'f1').finished, '2026-11-30');
 
   await window.handleRestoreFile({ target: { files: [fakeFile(JSON.stringify(backup))], value: 'x' } });
+  assert.strictEqual(window.document.getElementById('sheetTitle').textContent, 'Restore from backup?');
+  clickSheetButton(window, 'Restore');
   await wait(30);
   assert.deepStrictEqual(Array.from(d.querySelectorAll('.sheet-count-value')).map((x) => x.textContent), ['0', '0', '0', '1'], 'the same file again changes nothing');
 });
@@ -1559,6 +1703,8 @@ await test('Restore of a version-1 backup (a v1.6 file) adds what is missing and
     v1Book({ id: 2, title: 'Emma', author: 'Jane Austen', status: 'Waiting', source: ['Library'] }),
   ];
   await window.handleRestoreFile({ target: { files: [fakeFile(JSON.stringify(v1))], value: 'x' } });
+  assert.strictEqual(window.document.getElementById('sheetTitle').textContent, 'Restore from backup?');
+  clickSheetButton(window, 'Restore');
   await wait(30);
   assert.deepStrictEqual(Array.from(d.querySelectorAll('.sheet-count-value')).map((x) => x.textContent), ['1', '0', '0', '1']);
   assert.strictEqual((await window.db.getBook(id)).notes, 'mine');
@@ -2044,9 +2190,78 @@ await test('Settings › Sync shows the synced file\'s size, and warns as it nea
   assert.strictEqual(a.sync.sizeWarning(2 * 1024 * 1024), '');
 });
 
+await test('cover review works offline before setup, keeps originals until confirmed, and supports a backup', async () => {
+  const w = await createApp();
+  const add = (title, coverUrl) => w.db.addBook({ ...w.db.emptyBook(), title, coverUrl });
+  const original = 'data:image/jpeg;base64,' + 'a'.repeat(26000);
+  const id = await add('Big image', original);
+  await add('Smaller image', 'data:image/png;base64,YWJj');
+  await add('Online', 'https://example.org/cover.jpg');
+  const report = await w.coverReport();
+  assert.strictEqual(report.images.length, 2);
+  assert.strictEqual(report.total, 19503);
+  assert.strictEqual(report.external, 1);
+  assert.ok(report.bytes > 0);
+  assert.strictEqual(await w.db.getSyncSettings(), null);
+  await w.reviewCovers();
+  assert.match(w.document.getElementById('sheetBody').textContent, /Big image.*Smaller image/);
+  clickSheetButton(w, 'Optimize Covers…');
+  clickSheetButton(w, 'Back Up Now');
+  await waitFor(() => w.downloads.length === 1);
+  assert.ok((await w.downloads[0].text()).includes(original));
+  assert.strictEqual((await w.db.getBook(id)).coverUrl, original);
+  w.resizeDataUrl = async () => 'data:image/jpeg;base64,YWJj';
+  clickSheetButton(w, 'Optimize Covers');
+  await waitFor(() => w.document.getElementById('sheetTitle').textContent === 'Cover review');
+  assert.strictEqual((await w.db.getBook(id)).coverUrl, 'data:image/jpeg;base64,YWJj');
+});
+
+await test('cover optimization skips images changed while resizing', async () => {
+  const w = await createApp();
+  const id = await w.db.addBook({ ...w.db.emptyBook(), title: 'Test', coverUrl: 'data:image/jpeg;base64,' + 'a'.repeat(26000) });
+  const latest = 'https://example.org/new.jpg';
+  const changed = await w.shrinkLargeCovers(async () => {
+    await w.db.updateBook(id, { coverUrl: latest });
+    return 'data:image/jpeg;base64,YWJj';
+  });
+  assert.strictEqual(changed, 0);
+  assert.strictEqual((await w.db.getBook(id)).coverUrl, latest);
+});
+
+await test('cover resizing reduces quality before dimensions and never falls back to the full image', async () => {
+  const w = await createApp();
+  const attempts = [];
+  w.Image = class { set src(url) { this.width = 600; this.height = 900; this.onload(); } };
+  w.HTMLCanvasElement.prototype.getContext = () => ({ drawImage() {} });
+  w.HTMLCanvasElement.prototype.toDataURL = function encode(type, quality) {
+    attempts.push([this.height, quality]);
+    return 'data:image/jpeg;base64,' + 'a'.repeat(this.height > 300 ? 26000 : 20480);
+  };
+  assert.strictEqual(w.coverBytes(await w.resizeDataUrl('original')), 15360);
+  assert.deepStrictEqual(attempts, [[360, 0.7], [360, 0.6], [360, 0.5], [300, 0.7]]);
+  w.HTMLCanvasElement.prototype.getContext = () => null;
+  assert.strictEqual(await w.resizeDataUrl('original'), '');
+});
+
+await test('a failed cover replacement keeps the previous cover and Remove Cover waits for Done', async () => {
+  const w = await createApp();
+  const original = 'https://example.org/cover.jpg';
+  const id = await w.db.addBook({ ...w.db.emptyBook(), title: 'Book', coverUrl: original });
+  await w.openDetail(id);
+  await w.enterEditMode();
+  w.resizeImageToDataUrl = async () => '';
+  await w.setEditCover({});
+  assert.strictEqual(w.document.getElementById('sheetTitle').textContent, 'Cover unchanged');
+  clickSheetButton(w, 'OK');
+  w.document.getElementById('removeCoverBtn').click();
+  assert.strictEqual((await w.db.getBook(id)).coverUrl, original);
+  await w.saveEdit();
+  assert.strictEqual((await w.db.getBook(id)).coverUrl, '');
+});
+
 await test('covers saved at the old, larger size are shrunk once; small or unchanged ones are left alone', async () => {
   const window = await createApp();
-  const big = 'data:image/jpeg;base64,' + 'b'.repeat(window.logic.LARGE_COVER_CHARS + 10);
+  const big = 'data:image/jpeg;base64,' + 'b'.repeat(60010);
   const small = 'data:image/jpeg;base64,' + 's'.repeat(500);
   const a = await window.db.addBook(Object.assign(window.db.emptyBook(), { title: 'Big', author: 'A', coverUrl: big }));
   const b = await window.db.addBook(Object.assign(window.db.emptyBook(), { title: 'Small', author: 'A', coverUrl: small }));
@@ -2279,8 +2494,8 @@ await test('a sync that fails on this device says so, never "GitHub returned an 
   await setUpSync(b, gh.token, PASS);
   await addBook(b, 'Dune', 'Frank Herbert');
   await waitFor(() => /^Synced /.test(syncLine(b)) && gh.calls.some((c) => c.startsWith('PATCH')));
-  const realPut = a.db.putRecords;
-  a.db.putRecords = async () => { throw Object.assign(new Error('The quota has been exceeded.'), { name: 'QuotaExceededError' }); };
+  const realPut = a.db.mergeLibrary;
+  a.db.mergeLibrary = async () => { throw Object.assign(new Error('The quota has been exceeded.'), { name: 'QuotaExceededError' }); };
   await syncNow(a);
   const d = a.document;
   assert.strictEqual(d.getElementById('sheetTitle').textContent, 'This device is out of space');
@@ -2288,12 +2503,12 @@ await test('a sync that fails on this device says so, never "GitHub returned an 
   a.openSyncView();
   assert.match(d.getElementById('syncProblemNote').textContent, /out of space.*then tap Sync Now/);
   assert.ok(!/GitHub returned/.test(d.getElementById('syncProblemNote').textContent));
-  a.db.putRecords = async () => { throw new TypeError('x is undefined'); };
+  a.db.mergeLibrary = async () => { throw new TypeError('x is undefined'); };
   await syncNow(a);
   assert.strictEqual(d.getElementById('sheetTitle').textContent, 'Sync failed on this device');
   assert.match(d.getElementById('sheetBody').textContent, /Close My Books completely.*Details: TypeError: x is undefined/);
   assert.deepStrictEqual(Array.from(d.querySelectorAll('#sheetButtons button')).map((x) => x.textContent), ['Sync Now', 'Report a Problem', 'Not Now']);
-  a.db.putRecords = realPut;
+  a.db.mergeLibrary = realPut;
   clickSheetButton(a, 'Sync Now');
   await waitFor(() => /^Synced /.test(syncLine(a)));
   assert.deepStrictEqual(await titles(a), ['Dune']);
@@ -2350,6 +2565,168 @@ await test('Turn Off Sync… keeps the library and the gist; the bottom bar says
   assert.deepStrictEqual(await titles(a), ['Dune']);
   assert.strictEqual(gh.gists.size, 1);
   assert.ok(isActive(a, 'settingsView'));
+});
+
+await test('a legacy comparison value migrates without re-uploading the Gist', async () => {
+  const gh = fakeGitHub();
+  const w = await device(gh);
+  await addBook(w, 'Emma', 'Jane Austen');
+  await setUpSync(w, gh.token, PASS);
+  const settings = await w.db.getSyncSettings();
+  const content = await w.syncRun.content(new Date().toISOString());
+  settings.seenKey = w.sync.libraryKey(content.books, content.deleted, content.positions);
+  delete settings.session;
+  await w.db.saveSyncSettings(settings);
+  await w.syncRun.locked();
+  assert.match((await w.db.getSyncSettings()).seenKey, /^sha256:/);
+  assert.ok(!gh.calls.some((c) => c.startsWith('PATCH')));
+});
+
+await test('two secret Gists block ambiguous setup but a known Gist still accepts its replacement token', async () => {
+  const gh = fakeGitHub();
+  const w = await device(gh);
+  await setUpSync(w, gh.token, PASS);
+  const original = (await w.db.getSyncSettings()).gistId;
+  gh.gists.set('extra', { ...gh.gists.get(original), id: 'extra' });
+  await assert.rejects(w.gist.findSyncGist(gh.token), /More than one/);
+  gh.token = 'ghp_new';
+  await w.replaceToken(gh.token);
+  const stored = await w.db.getSyncSettings();
+  assert.strictEqual(stored.token, gh.token);
+  assert.strictEqual(stored.gistId, original);
+});
+
+await test('turning sync off while a write is busy finishes with no credentials', async () => {
+  const gh = fakeGitHub();
+  const w = await device(gh);
+  await setUpSync(w, gh.token, PASS);
+  let release;
+  const barrier = new Promise((resolve) => { release = resolve; });
+  const write = w.gist.writeFile;
+  let started = false;
+  w.gist.writeFile = async (...args) => { started = true; await barrier; return write(...args); };
+  await addBook(w, 'Emma', 'Jane Austen');
+  await waitFor(() => started);
+  w.confirmTurnOffSync();
+  clickSheetButton(w, 'Turn Off Sync');
+  release();
+  await waitFor(() => syncLine(w) === 'Sync off');
+  assert.strictEqual(await w.db.getSyncSettings(), null);
+  assert.strictEqual(await w.syncRun.locked(), null);
+  assert.deepStrictEqual(await titles(w), ['Emma']);
+});
+
+await test('support validates a local draft, remembers it and protects typed details on Report a Problem', async () => {
+  const w = await createApp();
+  const d = w.document;
+  await w.openSettings();
+  d.getElementById('supportOpen').click();
+  assert.ok(isActive(w, 'supportView'));
+  d.getElementById('supportCreate').click();
+  assert.strictEqual(d.activeElement.id, 'supportName');
+  d.getElementById('supportName').value = 'Alex';
+  d.getElementById('supportEmail').value = 'bad';
+  d.getElementById('supportCreate').click();
+  assert.strictEqual(d.activeElement.id, 'supportEmail');
+  d.getElementById('supportDetails').value = 'Keep me';
+  d.getElementById('supportBack').click();
+  assert.ok(isActive(w, 'settingsView'));
+  w.confirm = () => false;
+  w.openReportPage();
+  assert.strictEqual(d.getElementById('supportDetails').value, 'Keep me');
+  w.confirm = () => true;
+  w.openReportPage();
+  assert.strictEqual(d.getElementById('supportType').value, 'Problem');
+  assert.match(d.getElementById('supportDetails').value, /What I was doing/);
+});
+
+await test('editing notes preserves a rating changed elsewhere while the editor was open', async () => {
+  const w = await createApp();
+  const id = await addBook(w, 'Emma', 'Jane Austen');
+  await w.openDetail(id);
+  await w.enterEditMode();
+  await w.db.updateBook(id, { rating: 5 });
+  w.document.getElementById('editNotes').value = 'Read again';
+  await w.saveEdit();
+  const book = await w.db.getBook(id);
+  assert.strictEqual(book.rating, 5);
+  assert.strictEqual(book.notes, 'Read again');
+});
+
+await test('a deleted or replaced token cannot be restored by a delayed sync completion', async () => {
+  const gh = fakeGitHub();
+  const w = await device(gh);
+  await setUpSync(w, gh.token, PASS);
+  const old = await w.db.getSyncSettings();
+  assert.match(old.seenKey, /^sha256:/);
+  const next = { ...old, token: 'another', session: 'new' };
+  assert.ok(await w.db.saveSyncSettings(next, old));
+  assert.strictEqual(await w.db.saveSyncSettings(old, old), false);
+  assert.strictEqual((await w.db.getSyncSettings()).token, 'another');
+  await w.db.clearSyncSettings();
+  assert.strictEqual(await w.db.saveSyncSettings(next, next), false);
+  assert.strictEqual(await w.db.getSyncSettings(), null);
+});
+
+await test('a competing device that publishes during sealing is merged before PATCH', async () => {
+  const gh = fakeGitHub();
+  const a = await device(gh);
+  const b = await device(gh);
+  await setUpSync(a, gh.token, PASS);
+  await setUpSync(b, gh.token, PASS);
+  a.syncTiming.delayMs = b.syncTiming.delayMs = 60000;
+  await addBook(a, 'A', 'A');
+  await addBook(b, 'B', 'B');
+  const seal = a.sync.seal;
+  a.sync.seal = async (...args) => {
+    a.sync.seal = seal;
+    await b.syncRun.locked();
+    return seal(...args);
+  };
+  await a.syncRun.locked();
+  await b.syncRun.locked();
+  assert.deepStrictEqual(await titles(a), ['A', 'B']);
+  assert.deepStrictEqual(await titles(b), ['A', 'B']);
+  const writes = () => gh.calls.filter((c) => c.startsWith('PATCH')).length;
+  const before = writes();
+  await a.syncRun.locked();
+  assert.strictEqual(writes(), before);
+  a.close(); b.close();
+});
+
+await test('a saved GitHub pause blocks the next sync without another request', async () => {
+  const gh = fakeGitHub();
+  const a = await device(gh);
+  await setUpSync(a, gh.token, PASS);
+  gh.rateLimited = true;
+  await assert.rejects(a.syncRun.locked(), (e) => e.kind === 'rate');
+  const before = gh.calls.length;
+  gh.rateLimited = false;
+  await assert.rejects(a.syncRun.locked(), (e) => e.kind === 'rate' && e.until > Date.now());
+  assert.strictEqual(gh.calls.length, before);
+});
+
+await test('invalid backup positions and cancelled previews cannot alter the library', async () => {
+  const w = await createApp();
+  await addBook(w, 'Original', 'Author');
+  const data = { format: 'mybooks-backup', version: 3, books: [], deleted: [], positions: [{ uid: 'missing' }] };
+  const load = () => w.handleRestoreFile({ target: { files: [fakeFile(JSON.stringify(data))], value: 'x' } });
+  await load();
+  assert.match(w.document.getElementById('sheetTitle').textContent, /can't be restored/);
+  data.positions = [];
+  await load();
+  clickSheetButton(w, 'Cancel');
+  assert.deepStrictEqual(await titles(w), ['Original']);
+});
+
+await test('clearing downloaded covers targets only the linked image cache', async () => {
+  const w = await createApp();
+  const removed = [];
+  w.caches = { delete: async (name) => removed.push(name) };
+  w.confirmClearCovers();
+  clickSheetButton(w, 'Clear Downloaded Covers');
+  await wait(5);
+  assert.deepStrictEqual(removed, ['mybooks-covers']);
 });
 
 console.log(`\n${pass} passed, ${fail} failed`);

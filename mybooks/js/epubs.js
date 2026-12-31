@@ -10,9 +10,9 @@
  * tests them directly.
  *
  * A book links its EPUB by three fields: epubName, epubSize, epubHash (the
- * file's SHA-256, hex). The file itself, the reading position and the
- * progress are kept on this device, in db.js's `epubs` store:
- *   { bookId, bytes, name, size, hash, cfi, fraction, chapter, positionAt }
+ * file's SHA-256, hex). The file itself, kept in `epubFiles`, is separate from the
+ * reading position and metadata in the `epubs` store:
+ *   { bookId, hasFile, name, size, hash, cfi, fraction, chapter, positionAt }
  * Positions also travel with sync (sync.js); a position from another device
  * for a file this device lacks is kept in a record without its file.
  */
@@ -132,6 +132,31 @@ function looksLikeEpub(bytes) {
   if (b.length < 58 || b[0] !== 0x50 || b[1] !== 0x4b || b[2] !== 0x03 || b[3] !== 0x04) return false;
   const head = String.fromCharCode.apply(null, Array.from(b.subarray(0, Math.min(b.length, 200))));
   return head.includes('mimetype') && head.includes('application/epub+zip');
+}
+
+// Inspect the archive directory before Foliate expands any item. The
+// declared sizes are a resource safeguard, not proof of actual memory use.
+async function checkArchive(file) {
+  const { ZipReader, BlobReader } = await import('./foliate/vendor/zip.js');
+  const zip = new ZipReader(new BlobReader(file));
+  try {
+    await checkEntriesSize(zip.getEntriesGenerator());
+  } finally {
+    await zip.close();
+  }
+}
+
+async function checkEntriesSize(entries) {
+  let total = 0;
+  let count = 0;
+  for await (const entry of entries) {
+    const size = entry.uncompressedSize;
+    if (!Number.isSafeInteger(size) || size < 0) throw new Error('Invalid EPUB entry size.');
+    total += size;
+    if (++count > 20000 || size > 128 * 1024 * 1024 || total > 1024 ** 3) {
+      throw new Error('This EPUB is too large to open safely. Try a smaller edition.');
+    }
+  }
 }
 
 /** The SHA-256 of the bytes, as hex: the file's fingerprint. */
@@ -414,7 +439,7 @@ function cleanPage(text, type, DOMParserCtor, serializer) {
 }
 
 const epubsExports = {
-  hasFile, epubState, positionWins, bookActions, percent, progressLabel, footLabel, saveProblemLabel, openFailureText, formatSize, looksLikeEpub, fingerprint, isLinkedFile,
+  hasFile, epubState, positionWins, bookActions, percent, progressLabel, footLabel, saveProblemLabel, openFailureText, formatSize, looksLikeEpub, checkArchive, checkEntriesSize, fingerprint, isLinkedFile,
   languageText, descriptionText, bookDetailsFromEpub, findBookForEpub, matchEpubs, copiesOnDevice,
   READER_CHOICES, FONT_SIZES, READER_DEFAULTS, normalizeReaderSettings, stepFontSize, readerBarColour, readerLayout, readerCss,
   PAGE_TYPES, stripActiveContent, cleanPage,

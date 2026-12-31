@@ -29,6 +29,7 @@ const FILE_NAME = 'mybooks-sync.json';
 const GIST_DESCRIPTION = 'My Books sync (encrypted)';
 const ENVELOPE_FORMAT = 'mybooks-sync';
 const ENVELOPE_VERSION = 1;
+const MAX_PLAIN_BYTES = 128 * 1024 * 1024;
 const CONTENT_VERSION = 3; // 2 added reading positions, 3 each book's field times
 const MAX_CFI = 4000; // characters; a CFI is a short path into the book
 const MAX_CHAPTER = 500;
@@ -71,7 +72,7 @@ function fromBase64(text) {
 }
 
 /** Runs bytes through a compression stream and returns the bytes out. */
-async function throughStream(bytes, stream) {
+async function throughStream(bytes, stream, ceiling = Infinity) {
   const writer = stream.writable.getWriter();
   writer.write(bytes).catch(() => {});
   writer.close().catch(() => {});
@@ -81,6 +82,10 @@ async function throughStream(bytes, stream) {
   for (;;) {
     const { done, value } = await reader.read();
     if (done) break;
+    if (length + value.length > ceiling) {
+      await reader.cancel();
+      throw bad('The expanded library is too large to open safely.');
+    }
     chunks.push(value);
     length += value.length;
   }
@@ -117,7 +122,7 @@ function positionsOf(copies, allRecords) {
     const book = byId.get(c.bookId);
     if (!book || !c.cfi || !c.positionAt || !book.epubHash || c.hash !== book.epubHash) return;
     const fraction = typeof c.fraction === 'number' && Number.isFinite(c.fraction) ? Math.min(1, Math.max(0, c.fraction)) : null;
-    out.push({ uid: book.uid, hash: c.hash, cfi: c.cfi, fraction, chapter: c.chapter || '', at: c.positionAt });
+    out.push({ uid: book.uid, hash: c.hash, cfi: c.cfi, fraction, chapter: (c.chapter || '').slice(0, MAX_CHAPTER), at: c.positionAt });
   });
   return out;
 }
@@ -171,10 +176,17 @@ function libraryKey(books, deleted, positions) {
   return JSON.stringify([b, d, p]);
 }
 
-/** The envelope's text for the content: gzipped, then encrypted with a fresh IV. */
+/** Compact local comparison value. Never sent to GitHub. */
+async function digest(value) {
+  const bytes = new TextEncoder().encode(value);
+  return 'sha256:' + toBase64(await crypto.subtle.digest('SHA-256', bytes));
+}
+
 async function seal(content, key, salt, c) {
   const iv = cryptoOf(c).getRandomValues(new Uint8Array(12));
-  const zipped = await throughStream(new TextEncoder().encode(JSON.stringify(content)), new CompressionStream('gzip'));
+  const plain = new TextEncoder().encode(JSON.stringify(content));
+  if (plain.length > MAX_PLAIN_BYTES) throw new SyncError('size', 'Your uncompressed library exceeds 128 MB. Back it up and review large covers.');
+  const zipped = await throughStream(plain, new CompressionStream('gzip'));
   const data = await cryptoOf(c).subtle.encrypt({ name: 'AES-GCM', iv }, key, zipped);
   return JSON.stringify({
     format: ENVELOPE_FORMAT,
@@ -197,6 +209,7 @@ function base64Field(value, length, name) {
 
 /** Reads the envelope (not yet decrypted): { salt, iv, data }, or a SyncError. */
 function readEnvelope(text) {
+  if (typeof text === 'string' && text.length > SIZE_LIMIT_BYTES) throw bad('The encrypted file is larger than the sync limit.');
   let env;
   try { env = JSON.parse(text); } catch (e) { throw bad("The file in your gist isn't a My Books sync file."); }
   if (!env || env.format !== ENVELOPE_FORMAT) throw bad("The file in your gist isn't a My Books sync file.");
@@ -268,9 +281,10 @@ async function openFile(text, key, c) {
   }
   let content;
   try {
-    const plain = await throughStream(new Uint8Array(zipped), new DecompressionStream('gzip'));
+    const plain = await throughStream(new Uint8Array(zipped), new DecompressionStream('gzip'), MAX_PLAIN_BYTES);
     content = JSON.parse(new TextDecoder().decode(plain));
   } catch (e) {
+    if (e instanceof SyncError) throw e;
     throw bad("The synced library can't be read.");
   }
   return parseContent(content);
@@ -315,13 +329,13 @@ function deviceError(error) {
   if (syncLogic.isStorageFull(error)) {
     return new SyncError('space', 'This device is out of space, so the changes from your other devices couldn’t be saved here. Free some space (Settings › EPUB books › On this device lists the copies you can remove), then tap Sync Now.');
   }
-  return new SyncError('device', 'My Books couldn’t read or save your library on this device, so this sync didn’t finish. Your synced library is safe in your gist. Close My Books completely and open it again, then tap Sync Now. If it happens again, use Report a problem in Settings.', { details: syncLogic.problemDetails(error) });
+  return new SyncError('device', 'My Books couldn’t read or save your library on this device, so this sync didn’t finish. Your synced library is safe in your gist. Close My Books completely and open it again, then tap Sync Now. If it happens again, use Contact support in Settings.', { details: syncLogic.problemDetails(error) });
 }
 
 /** The sync file is too large for GitHub's gist: a SyncError('size') saying so, or null. */
 function sizeProblem(bytes) {
   if (!(bytes > SIZE_LIMIT_BYTES)) return null;
-  return new SyncError('size', `Your synced library would be ${syncEpubs.formatSize(bytes)}, more than the 10 MB GitHub allows for the gist, so sync stopped. Your changes are kept on this device. Covers added from photos or EPUBs take the most space. Back Up Now keeps a copy; use Report a problem in Settings to ask for help.`);
+  return new SyncError('size', `Your synced library would be ${syncEpubs.formatSize(bytes)}, more than the 10 MB My Books can retrieve, so sync stopped. Your changes are kept on this device. Covers added from photos or EPUBs take the most space. Use Back Up Now, then Review Covers in Settings.`);
 }
 
 /** What Settings › Sync says about a sync that stopped or will retry: the reason and what to do. */
@@ -332,7 +346,7 @@ function problemNote(e) {
     case 'missing': return `${e.message} It may have been deleted. Turn Off Sync, then Set Up Sync again with the same token: your library goes into a new gist, and your other devices join it when they do the same.`;
     case 'locked': return 'Your synced library is now locked with another passphrase, set up on another device. Turn Off Sync, then set it up again with the passphrase your other devices use. Your changes wait on this device.';
     case 'newer': return `${e.message} Tap Restart when “Update available” shows at the top of your library, or close My Books completely and open it again.`;
-    case 'bad': return `${e.message} Nothing on this device changed, and the file wasn’t written over. Back Up Now keeps a copy of this device’s library; use Report a problem in Settings.`;
+    case 'bad': return `${e.message} Nothing on this device changed, and the file wasn’t written over. Back Up Now keeps a copy of this device’s library; use Contact support in Settings.`;
     case 'server': return `${e.message} This is usually brief: My Books tries again every minute, and your changes wait on this device.`;
     default: return e.message;
   }
@@ -386,12 +400,12 @@ const SIZE_WARN_BYTES = 8 * 1024 * 1024;
 /** The warning for a synced file of this many bytes, or '' when it is well under the limit. */
 function sizeWarning(bytes) {
   if (!(bytes >= SIZE_WARN_BYTES)) return '';
-  return 'Your synced library is close to the 10 MB that GitHub allows for the gist. Past that, sync stops. Covers added from photos or EPUBs take the most space.';
+  return 'Your synced library is close to the 10 MB My Books can retrieve. Past that, sync stops. Covers added from photos or EPUBs take the most space.';
 }
 
 const syncExports = {
   FILE_NAME, GIST_DESCRIPTION, ENVELOPE_FORMAT, ENVELOPE_VERSION, CONTENT_VERSION, KDF_ITERATIONS, MIN_PASSPHRASE,
-  SyncError, toBase64, fromBase64, newSalt, deriveKey, positionsOf, mergePositions, buildContent, libraryKey, seal, readEnvelope,
+  SyncError, digest, toBase64, fromBase64, newSalt, deriveKey, positionsOf, mergePositions, buildContent, libraryKey, seal, readEnvelope,
   checkPositions, parseContent, openFile, cleanToken, passphraseProblem, isRateLimited, retryAt, shortTime, statusLine,
   SIZE_LIMIT_BYTES, SIZE_WARN_BYTES, sizeWarning, deviceError, sizeProblem, problemNote,
 };

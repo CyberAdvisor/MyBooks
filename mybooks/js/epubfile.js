@@ -18,6 +18,7 @@
 async function readEpubDetails(file, fileName) {
   const { makeBook } = await import('./foliate/view.js');
   const named = file instanceof File ? file : new File([file], fileName || 'book.epub', { type: 'application/epub+zip' });
+  await epubs.checkArchive(named);
   const book = await makeBook(named);
   const details = epubs.bookDetailsFromEpub(book.metadata, fileName || named.name, DOMParser);
   let cover = null;

@@ -303,7 +303,9 @@ function parseBackup(text) {
     throw new BackupError("This file isn't a My Books backup.");
   }
 
-  return checkEntries(rawBooks, rawDeleted, version);
+  const parsed = checkEntries(rawBooks, rawDeleted, version);
+  if (version === 3 && data.positions !== undefined) parsed.positions = data.positions;
+  return parsed;
 }
 
 /**

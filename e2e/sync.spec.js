@@ -207,7 +207,7 @@ const place = (page) => page.evaluate(() => window.readerView.lastLocation.cfi);
 const writes = (gh) => gh.calls.filter((c) => c.startsWith('PATCH')).length;
 
 test('reading positions travel: the reader syncs after page turns, and opens at the newer place on the other device', async ({ browser }) => {
-  test.setTimeout(60000); // two of the reader's 5-second waits before it syncs
+  test.setTimeout(60000);
   const gh = fakeGitHub();
   const a = await device(browser, gh);
   const aId = await addBook(a.page, 'A Test Book', 'Claude Test');
@@ -219,7 +219,15 @@ test('reading positions travel: the reader syncs after page turns, and opens at 
   const bId = await b.page.evaluate(() => window.db.getAllBooks().then((books) => books[0].id));
   await giveEpub(b.page, bId); // Find… with the same file
 
-  // A reads two pages; the reader writes the place to the gist about 5 seconds later.
+  // Advance only the reader's minute timer. Other timeouts run normally.
+  await a.page.addInitScript(() => {
+    const original = window.setTimeout;
+    window.minuteTimers = [];
+    window.setTimeout = (fn, ms, ...args) => {
+      if (ms === 60000) window.minuteTimers.push(fn);
+      return original(fn, ms, ...args);
+    };
+  });
   await openReader(a.page, aId);
   const before = writes(gh);
   const opened = await place(a.page);
@@ -228,6 +236,9 @@ test('reading positions travel: the reader syncs after page turns, and opens at 
   await a.page.keyboard.press('ArrowRight');
   await a.page.waitForTimeout(800);
   const first = await place(a.page);
+  expect(writes(gh)).toBe(before);
+  expect(await a.page.evaluate(() => window.minuteTimers.length)).toBe(1);
+  await a.page.evaluate(() => window.minuteTimers.shift()());
   await expect.poll(() => writes(gh), { timeout: 10000 }).toBeGreaterThan(before);
 
   // B's reader opens there (B's Library synced as it opened).
@@ -251,7 +262,13 @@ test('reading positions travel: the reader syncs after page turns, and opens at 
   await expect.poll(() => place(a.page)).not.toBe(first);
   await a.page.waitForTimeout(800);
   const second = await place(a.page);
+  await a.page.evaluate(() => window.dispatchEvent(new Event('pagehide')));
   await expect.poll(() => writes(gh), { timeout: 10000 }).toBeGreaterThan(again);
+  await a.page.waitForTimeout(250);
+  const idle = gh.calls.length;
+  await a.page.evaluate(() => window.dispatchEvent(new Event('pagehide')));
+  await a.page.waitForTimeout(250);
+  expect(gh.calls.length).toBe(idle);
   await openReader(b.page, bId);
   await expect.poll(() => place(b.page), { timeout: 10000 }).toBe(second);
   expect(await b.page.evaluate((id) => window.db.getEpub(id).then((c) => c.cfi), bId)).toBe(second);

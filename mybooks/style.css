@@ -209,7 +209,17 @@ body {
   content: "Click, then paste (⌘V) an image";
   font-size: 12px; color: var(--secondary-label); text-align: center; padding: 0 14px; line-height: 1.4;
 }
-.cover-edit-actions { display: flex; justify-content: center; margin-top: 10px; }
+#supportView .field-input, #supportView .field-select { min-width: 0; min-height: 44px; text-align: right; text-align-last: right; }
+#supportView .support-details { display: block; padding: 12px 14px; }
+#supportDetails { display: block; padding: 10px 0; min-height: 120px; resize: vertical; }
+#supportView :is(input, select, textarea):focus-visible { outline: 2px solid var(--blue); outline-offset: -2px; }
+#supportView .field-label { white-space: normal; }
+@media (max-width: 360px) {
+  #supportView .field-row { display: block; padding: 10px 14px; }
+  #supportView .field-input, #supportView .field-select { text-align: left; text-align-last: left; }
+}
+
+.cover-edit-actions { display: flex; gap: 8px; flex-wrap: wrap; justify-content: center; margin-top: 10px; }
 .cover-action-btn {
   font-size: 13px; color: var(--blue); background: none; border: 1px solid var(--blue);
   border-radius: 20px; padding: 6px 14px; cursor: pointer; font-family: inherit;
@@ -351,7 +361,7 @@ body {
 .sheet-counts { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; text-align: center; }
 .sheet-count-value { font-size: 22px; font-weight: 700; color: var(--label); }
 .sheet-count-label { font-size: 12px; color: var(--secondary-label); }
-.sheet-list { margin: 0; padding-left: 18px; font-size: 14px; color: var(--secondary-label); }
+.sheet-list { overflow-wrap: anywhere; margin: 0; padding-left: 18px; font-size: 14px; color: var(--secondary-label); }
 .sheet-counts.two { grid-template-columns: repeat(2, 1fr); }
 .sheet-group-label { font-size: 13px; color: var(--secondary-label); text-transform: uppercase; letter-spacing: 0.02em; }
 .link-all { display: flex; flex-direction: column; gap: 6px; margin-bottom: 8px; }

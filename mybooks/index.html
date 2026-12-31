@@ -9,7 +9,7 @@
 <meta name="theme-color" content="#000000">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="apple-touch-icon" href="icons/icon-180.png">
-<link rel="stylesheet" href="style.css?v=2.4.1">
+<link rel="stylesheet" href="style.css?v=2.5.0">
 </head>
 <body>
 <div id="app">
@@ -115,6 +115,7 @@
         <div class="detail-cover editable" id="editCover" tabindex="0"></div>
         <div class="cover-edit-actions">
           <label class="cover-action-btn" for="editCoverFileInput">Upload Photo</label>
+          <button class="cover-action-btn" id="removeCoverBtn" hidden>Remove Cover</button>
           <input type="file" id="editCoverFileInput" accept="image/*">
         </div>
       </div>
@@ -186,7 +187,7 @@
         <label class="settings-row" for="replaceFileInput"><span class="settings-label action destructive">Replace Library with Backup…</span></label>
         <input type="file" id="replaceFileInput" accept=".json,application/json">
       </div>
-      <div class="group-note">Back Up Now saves your library, not your EPUB files. Restore adds and updates books; Replace Library with Backup… swaps the library on this device for the backup's.</div>
+      <div class="group-note">Backups include your reading positions and private notes. They are unencrypted. Keep EPUB files separately. Restore merges changes after a preview. Replace Library removes local EPUB copies.</div>
 
       <div class="group-label">Import</div>
       <div class="field-group">
@@ -213,10 +214,17 @@
       <div class="group-label">Sync</div>
       <div class="field-group">
         <button class="settings-row" id="syncSetupRow"><span class="settings-label action">Set Up Sync…</span></button>
+        <button class="settings-row" id="reviewLocalCoversRow"><span class="settings-label action">Review Covers…</span></button>
         <button class="settings-row" id="syncOpenRow" hidden><span class="settings-label">Sync</span><span class="settings-value" id="syncSettingsValue"></span><span class="chev-right" aria-hidden="true">›</span></button>
         <button class="settings-row" id="syncNowRow" hidden><span class="settings-label action">Sync Now</span></button>
       </div>
       <div class="group-note" id="syncSettingsNote">Keep the same library on all your devices, through a secret gist in your own GitHub account. EPUB files stay on each device.</div>
+
+      <div class="group-label">Questions, Problems, Suggestions?</div>
+      <div class="field-group">
+        <button class="settings-row" id="supportOpen"><span class="settings-label action">Contact support</span><span class="chev-right" aria-hidden="true">›</span></button>
+      </div>
+      <div class="group-note">Prepare a draft to review and send in your mail app.</div>
 
       <div class="group-label">About</div>
       <div class="field-group">
@@ -227,13 +235,40 @@
         <a class="settings-row" href="../security/" target="_blank" rel="noopener"><span class="settings-label">Security</span><span class="chev-right" aria-hidden="true">›</span></a>
         <a class="settings-row" href="https://mybooks.fyi/" target="_blank" rel="noopener"><span class="settings-label">mybooks.fyi</span><span class="chev-right" aria-hidden="true">›</span></a>
         <a class="settings-row" href="https://www.reddit.com/r/mybooksfyi/" target="_blank" rel="noopener"><span class="settings-label">Questions and ideas</span><span class="settings-value">r/mybooksfyi</span><span class="chev-right" aria-hidden="true">›</span></a>
-        <a class="settings-row" href="https://github.com/CyberAdvisor/MyBooks/issues" target="_blank" rel="noopener"><span class="settings-label">Report a problem</span><span class="chev-right" aria-hidden="true">›</span></a>
+        <a class="settings-row" href="https://github.com/CyberAdvisor/MyBooks/issues" target="_blank" rel="noopener"><span class="settings-label">GitHub issues</span><span class="chev-right" aria-hidden="true">›</span></a>
         <a class="settings-row" href="https://ko-fi.com/Z8O623D716" target="_blank" rel="noopener"><span class="settings-label">Support My Books</span><span class="chev-right" aria-hidden="true">›</span></a>
       </div>
       <div class="group-label">Books</div>
       <div class="field-group">
         <button class="settings-row" id="freeBooksBtn"><span class="settings-label">Free eBooks</span><span class="chev-right" aria-hidden="true">›</span></button>
       </div>
+    </div>
+  </div>
+
+  <div id="supportView" class="view">
+    <div class="navbar">
+      <button class="nav-back" id="supportBack">‹ Settings</button>
+      <h2 class="screen-title" id="supportTitle" tabindex="-1">Questions, Problems, Suggestions?</h2>
+    </div>
+    <div class="page-body">
+      <p class="group-note">All fields are required. Review and send the draft in your own mail app.</p>
+      <div class="field-group">
+        <label class="field-row"><span class="field-label">Name</span><input id="supportName" class="field-input" autocomplete="off" required></label>
+        <label class="field-row"><span class="field-label">Contact email</span><input id="supportEmail" class="field-input" type="email" autocomplete="off" autocapitalize="off" spellcheck="false" required></label>
+        <label class="field-row"><span class="field-label">Message Type</span>
+          <select id="supportType" class="field-select" required>
+            <option value="">Choose a message type</option>
+            <option>Question</option><option>Problem</option><option>Suggestion</option>
+          </select>
+        </label>
+        <label class="field-row support-details"><span class="field-label">Details (up to 2,000 characters)</span>
+          <textarea class="notes-input" id="supportDetails" rows="6" maxlength="2000" autocomplete="off" required></textarea>
+        </label>
+      </div>
+      <p class="group-note">Leave out passwords, tokens and private reading data. The draft includes the app version, connection and sync status.</p>
+      <p class="group-note error-note" role="alert" id="supportError" hidden></p>
+      <button class="big-button" id="supportCreate">Create Email</button>
+      <p class="group-note" id="supportFallback" hidden>If no draft opens, check your default mail app or write to cyberadvisor@icloud.com. Your entries stay here until you reload or close this tab.</p>
     </div>
   </div>
 
@@ -312,12 +347,15 @@
         <div class="field-row"><span class="field-label">Status</span><span class="field-value" id="syncStatusValue"></span></div>
         <div class="field-row"><span class="field-label">Last synced</span><span class="field-value" id="syncLastValue"></span></div>
         <div class="field-row"><span class="field-label">Synced file</span><span class="field-value" id="syncSizeValue"></span></div>
+        <div class="field-row"><span class="field-label">On this device</span><span class="field-value" id="localSyncSize">—</span></div>
+        <div class="field-row"><span class="field-label">Embedded covers</span><span class="field-value" id="localCoverCount">—</span></div>
       </div>
       <div class="group-note error-note" id="syncProblemNote" hidden></div>
       <div class="group-note error-note" id="syncSizeNote" hidden></div>
       <button class="big-button" id="syncNowBtn">Sync Now</button>
       <div class="group-label">Change</div>
       <div class="field-group">
+        <button class="settings-row" id="reviewCoversRow"><span class="settings-label action">Review Covers…</span><span class="chev-right" aria-hidden="true">›</span></button>
         <button class="settings-row" id="replaceTokenRow"><span class="settings-label action">Replace Token…</span><span class="chev-right" aria-hidden="true">›</span></button>
         <button class="settings-row" id="turnOffSyncRow"><span class="settings-label destructive">Turn Off Sync…</span><span class="chev-right" aria-hidden="true">›</span></button>
       </div>
@@ -394,20 +432,21 @@
 
 </div>
 
-<script src="js/logic.js?v=2.4.1"></script>
-<script src="js/records.js?v=2.4.1"></script>
-<script src="js/epubs.js?v=2.4.1"></script>
-<script src="js/db.js?v=2.4.1"></script>
-<script src="js/api.js?v=2.4.1"></script>
-<script src="js/csv.js?v=2.4.1"></script>
-<script src="js/rating.js?v=2.4.1"></script>
-<script src="js/epubfile.js?v=2.4.1"></script>
-<script src="js/sync.js?v=2.4.1"></script>
-<script src="js/gist.js?v=2.4.1"></script>
-<script src="js/syncrun.js?v=2.4.1"></script>
-<script src="js/app.js?v=2.4.1"></script>
-<script src="js/counting.js?v=2.4.1"></script>
-<script data-goatcounter="https://mybooksfyi.goatcounter.com/count" async src="js/goatcounter/count.js?v=2.4.1"></script>
+<script src="js/logic.js?v=2.5.0"></script>
+<script src="js/records.js?v=2.5.0"></script>
+<script src="js/epubs.js?v=2.5.0"></script>
+<script src="js/db.js?v=2.5.0"></script>
+<script src="js/api.js?v=2.5.0"></script>
+<script src="js/csv.js?v=2.5.0"></script>
+<script src="js/rating.js?v=2.5.0"></script>
+<script src="js/epubfile.js?v=2.5.0"></script>
+<script src="js/sync.js?v=2.5.0"></script>
+<script src="js/gist.js?v=2.5.0"></script>
+<script src="js/syncrun.js?v=2.5.0"></script>
+<script src="js/support.js?v=2.5.0"></script>
+<script src="js/app.js?v=2.5.0"></script>
+<script src="js/counting.js?v=2.5.0"></script>
+<script data-goatcounter="https://mybooksfyi.goatcounter.com/count" async src="js/goatcounter/count.js?v=2.5.0"></script>
 
 </body>
 </html>

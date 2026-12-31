@@ -1,5 +1,13 @@
 # Changelog
 
+## 2.5.0
+- **Contact support** in Settings prepares a question, problem or suggestion in your own mail app. You review and send the draft.
+- **Reading progress** saves on this device as you read. With sync on, the reader sends a changed position at most once a minute during reading and tries again when you leave. Temporary failures are retried.
+- **Review Covers** shows the estimated sync size and the largest embedded covers. You can back up and optimize oversized images, remove a cover in Edit or clear downloaded covers.
+- **Local storage** keeps EPUB files separate from reading progress. The first upgrade offers a backup. Keep the original EPUBs separately because earlier releases cannot open the upgraded database.
+- **Backups** include saved reading positions. Restore previews the changes before you confirm.
+- **Sync and editing** preserve unrelated edits, check for competing Gist updates, share GitHub pauses and prevent a late sync from restoring old credentials.
+
 ## 2.4.1
 - **Read books** show the date you finished them, on its own line under the source, so the order of the Read section is easy to follow. Only books in the Read section show it.
 

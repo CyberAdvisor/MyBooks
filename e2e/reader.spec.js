@@ -236,8 +236,12 @@ test('a place that can\'t be saved says so at the foot, why, until a save works 
   await page.keyboard.press('ArrowRight');
   await expect(page.locator('#readerFoot')).toHaveText('Your place isn’t being saved: this device is out of space.');
   await expect(page.locator('#readerFoot')).toHaveClass(/problem/);
-  await page.evaluate(() => { window.db.saveReadingPosition = window.realSave; });
-  await page.keyboard.press('ArrowRight');
+  await page.evaluate(() => {
+    window.db.saveReadingPosition = window.realSave;
+    window.dispatchEvent(new Event('pagehide'));
+  });
+  await expect.poll(() => page.evaluate(async (bookId) =>
+    (await window.db.getEpubMetadata(bookId)).cfi === window.readerView.lastLocation.cfi, id)).toBe(true);
   await expect(page.locator('#readerFoot')).toHaveText(/^Chapter 1 · \d+%$/);
   await expect(page.locator('#readerFoot')).not.toHaveClass(/problem/);
 
@@ -255,29 +259,35 @@ test('a place that can\'t be saved says so at the foot, why, until a save works 
   await expect(page.locator('#readerSettingsBtn')).toBeHidden();
 });
 
-test('an EPUB kept the old way (a Blob) opens in the reader, which keeps it as bytes from then on', async ({ page }) => {
+test('a reader bookmark offers a backup before converting an old Blob library', async ({ page }) => {
   const problems = watchProblems(page);
-  await page.goto('/mybooks/');
-  await expect(page.locator('#versionLink')).toHaveText(/^v\d/);
-  const id = await page.evaluate(async (b64) => {
+  await page.goto('/');
+  const id = 1;
+  await page.evaluate((b64) => new Promise((resolve, reject) => {
     const bytes = Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
     const hash = 'e'.repeat(64);
-    const bookId = await window.db.addBook(Object.assign(window.db.emptyBook(), {
-      title: 'A Test Book', author: 'Claude Test', status: 'Reading', epubName: 'a-test-book.epub', epubSize: bytes.length, epubHash: hash,
-    }));
-    // The copy as v1.9.0 kept it: the file as a Blob.
-    const db = await window.db.openDB();
-    await new Promise((resolve, reject) => {
-      const tx = db.transaction('epubs', 'readwrite');
-      tx.objectStore('epubs').put({
-        bookId, blob: new Blob([bytes], { type: 'application/epub+zip' }), name: 'a-test-book.epub', size: bytes.length, hash, cfi: '', fraction: null, chapter: '', positionAt: '',
+    const req = indexedDB.open('book_library', 2);
+    req.onupgradeneeded = () => {
+      const books = req.result.createObjectStore('books', { keyPath: 'id', autoIncrement: true });
+      books.put({
+        id: 1, uid: 'legacy-book', modifiedAt: '2026-12-05T11:00:00.000Z',
+        title: 'A Test Book', author: 'Claude Test', status: 'Reading',
+        epubName: 'a-test-book.epub', epubSize: bytes.length, epubHash: hash,
       });
-      tx.oncomplete = resolve;
-      tx.onerror = () => reject(tx.error);
-    });
-    return bookId;
-  }, EPUB.toString('base64'));
+      const copies = req.result.createObjectStore('epubs', { keyPath: 'bookId' });
+      copies.put({
+        bookId: 1, blob: new Blob([bytes], { type: 'application/epub+zip' }), name: 'a-test-book.epub',
+        size: bytes.length, hash, cfi: '', fraction: null, chapter: '', positionAt: '',
+      });
+    };
+    req.onsuccess = () => { req.result.close(); resolve(); };
+    req.onerror = () => reject(req.error);
+  }), EPUB.toString('base64'));
   await page.goto(`/mybooks/reader?book=${id}`);
+  await expect(page.locator('#sheetTitle')).toHaveText('Back up your library first');
+  await page.getByRole('button', { name: 'Continue Without a Backup' }).click();
+  await expect(page.locator('#epubRow .field-value')).toHaveText('On this device');
+  await page.locator('#detailBookActions button[data-action="Read Now"]').click();
   await waitForBook(page);
   const copy = await page.evaluate((bookId) => window.db.getEpub(bookId).then((c) => [c.bytes instanceof ArrayBuffer, c.bytes.byteLength, 'blob' in c]), id);
   expect(copy).toEqual([true, EPUB.length, false]);
