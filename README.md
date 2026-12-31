@@ -2,6 +2,8 @@
 
 **Current version 2.5.1**
 
+[View changelog](CHANGELOG.md)
+
 A personal book tracker that runs in your browser: what you're reading, what's next, and what you've finished, with ratings, notes and covers. You can read DRM-free EPUB books in it, and keep the same library on all your devices with encrypted sync. No account, no ads, no social feed.
 
 It is part of the "My" family of free utilities from [Michael Lines](https://michaellines.fyi/tools).
@@ -22,14 +24,13 @@ This repo holds the website (the landing page, Guide, Privacy, Security, and Ris
 - **Find:** searches every field, or one field with `field:value`, such as `source:kindle`, `author:"jack vance"`, `status:reading` or `epub:none`. `none` finds books where the field is empty, and filters combine.
 - **Add books** by searching [Open Library](https://openlibrary.org) (a preview shows before anything is added), from an EPUB file (title, author, description and cover come from the file), by hand, or in bulk from a CSV file.
 - **A book's page:** title, author, series and number, category, status, Finished date, rating (1 to 5 stars), source, synopsis, notes and cover. Descriptions are kept as plain text, whatever formatting they arrive with.
-- **EPUB reader:** reads DRM-free EPUBs kept on the device, with light or dark pages and your own font, size, margins and spacing. It keeps your place. A row's EPUB tag shows whether the book's file is on this device. **Match EPUBs** picks up a whole folder of files at once, and **Link All** links each file to its book or adds the book.
-- **Sync (optional):** one library and your reading positions on every device, through a secret gist in your own GitHub account, encrypted with your passphrase (AES-GCM, key from PBKDF2) before it leaves the device. Changes merge field by field; for each field, the latest change wins. EPUB files aren't synced.
+- **EPUB reader:** reads DRM-free EPUBs kept on the device, with light or dark pages and your own font, size, margins and spacing. It saves your place on this device as you turn pages, even offline. A row's EPUB tag shows whether the book's file is on this device. **Match EPUBs** picks up a whole folder of files at once, and **Link All** links each file to its book or adds the book.
+- **Sync (optional):** one library and your reading positions on every device, through a secret gist in your own GitHub account, encrypted with your passphrase (AES-GCM, key from PBKDF2) before it leaves the device. Changes merge field by field; for each field, the latest change wins. The reader syncs changed positions at most once per minute while you read and tries again when you leave. EPUB files aren't synced.
 - **Offline:** after one visit the app opens without a connection, and it can be added to the Home Screen or Dock. Updates wait until you tap Restart.
 - **Free eBooks:** Settings › Books › Free eBooks links to sites with free EPUB files: Project Gutenberg, Standard Ebooks, Wikisource, ManyBooks and epubBooks.
 - **Backup and restore:** Back Up Now saves library records and reading positions in a plain JSON file. Restore previews the merge. Replace Library with Backup removes local EPUB copies. Keep the original files separately.
 - **When something goes wrong:** each message says what happened and what to do (out of space, a refused token, a deleted gist, a browser that won't store data, a file that can't be imported), and sync tries again by itself after a fault at GitHub. The Guide's [Troubleshooting](https://mybooks.fyi/guide/#troubleshooting) lists them.
-- **Reading progress in 2.5.1:** Each page turn starts a local save immediately, including offline. Sync still batches changes.
-- **Review Covers:** check the estimated encrypted file size under Settings, or Settings → Sync when connected. Back up before optimizing embedded images. The reader sends changed progress at most once per minute while reading and tries when you leave. Every upload still contains the complete encrypted library. The app warns at 8 MiB and stops above 10 MiB.
+- **Review Covers:** check the estimated encrypted file size under Settings, or Settings → Sync when connected. Back up before optimizing embedded images. Every upload still contains the complete encrypted library. The app warns at 8 MiB and stops above 10 MiB.
 - **Upgrading to 2.5:** each device offers a backup before moving local EPUB files into a separate IndexedDB store. Close other tabs and keep the original EPUBs. Earlier releases cannot open the upgraded database. Existing Gist credentials and sync format remain compatible.
 - **Upgrading from 1.6:** happens by itself, after offering a backup first. See [Upgrading from My Books 1.6](https://mybooks.fyi/guide/#upgrade).
 
