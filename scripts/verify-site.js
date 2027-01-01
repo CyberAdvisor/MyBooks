@@ -4,6 +4,12 @@ const path = require('node:path');
 const crypto = require('node:crypto');
 const root = path.resolve(process.argv[2] || '_site');
 const sw = require(path.join(root, 'mybooks/sw.js'));
+const home = fs.readFileSync(path.join(root, 'index.html'), 'utf8');
+const version = sw.VERSION.replace(/^v/, '');
+if (!home.includes('<div class="kicker">My Books ' + version + '</div>') ||
+    !home.includes('<span class="site-version-number">' + version + '</span>')) {
+  throw new Error('Update the homepage heading and footer to match ' + sw.VERSION);
+}
 const expected = new Set([
   '_headers', 'index.html', 'site.css', 'mybooks/sw.js', 'mybooks/icons/icon.svg',
   'guide/index.html', 'limitations/index.html', 'privacy/index.html', 'security/index.html',
