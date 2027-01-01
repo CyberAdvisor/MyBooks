@@ -15,8 +15,8 @@
     "deploy:live": "npm test && npm run build && npx --yes wrangler@4.171.1 deploy"
   },
   "devDependencies": {
-    "@playwright/test": "1.65.2",
+    "@playwright/test": "1.66.1",
     "fake-indexeddb": "6.2.9",
-    "jsdom": "31.0.1"
+    "jsdom": "31.3.0"
   }
 }
