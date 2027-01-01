@@ -7,6 +7,8 @@
     "node": ">=22"
   },
   "scripts": {
+    "predeploy:draft": "[ ! -x .git/hooks/pre-deploy ] || .git/hooks/pre-deploy",
+    "predeploy:live": "[ ! -x .git/hooks/pre-deploy ] || .git/hooks/pre-deploy",
     "test": "npm run test:unit && npm run test:e2e",
     "test:unit": "node mybooks/logic.test.js && node mybooks/app.test.js && node mybooks/reader.test.js",
     "test:e2e": "playwright test",

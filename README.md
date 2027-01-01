@@ -4,7 +4,7 @@
 
 [View changelog](CHANGELOG.md)
 
-A personal book tracker that runs in your browser: what you're reading, what's next, and what you've finished, with ratings, notes and covers. You can read DRM-free EPUB books in it, and keep the same library on all your devices with encrypted sync. No account, no ads, no social feed.
+A personal book tracker that runs in your browser: what you're reading, what's next, and what you've finished, with ratings, notes and covers. You can read DRM-free EPUB books in it. No account is required for local use. Optional sync uses your own GitHub account to keep your library and reading progress up to date across devices. My Books encrypts this data with your passphrase before uploading it. No ads or social feed.
 
 It is part of the "My" family of free utilities from [Michael Lines](https://michaellines.fyi/tools).
 
