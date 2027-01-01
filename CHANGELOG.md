@@ -1,6 +1,7 @@
 # Changelog
 
 ## 2.5.1
+- The website and README now show the current library and book detail screens in dark mode.
 - **Reading progress** starts saving on this device as soon as you turn a page, reducing the risk of losing your place on a quick reload. The sync schedule stays the same.
 
 ## 2.5.0

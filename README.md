@@ -11,8 +11,8 @@ It is part of the "My" family of free utilities from [Michael Lines](https://mic
 Use it at **<https://mybooks.fyi/mybooks/>**. The [Guide](https://mybooks.fyi/guide/) explains every feature; read [Risks and limitations](https://mybooks.fyi/limitations/) before you rely on it.
 
 <p>
-  <img src="images/library.jpg" alt="The MyBooks Library, with books grouped by status" width="260">
-  <img src="images/book-page.jpg" alt="A book's page in MyBooks, with its cover, status and details" width="260">
+  <img src="images/library.jpg" alt="My Books library in dark mode with one book each in Reading, Next Up and Unread" width="260">
+  <img src="images/book-page.jpg" alt="A Fortress of Virtue by Michael Lines in My Books, with Reading status, the Mark Read button and book details" width="260">
   <img src="images/reader.jpg" alt="Reading a book in MyBooks: the start of its Introduction, in the dark theme" width="260">
 </p>
 
